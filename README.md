@@ -1,0 +1,138 @@
+# Lantern
+
+**Lantern is an accessible Android chat client for local network language-model servers.** It is built in Kotlin with Jetpack Compose and is designed for TalkBack, voice interaction, and private, user-selected inference endpoints.
+
+- **Author:** Majid Hussain
+- **Current version:** 1.2
+- **Android:** `minSdk 26`, `compileSdk 36`
+- **Application ID:** `com.localchat.app`
+- **License:** MIT
+
+Lantern can be selected as Android's Digital Assistant. It does not require a Lantern account.
+
+## Features
+
+### TalkBack-first navigation and live chat
+
+Lantern uses separate full screens with a labeled Back action: Main Chat, Chat History, Server & Model, Settings, Camera Settings, TTS Engine & Voice, System Prompts, and Backup & Restore. New Chat clears the active conversation and announces the action. Controls have descriptive labels and accessible touch targets; status updates are kept quiet while a response streams, then completion is announced once.
+
+The chat screen shows user prompts in bubbles, assistant replies in readable cards, and attached photo thumbnails. While a response is pending it reports **Working…**, **Analyzing image…**, or **Generating…**. Generation speed can show an estimated tokens-per-second (`t/s`) footer. Optional subtle earcons signal generation start, completion, and photo capture.
+
+### Local network servers
+
+On Wi-Fi, Lantern scans the device's `/24` subnet in parallel for these default endpoints:
+
+| Backend | Port | Discovery endpoint |
+| --- | ---: | --- |
+| Ollama | 11434 | `/api/tags` |
+| KoboldCpp | 5001 | `/v1/models` |
+| llama.cpp and OpenAI-compatible servers | 8080, 8000, 5000, 1234 | `/v1/models` |
+
+You can also enter an `http://` or `https://` server URL manually, set an optional API key, test the connection, and select a model. The chosen endpoint and model persist across restarts. Chat completions stream over SSE through `/v1/chat/completions`; Ollama uses its native `/api/chat` format, including the raw base64 image array for vision. Streaming read and call timeouts are unlimited so slower local vision requests can finish. Server error messages are displayed and announced.
+
+Lantern supports Ollama, llama.cpp's `llama-server`, KoboldCpp, LM Studio, and other servers that implement the supported Ollama or OpenAI-compatible APIs. Vision requires a vision-capable model on the selected server.
+
+### Camera, photos, and vision
+
+The bottom attachment menu offers Take Photo and Choose from Gallery. The chat also has Quick Describe Photo and optional Read Text (OCR) camera shortcuts. CameraX provides an in-app preview, a labeled flashlight/torch toggle, and a large Capture Photo action. Volume Up and Volume Down can be used as a physical shutter. Camera Settings provides Off, 3, 5, and 10 second capture countdowns, haptic feedback, and the volume shutter toggle.
+
+Photos are downsampled while decoding to a maximum dimension of 1024 pixels, or 512 pixels in Ultra-Low-RAM mode; transparent pixels are composited onto white and the result is compressed as JPEG. Images shared from other apps are sent with a concise description prompt. Shared text is placed in a new chat. Photo capture, attachment, and countdown actions provide TalkBack feedback; haptic vibration can be disabled in Camera Settings.
+
+### Speech and assistant mode
+
+The TTS Engine & Voice screen lists the system default and installed engines and voices, including engines such as Pocket TTS and Google TTS when installed and visible to Android. Select a voice, preview it with Test Voice, enable Auto-Read, and set speech rate from 0.75× to 2.5×. Long answers are split into safe sentence-oriented chunks. Each completed assistant reply has Listen/Stop, Copy, Regenerate, and Shorter/Longer actions.
+
+Lantern registers `ACTION_ASSIST` and Android VoiceInteractionService components. To make Lantern the active assistant, open **Settings → Apps → Default apps → Digital assistant app** (wording may vary by Android build), select Lantern, then enable **Auto-start Voice Input when launched as Assistant** in Lantern settings if you want the assistant gesture to start listening immediately. Android may continue to use its own configured speech recognition provider for RecognizerIntent voice input.
+
+### Prompts, history, and performance
+
+- Conversations are stored locally, titled from their first prompt, and can be reopened or deleted from Chat History. Export an active chat as `.txt`.
+- System Prompts lets you create, select, edit, and delete prompt presets and import or export a prompt as `.txt`.
+- Backup & Restore exports/imports Lantern settings as `.json`, including server, speech, camera, prompt, assistant, and RAM Saver settings. It does not include chat history.
+- RAM Saver options include 512-pixel image mode, omitting base64 photos from saved history, limiting context to the latest 10 messages, and clearing temporary photo files.
+- Keep Screen Awake During Responses can prevent display sleep while generation is active.
+- Generation speed display, spoken speed stats, Read Text camera button, audio earcons, and Auto-Read can be configured independently.
+
+## Privacy
+
+Lantern contains no analytics, ads, account service, or Lantern-operated cloud telemetry. Prompts and attached images are sent to the server URL that the user selects. Automatic discovery probes the local Wi-Fi subnet. No inference endpoint is bundled with the app. The Android speech-recognition provider and installed TTS engines are system components with their own privacy behavior; voice input may use the provider selected in Android. Lantern's settings backup is a user-initiated file export and does not include conversations.
+
+## Prepare a local model server
+
+The phone and server should be on the same trusted Wi-Fi network. The server must listen on a LAN interface, not only `127.0.0.1`; allow the configured port through the host firewall. Guest Wi-Fi isolation, VPN rules, or router client isolation can block discovery and requests. HTTP cleartext is enabled for local server compatibility; use HTTPS where your server supports it, especially across networks you do not control.
+
+### Ollama
+
+Set `OLLAMA_HOST` to listen beyond loopback, then start/restart Ollama. For example:
+
+```powershell
+# Windows PowerShell, for the current shell
+$env:OLLAMA_HOST = "0.0.0.0:11434"
+ollama serve
+```
+
+```sh
+# Linux/macOS, for the current shell
+OLLAMA_HOST=0.0.0.0:11434 ollama serve
+```
+
+Allow TCP port 11434 in the host firewall. Confirm the model is available with `ollama list`; vision requests need an image-capable model.
+
+### llama.cpp
+
+Start `llama-server` with its model and a LAN host bind, for example:
+
+```sh
+./llama-server -m /path/to/model.gguf --host 0.0.0.0 --port 8080
+```
+
+### KoboldCpp and other OpenAI-compatible servers
+
+Configure the server to bind to `0.0.0.0` (or its LAN IP), expose its OpenAI-compatible API, and allow the chosen port in the firewall. KoboldCpp is commonly available on port 5001; LM Studio commonly uses 1234. Lantern also probes 8000 and 5000. If a service uses a different address or port, add it manually in Server & Model.
+
+## Build from source
+
+Requirements: Android SDK Platform 36, a compatible Android build tools installation, and JDK 17. Open the project in Android Studio or set `sdk.dir` in the untracked `local.properties` file. Example for Windows:
+
+```properties
+sdk.dir=C:\\Users\\your-name\\AppData\\Local\\Android\\Sdk
+```
+
+Build a debug APK:
+
+```sh
+./gradlew assembleDebug
+```
+
+On Windows, use `gradlew.bat assembleDebug`. The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
+
+The project caps the Gradle JVM heap at 2048 MB. Release signing files are intentionally excluded from Git. To make your own signed release, generate a keystore and create an untracked `keystore.properties` file at the project root:
+
+```sh
+keytool -genkeypair -v -keystore release.keystore -alias localchatrelease -keyalg RSA -keysize 2048 -validity 10000
+```
+
+```properties
+storeFile=release.keystore
+storePassword=YOUR_STORE_PASSWORD
+keyAlias=localchatrelease
+keyPassword=YOUR_KEY_PASSWORD
+```
+
+Keep the keystore and passwords backed up securely. Never commit or share them. Then run:
+
+```sh
+./gradlew assembleRelease
+```
+
+## Release APK
+
+The versioned release artifact and SHA-256 checksum are published in the GitHub Release for this repository. To verify a downloaded APK:
+
+```sh
+sha256sum -c Lantern-v1.2-android.apk.sha256
+```
+
+## License
+
+Lantern is distributed under the MIT License. See [LICENSE](LICENSE).

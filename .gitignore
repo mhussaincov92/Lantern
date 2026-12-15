@@ -1,0 +1,19 @@
+# Local Android SDK configuration
+local.properties
+
+# Local release signing material
+*.keystore
+*.jks
+keystore.properties
+
+# Gradle, Kotlin, IDE, and build output
+.gradle/
+.kotlin/
+.idea/
+**/build/
+build/
+
+# Release packages are uploaded to GitHub Releases, not committed to source
+dist/
+
+*.iml

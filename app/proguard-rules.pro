@@ -1,0 +1,13 @@
+-keep class com.localchat.app.Turn { *; }
+-keep class com.localchat.app.Server { *; }
+-keep class com.localchat.app.LocalVoiceInteractionService { *; }
+-keep class com.localchat.app.LocalVoiceInteractionSessionService { *; }
+-keep class com.localchat.app.LocalSession { *; }
+-keep class com.localchat.app.PromptPreset { *; }
+-keep class com.localchat.app.TtsVoiceOption { *; }
+-keep class org.json.** { *; }
+-keep class okhttp3.** { *; }
+-keep class okio.** { *; }
+-keep class androidx.camera.** { *; }
+-keep class com.google.common.util.concurrent.ListenableFuture { *; }
+-keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
