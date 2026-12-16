@@ -3,7 +3,7 @@
 **Lantern is an accessible Android chat client for local network language-model servers.** It is built in Kotlin with Jetpack Compose and is designed for TalkBack, voice interaction, and private, user-selected inference endpoints.
 
 - **Author:** Majid Hussain
-- **Current version:** 1.2
+- **Current version:** 1.3
 - **Android:** `minSdk 26`, `compileSdk 36`
 - **Application ID:** `com.localchat.app`
 - **License:** MIT
@@ -14,7 +14,7 @@ Lantern can be selected as Android's Digital Assistant. It does not require a La
 
 ### TalkBack-first navigation and live chat
 
-Lantern uses separate full screens with a labeled Back action: Main Chat, Chat History, Server & Model, Settings, Camera Settings, TTS Engine & Voice, System Prompts, and Backup & Restore. New Chat clears the active conversation and announces the action. Controls have descriptive labels and accessible touch targets; status updates are kept quiet while a response streams, then completion is announced once.
+Lantern uses separate full screens with a labeled Back action: Main Chat, Chat History, Server & Model, Settings, Camera Settings, Guided Focus & Vision Assistance, TTS Engine & Voice, System Prompts, and Backup & Restore. New Chat clears the active conversation and announces the action. Controls have descriptive labels and accessible touch targets; status updates are kept quiet while a response streams, then completion is announced once.
 
 The chat screen shows user prompts in bubbles, assistant replies in readable cards, and attached photo thumbnails. While a response is pending it reports **Working…**, **Analyzing image…**, or **Generating…**. Generation speed can show an estimated tokens-per-second (`t/s`) footer. Optional subtle earcons signal generation start, completion, and photo capture.
 
@@ -34,13 +34,13 @@ Lantern supports Ollama, llama.cpp's `llama-server`, KoboldCpp, LM Studio, and o
 
 ### Camera, photos, and vision
 
-The bottom attachment menu offers Take Photo and Choose from Gallery. The chat also has Quick Describe Photo and optional Read Text (OCR) camera shortcuts. CameraX provides an in-app preview, a labeled flashlight/torch toggle, and a large Capture Photo action. Volume Up and Volume Down can be used as a physical shutter. Camera Settings provides Off, 3, 5, and 10 second capture countdowns, haptic feedback, and the volume shutter toggle.
+The bottom attachment menu offers Take Photo and Choose from Gallery. The chat also has Quick Describe Photo and optional Read Text (OCR) camera shortcuts. CameraX provides an in-app preview, a labeled flashlight/torch toggle, and a large Capture Photo action. Volume Up and Volume Down can be used as a physical shutter. The in-app camera supports up to four photos per chat turn. Camera Settings provides Off, 3, 5, and 10 second capture countdowns, haptic feedback, and the volume shutter toggle. Guided Focus & Vision Assistance offers tapped-area CameraX focus metering, Camera2 AF state cues with image-analysis fallback for GSI devices with incomplete AF callbacks, optional focus haptics/speech, and automatic torch on low-light scenes.
 
-Photos are downsampled while decoding to a maximum dimension of 1024 pixels, or 512 pixels in Ultra-Low-RAM mode; transparent pixels are composited onto white and the result is compressed as JPEG. Images shared from other apps are sent with a concise description prompt. Shared text is placed in a new chat. Photo capture, attachment, and countdown actions provide TalkBack feedback; haptic vibration can be disabled in Camera Settings.
+Photos are downsampled while decoding to a maximum dimension of 1024 pixels, or 512 pixels in Ultra-Low-RAM mode; transparent pixels are composited onto white and the result is compressed as JPEG. Images shared from other apps start a fresh chat, are sent with a concise description prompt, and the completed reply is spoken aloud. Shared text is placed in a new chat. Text and Markdown files can also be attached up to 1 MiB. Photo capture, attachment, and countdown actions provide TalkBack feedback; haptic vibration can be disabled in Camera Settings.
 
 ### Speech and assistant mode
 
-The TTS Engine & Voice screen lists the system default and installed engines and voices, including engines such as Pocket TTS and Google TTS when installed and visible to Android. Select a voice, preview it with Test Voice, enable Auto-Read, and set speech rate from 0.75× to 2.5×. Long answers are split into safe sentence-oriented chunks. Each completed assistant reply has Listen/Stop, Copy, Regenerate, and Shorter/Longer actions.
+The TTS Engine & Voice screen lists the system default and installed engines and voices, including engines such as Pocket TTS and Google TTS when installed and visible to Android. Select a voice, preview it with Test Voice, enable Auto-Read, and set speech rate from 0.75× to 2.5×. Long answers are split into safe sentence-oriented chunks. Each completed assistant reply has Listen/Stop, Copy, Share, Regenerate, and Shorter/Longer actions. Optional Hands-free Conversation Loop opens voice recognition one second after TTS finishes; Quick Chat sends recognized voice directly. Volume Down can stop TTS and launch voice recognition.
 
 Lantern registers `ACTION_ASSIST` and Android VoiceInteractionService components. To make Lantern the active assistant, open **Settings → Apps → Default apps → Digital assistant app** (wording may vary by Android build), select Lantern, then enable **Auto-start Voice Input when launched as Assistant** in Lantern settings if you want the assistant gesture to start listening immediately. Android may continue to use its own configured speech recognition provider for RecognizerIntent voice input.
 
@@ -49,7 +49,8 @@ Lantern registers `ACTION_ASSIST` and Android VoiceInteractionService components
 - Conversations are stored locally, titled from their first prompt, and can be reopened or deleted from Chat History. Export an active chat as `.txt`.
 - System Prompts lets you create, select, edit, and delete prompt presets and import or export a prompt as `.txt`.
 - Backup & Restore exports/imports Lantern settings as `.json`, including server, speech, camera, prompt, assistant, and RAM Saver settings. It does not include chat history.
-- RAM Saver options include 512-pixel image mode, omitting base64 photos from saved history, limiting context to the latest 10 messages, and clearing temporary photo files.
+- RAM Saver options include 512-pixel image mode, omitting base64 photos from saved history, limiting context to the latest 10 turns, and clearing temporary photo files. The gallery picker supports up to four images per turn; prior image context is retained in-memory and in saved history when image omission is disabled.
+- Ollama settings select `num_ctx` (Auto, 8192, 16384, 32768, 65536) and keep-alive (5m, 30m, 2h, Always). Check Loaded Model RAM queries `/api/ps` for reported model size, VRAM usage, and context length.
 - Keep Screen Awake During Responses can prevent display sleep while generation is active.
 - Generation speed display, spoken speed stats, Read Text camera button, audio earcons, and Auto-Read can be configured independently.
 
@@ -130,7 +131,7 @@ Keep the keystore and passwords backed up securely. Never commit or share them. 
 The versioned release artifact and SHA-256 checksum are published in the GitHub Release for this repository. To verify a downloaded APK:
 
 ```sh
-sha256sum -c Lantern-v1.2-android.apk.sha256
+sha256sum -c Lantern-v1.3-android.apk.sha256
 ```
 
 ## License

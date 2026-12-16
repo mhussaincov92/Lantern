@@ -11,3 +11,6 @@
 -keep class androidx.camera.** { *; }
 -keep class com.google.common.util.concurrent.ListenableFuture { *; }
 -keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
+
+-keep class com.localchat.app.CameraActivity { *; }
+-keep class com.localchat.app.**$* { *; }

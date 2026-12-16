@@ -23,7 +23,15 @@ import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.SurfaceOrientedMeteringPointFactory
 import androidx.camera.core.Preview
+import androidx.camera.camera2.interop.Camera2Interop
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
@@ -38,16 +46,27 @@ class CameraActivity : ComponentActivity() {
     private var capture: ImageCapture? = null
     private var camera: Camera? = null
     private var cameraProvider: ProcessCameraProvider? = null
+    private var analysis: ImageAnalysis? = null
     private lateinit var executor: ExecutorService
     private lateinit var torchButton: Button
     private lateinit var captureButton: Button
     private lateinit var cancelButton: Button
+    private lateinit var usePhotosButton: Button
     private lateinit var countdownText: TextView
     private lateinit var previewView: PreviewView
     private var torchOn = false
     private var captureInProgress = false
     private var timer: CountDownTimer? = null
     private var countdownRemaining = 0
+    private var lastLumaSample = 0L
+    private var torchSetAutomatically = false
+    private var focusAnnounced = false
+    private var focusRequestedAt = 0L
+    private var sharpSamples = 0
+    private var darkSamples = 0
+    private var brightSamples = 0
+    private val capturedPhotos = mutableListOf<String>()
+    private val maxPhotos by lazy { intent.getIntExtra("max_photos", 1).coerceIn(1, 4) }
     private val prefs by lazy { getSharedPreferences("settings", Context.MODE_PRIVATE) }
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) startCamera() else { announce("Camera permission is required to capture a photo."); finish() }
@@ -75,6 +94,7 @@ class CameraActivity : ComponentActivity() {
                     return@setOnClickListener
                 }
                 torchOn = !torchOn
+                torchSetAutomatically = false
                 camera?.cameraControl?.enableTorch(torchOn)
                 text = if (torchOn) "Flashlight on" else "Flashlight off"
                 contentDescription = if (torchOn) "Flashlight on. Double tap to turn off" else "Flashlight off. Double tap to turn on"
@@ -105,11 +125,19 @@ class CameraActivity : ComponentActivity() {
             isEnabled = false
             setOnClickListener { requestCapture() }
         }
+        usePhotosButton = Button(this).apply {
+            text = "Use photos"
+            contentDescription = "Use captured photos"
+            minHeight = dp(60)
+            visibility = View.GONE
+            setOnClickListener { finishWithPhotos() }
+        }
         root.addView(torchButton)
         root.addView(countdownText)
         root.addView(cancelButton)
         root.addView(previewView)
         root.addView(captureButton)
+        root.addView(usePhotosButton)
         setContentView(root)
         ViewCompat.requestApplyInsets(root)
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
@@ -118,15 +146,89 @@ class CameraActivity : ComponentActivity() {
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
+    private fun focusAt(x: Float, y: Float, width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        val point = SurfaceOrientedMeteringPointFactory(width.toFloat(), height.toFloat()).createPoint(x, y)
+        val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE).setAutoCancelDuration(3, java.util.concurrent.TimeUnit.SECONDS).build()
+        focusAnnounced = false; focusRequestedAt = System.currentTimeMillis(); sharpSamples = 0
+        camera?.cameraControl?.startFocusAndMetering(action)?.addListener({
+            if (prefs.getBoolean("guided_focus_cues", true) && prefs.getBoolean("focus_lock_speech", true)) announce("Focusing camera on selected area.")
+        }, ContextCompat.getMainExecutor(this))
+    }
+
     private fun startCamera() {
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
             try {
                 val provider = future.get()
                 cameraProvider = provider
-                val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
+                val previewBuilder = Preview.Builder()
+                Camera2Interop.Extender(previewBuilder).setSessionCaptureCallback(object : CameraCaptureSession.CaptureCallback() {
+                    override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+                        val state = result.get(CaptureResult.CONTROL_AF_STATE) ?: return
+                        val locked = state == CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED || state == CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED
+                        runOnUiThread {
+                            if (locked && !focusAnnounced && prefs.getBoolean("guided_focus_cues", true)) {
+                                focusAnnounced = true
+                                if (prefs.getBoolean("focus_lock_speech", true)) announce("Focus locked. Photo is ready to capture.")
+                                if (prefs.getBoolean("focus_lock_haptic", true)) vibrateFocus()
+                            } else if (!locked && state == CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN) focusAnnounced = false
+                        }
+                    }
+                })
+                val preview = previewBuilder.build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
                 val imageCapture = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build()
-                camera = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture)
+                val imageAnalysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
+                imageAnalysis.setAnalyzer(executor) { frame ->
+                    val now = System.currentTimeMillis()
+                    if (now - lastLumaSample >= 500) {
+                        lastLumaSample = now
+                        val plane = frame.planes.firstOrNull()
+                        if (plane != null) {
+                            val buffer = plane.buffer.duplicate(); var total = 0L; var squares = 0L; var count = 0
+                            val stride = maxOf(1, buffer.remaining() / 128)
+                            while (buffer.hasRemaining() && count < 128) { val sample = buffer.get().toInt() and 255; total += sample; squares += sample.toLong() * sample; count++; if (buffer.hasRemaining()) buffer.position((buffer.position() + stride - 1).coerceAtMost(buffer.limit())) }
+                            val luma = if (count > 0) total / count else 255L
+                            val contrast = if (count > 0) squares / count - (total / count) * (total / count) else 0L
+                            runOnUiThread {
+                                // Some GSI camera HALs omit AF_STATE callbacks. After a focus request,
+                                // use stable center-frame luminance contrast as a conservative fallback.
+                                if (focusRequestedAt > 0 && !focusAnnounced && now - focusRequestedAt > 500 && contrast > 180) {
+                                    sharpSamples++
+                                    if (sharpSamples >= 2 && prefs.getBoolean("guided_focus_cues", true)) {
+                                        focusAnnounced = true; focusRequestedAt = 0; sharpSamples = 0
+                                        if (prefs.getBoolean("focus_lock_speech", true)) announce("Image looks focused. Photo is ready to capture.")
+                                        if (prefs.getBoolean("focus_lock_haptic", true)) vibrateFocus()
+                                    }
+                                } else if (contrast <= 180) sharpSamples = 0
+                                if (luma < 38) darkSamples++ else darkSamples = 0
+                                if (luma > 100) brightSamples++ else brightSamples = 0
+                                if (prefs.getBoolean("auto_torch_low_light", false) && darkSamples >= 2 && !torchOn && camera?.cameraInfo?.hasFlashUnit() == true) {
+                                    torchOn = true; torchSetAutomatically = true; camera?.cameraControl?.enableTorch(true)
+                                    darkSamples = 0
+                                    torchButton.text = "Flashlight on"; torchButton.contentDescription = "Flashlight on automatically in low light. Double tap to turn off"
+                                    announce("Low light detected. Flashlight is on.")
+                                }
+                                if (brightSamples >= 4 && torchSetAutomatically) {
+                                    torchOn = false; torchSetAutomatically = false; camera?.cameraControl?.enableTorch(false)
+                                    brightSamples = 0
+                                    torchButton.text = "Flashlight off"; torchButton.contentDescription = "Flashlight off. Double tap to turn on"
+                                    announce("Lighting improved. Flashlight is off.")
+                                }
+                            }
+                        }
+                    }
+                    frame.close()
+                }
+                analysis = imageAnalysis
+                previewView.setOnTouchListener { view, event ->
+                    if (event.action == android.view.MotionEvent.ACTION_UP) {
+                        focusAt(event.x, event.y, view.width, view.height)
+                        true
+                    } else true
+                }
+                previewView.setOnClickListener { focusAt(previewView.width / 2f, previewView.height / 2f, previewView.width, previewView.height) }
+                camera = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture, imageAnalysis)
                 capture = imageCapture
                 torchButton.isEnabled = camera?.cameraInfo?.hasFlashUnit() == true
                 if (!torchButton.isEnabled) torchButton.contentDescription = "Flashlight unavailable on this camera"
@@ -212,10 +314,21 @@ class CameraActivity : ComponentActivity() {
         activeCapture.takePicture(options, executor, object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(result: ImageCapture.OutputFileResults) {
                 runOnUiThread {
-                    closeCamera()
-                    announce("Photo captured and attached")
-                    setResult(RESULT_OK, intent.putExtra("photo_path", target.absolutePath))
-                    finish()
+                    capturedPhotos.add(target.absolutePath)
+                    if (maxPhotos == 1) {
+                        announce("Photo captured and attached")
+                        setResult(RESULT_OK, intent.putExtra("photo_path", target.absolutePath).putStringArrayListExtra("photo_paths", arrayListOf(target.absolutePath)))
+                        finish()
+                    } else {
+                        captureInProgress = false
+                        captureButton.isEnabled = capturedPhotos.size < maxPhotos
+                        captureButton.text = if (capturedPhotos.size < maxPhotos) "Capture next photo" else "Maximum photos reached"
+                        captureButton.contentDescription = "${capturedPhotos.size} of $maxPhotos photos captured. ${if (capturedPhotos.size < maxPhotos) "Capture next photo" else "Use photos"}"
+                        usePhotosButton.visibility = View.VISIBLE
+                        usePhotosButton.text = "Use ${capturedPhotos.size} photo${if (capturedPhotos.size == 1) "" else "s"}"
+                        usePhotosButton.contentDescription = "Use ${capturedPhotos.size} captured photos"
+                        announce("Photo ${capturedPhotos.size} of $maxPhotos captured. Capture another photo or use photos.")
+                    }
                 }
             }
             override fun onError(error: ImageCaptureException) {
@@ -235,12 +348,25 @@ class CameraActivity : ComponentActivity() {
         })
     }
 
+    private fun finishWithPhotos() {
+        if (capturedPhotos.isEmpty()) { announce("Capture at least one photo first."); return }
+        announce("${capturedPhotos.size} photos attached")
+        setResult(RESULT_OK, intent.putExtra("photo_path", capturedPhotos.first()).putStringArrayListExtra("photo_paths", ArrayList(capturedPhotos)))
+        finish()
+    }
+
     private fun vibrateIfEnabled() {
         if (!prefs.getBoolean("camera_haptics", true)) return
+        vibrateFocus()
+    }
+
+    private fun vibrateFocus() {
         runCatching {
             val vibrator = if (Build.VERSION.SDK_INT >= 31) getSystemService(VibratorManager::class.java).defaultVibrator
             else @Suppress("DEPRECATION") getSystemService(VIBRATOR_SERVICE) as Vibrator
-            if (Build.VERSION.SDK_INT >= 26) vibrator.vibrate(VibrationEffect.createOneShot(45, VibrationEffect.DEFAULT_AMPLITUDE))
+            if (Build.VERSION.SDK_INT >= 30 && vibrator.areEffectsSupported(VibrationEffect.EFFECT_TICK).firstOrNull() == android.os.Vibrator.VIBRATION_EFFECT_SUPPORT_YES) {
+                vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
+            } else if (Build.VERSION.SDK_INT >= 26) vibrator.vibrate(VibrationEffect.createOneShot(30, 120))
             else @Suppress("DEPRECATION") vibrator.vibrate(45)
         }
     }
@@ -258,8 +384,10 @@ class CameraActivity : ComponentActivity() {
         runCatching { camera?.cameraControl?.enableTorch(false) }
         torchOn = false
         runCatching { cameraProvider?.unbindAll() }
+        runCatching { analysis?.clearAnalyzer() }
         camera = null
         capture = null
+        analysis = null
         cameraProvider = null
     }
 

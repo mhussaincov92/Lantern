@@ -4,7 +4,7 @@ plugins {
 }
 android {
  namespace="com.localchat.app"; compileSdk=36
- defaultConfig { applicationId="com.localchat.app"; minSdk=26; targetSdk=35; versionCode=3; versionName="1.2" }
+ defaultConfig { applicationId="com.localchat.app"; minSdk=26; targetSdk=35; versionCode=4; versionName="1.3" }
  signingConfigs { create("release") { val props = Properties(); val propsFile = rootProject.file("keystore.properties"); if (propsFile.exists()) propsFile.inputStream().use { props.load(it) }; storeFile = rootProject.file(props.getProperty("storeFile", "release.keystore")); storePassword = props.getProperty("storePassword"); keyAlias = props.getProperty("keyAlias", "localchatrelease"); keyPassword = props.getProperty("keyPassword") } }
  buildTypes { getByName("release") { isMinifyEnabled = true; isShrinkResources = true; signingConfig = signingConfigs.getByName("release"); proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") } }
  buildFeatures { compose=true }
