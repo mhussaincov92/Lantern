@@ -39,6 +39,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.File
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -84,10 +85,17 @@ class CameraActivity : ComponentActivity() {
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
+        val backButton = Button(this).apply {
+            text = "Back"
+            contentDescription = "Back"
+            minHeight = dp(64)
+            setOnClickListener { finish() }
+        }
         torchButton = Button(this).apply {
             text = "Flashlight off"
             contentDescription = "Flashlight off. Double tap to turn on"
             minHeight = dp(64)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener {
                 if (camera?.cameraInfo?.hasFlashUnit() != true) {
                     announce("This camera does not provide a flashlight.")
@@ -99,6 +107,11 @@ class CameraActivity : ComponentActivity() {
                 text = if (torchOn) "Flashlight on" else "Flashlight off"
                 contentDescription = if (torchOn) "Flashlight on. Double tap to turn off" else "Flashlight off. Double tap to turn on"
             }
+        }
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            addView(backButton)
+            addView(torchButton)
         }
         previewView = PreviewView(this).apply {
             layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
@@ -132,7 +145,7 @@ class CameraActivity : ComponentActivity() {
             visibility = View.GONE
             setOnClickListener { finishWithPhotos() }
         }
-        root.addView(torchButton)
+        root.addView(topRow)
         root.addView(countdownText)
         root.addView(cancelButton)
         root.addView(previewView)
@@ -297,6 +310,10 @@ class CameraActivity : ComponentActivity() {
     }
 
     private fun capturePhoto() {
+        if (capturedPhotos.size >= maxPhotos) {
+            announce("Maximum of $maxPhotos photos reached. Use the captured photos.")
+            return
+        }
         val activeCapture = capture
         if (activeCapture == null || captureInProgress) {
             if (activeCapture == null) announce("Camera is not ready to capture yet.")
@@ -309,7 +326,7 @@ class CameraActivity : ComponentActivity() {
         announce("Capturing photo…")
         playPhotoCue()
         vibrateIfEnabled()
-        val target = File(cacheDir, "quick_photo_${System.currentTimeMillis()}.jpg")
+        val target = File(cacheDir, "quick_photo_${UUID.randomUUID()}.jpg")
         val options = ImageCapture.OutputFileOptions.Builder(target).build()
         activeCapture.takePicture(options, executor, object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(result: ImageCapture.OutputFileResults) {

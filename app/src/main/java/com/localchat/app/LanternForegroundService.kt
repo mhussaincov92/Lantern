@@ -1,0 +1,192 @@
+package com.localchat.app
+
+import android.app.ForegroundServiceStartNotAllowedException
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import android.util.Log
+import androidx.core.content.ContextCompat
+
+class LanternForegroundService : Service() {
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        ensureNotificationChannel()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val action = intent?.action ?: ACTION_START
+        if (action == ACTION_STOP) {
+            releaseLocks()
+            stopForegroundCompat()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val text = intent?.getStringExtra(EXTRA_STATUS) ?: "Lantern is generating a response…"
+        acquireLocks()
+        promoteToForeground(text)
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        releaseLocks()
+        stopForegroundCompat()
+        super.onDestroy()
+    }
+
+    private fun ensureNotificationChannel() {
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "Lantern active session",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Keeps local AI generation and speech playback active in the background"
+                setShowBadge(false)
+            }
+            nm.createNotificationChannel(channel)
+        }
+    }
+
+    private fun buildNotification(statusText: String): Notification {
+        val launchIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            0,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val iconRes = applicationInfo.icon.takeIf { it != 0 } ?: android.R.drawable.sym_def_app_icon
+        return Notification.Builder(this, CHANNEL_ID)
+            .setContentTitle("Lantern")
+            .setContentText(statusText)
+            .setSmallIcon(iconRes)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(pendingIntent)
+            .build()
+    }
+
+    private fun promoteToForeground(statusText: String) {
+        val notification = buildNotification(statusText)
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (e: Exception) {
+            if (Build.VERSION.SDK_INT >= 31 && e is ForegroundServiceStartNotAllowedException) {
+                Log.w(TAG, "Foreground service start not allowed: ${e.message}")
+            } else {
+                Log.w(TAG, "Failed to enter foreground: ${e.message}")
+            }
+        }
+    }
+
+    private fun stopForegroundCompat() {
+        runCatching {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        }
+    }
+
+    private fun acquireLocks() {
+        runCatching {
+            if (wakeLock == null) {
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Lantern::ActiveSessionLock").apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wakeLock?.isHeld != true) {
+                wakeLock?.acquire(30 * 60 * 1000L)
+            }
+        }
+        runCatching {
+            if (wifiLock == null) {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                val mode = if (Build.VERSION.SDK_INT >= 29) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wm.createWifiLock(mode, "Lantern::ActiveWifiLock").apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wifiLock?.isHeld != true) {
+                wifiLock?.acquire()
+            }
+        }
+    }
+
+    private fun releaseLocks() {
+        runCatching {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        }
+        runCatching {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
+        }
+    }
+
+    companion object {
+        private const val TAG = "LanternForegroundSvc"
+        private const val CHANNEL_ID = "lantern_active_session"
+        private const val NOTIFICATION_ID = 4101
+        private const val ACTION_START = "com.localchat.app.ACTION_START_SESSION"
+        private const val ACTION_STOP = "com.localchat.app.ACTION_STOP_SESSION"
+        private const val EXTRA_STATUS = "status"
+
+        @Volatile
+        private var lastActive = false
+
+        fun sync(context: Context, generating: Boolean, speaking: Boolean) {
+            val active = generating || speaking
+            val appCtx = context.applicationContext
+            if (!active) {
+                if (!lastActive) return
+                lastActive = false
+                runCatching {
+                    appCtx.startService(Intent(appCtx, LanternForegroundService::class.java).setAction(ACTION_STOP))
+                }.onFailure {
+                    runCatching { appCtx.stopService(Intent(appCtx, LanternForegroundService::class.java)) }
+                }
+                return
+            }
+            lastActive = true
+            val status = when {
+                generating -> "Lantern is generating a response…"
+                else -> "Lantern is speaking…"
+            }
+            val intent = Intent(appCtx, LanternForegroundService::class.java)
+                .setAction(ACTION_START)
+                .putExtra(EXTRA_STATUS, status)
+            try {
+                ContextCompat.startForegroundService(appCtx, intent)
+            } catch (e: Exception) {
+                if (Build.VERSION.SDK_INT >= 31 && e is ForegroundServiceStartNotAllowedException) {
+                    Log.w(TAG, "Cannot start foreground service from background: ${e.message}")
+                } else {
+                    Log.w(TAG, "Error starting foreground service: ${e.message}")
+                }
+            }
+        }
+    }
+}

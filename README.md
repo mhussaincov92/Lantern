@@ -3,7 +3,7 @@
 **Lantern is an accessible Android chat client for local network language-model servers.** It is built in Kotlin with Jetpack Compose and is designed for TalkBack, voice interaction, and private, user-selected inference endpoints.
 
 - **Author:** Majid Hussain
-- **Current version:** 1.3
+- **Latest release:** [GitHub Releases](https://github.com/mhussaincov92/Lantern/releases/latest)
 - **Android:** `minSdk 26`, `compileSdk 36`
 - **Application ID:** `com.localchat.app`
 - **License:** MIT
@@ -14,7 +14,7 @@ Lantern can be selected as Android's Digital Assistant. It does not require a La
 
 ### TalkBack-first navigation and live chat
 
-Lantern uses separate full screens with a labeled Back action: Main Chat, Chat History, Server & Model, Settings, Camera Settings, Guided Focus & Vision Assistance, TTS Engine & Voice, System Prompts, and Backup & Restore. New Chat clears the active conversation and announces the action. Controls have descriptive labels and accessible touch targets; status updates are kept quiet while a response streams, then completion is announced once.
+Lantern uses separate full screens with a labeled Back action: Main Chat, Chat History, Server Setup, Saved Servers, Select Model, Settings, dedicated Speech & Accessibility, Assistant & Audio, Camera Settings, Guided Focus & Vision Assistance, Ollama Model Memory, RAM Saver & Performance, TTS Engine & Voice, System Prompts, and Backup & Restore. New Chat clears the active conversation and announces the action. Controls have descriptive labels and accessible touch targets; status updates are kept quiet while a response streams, then completion is announced once.
 
 The chat screen shows user prompts in bubbles, assistant replies in readable cards, and attached photo thumbnails. While a response is pending it reports **Working…**, **Analyzing image…**, or **Generating…**. Generation speed can show an estimated tokens-per-second (`t/s`) footer. Optional subtle earcons signal generation start, completion, and photo capture.
 
@@ -25,12 +25,13 @@ On Wi-Fi, Lantern scans the device's `/24` subnet in parallel for these default 
 | Backend | Port | Discovery endpoint |
 | --- | ---: | --- |
 | Ollama | 11434 | `/api/tags` |
+| Microsoft Foundry Local | 5272 | `/v1/models` |
 | KoboldCpp | 5001 | `/v1/models` |
 | llama.cpp and OpenAI-compatible servers | 8080, 8000, 5000, 1234 | `/v1/models` |
 
 You can also enter an `http://` or `https://` server URL manually, set an optional API key, test the connection, and select a model. The chosen endpoint and model persist across restarts. Chat completions stream over SSE through `/v1/chat/completions`; Ollama uses its native `/api/chat` format, including the raw base64 image array for vision. Streaming read and call timeouts are unlimited so slower local vision requests can finish. Server error messages are displayed and announced.
 
-Lantern supports Ollama, llama.cpp's `llama-server`, KoboldCpp, LM Studio, and other servers that implement the supported Ollama or OpenAI-compatible APIs. Vision requires a vision-capable model on the selected server.
+Lantern supports Ollama, Microsoft Foundry Local, llama.cpp's `llama-server`, KoboldCpp, LM Studio, and other servers that implement the supported Ollama or OpenAI-compatible APIs. Vision requires a vision-capable model on the selected server.
 
 ### Camera, photos, and vision
 
@@ -89,7 +90,7 @@ Start `llama-server` with its model and a LAN host bind, for example:
 
 ### KoboldCpp and other OpenAI-compatible servers
 
-Configure the server to bind to `0.0.0.0` (or its LAN IP), expose its OpenAI-compatible API, and allow the chosen port in the firewall. KoboldCpp is commonly available on port 5001; LM Studio commonly uses 1234. Lantern also probes 8000 and 5000. If a service uses a different address or port, add it manually in Server & Model.
+Configure the server to bind to `0.0.0.0` (or its LAN IP), expose its OpenAI-compatible API, and allow the chosen port in the firewall. Microsoft Foundry Local commonly uses port 5272, KoboldCpp uses port 5001, and LM Studio commonly uses 1234. Lantern also probes 8080, 8000, and 5000. If a service uses a different address or port, add it manually in Server Setup.
 
 ## Build from source
 
@@ -128,10 +129,10 @@ Keep the keystore and passwords backed up securely. Never commit or share them. 
 
 ## Release APK
 
-The versioned release artifact and SHA-256 checksum are published in the GitHub Release for this repository. To verify a downloaded APK:
+The versioned release artifact and SHA-256 checksum are published on the [latest GitHub Release](https://github.com/mhussaincov92/Lantern/releases/latest) for this repository. To verify a downloaded APK:
 
 ```sh
-sha256sum -c Lantern-v1.3-android.apk.sha256
+sha256sum -c Lantern-v<version>-android.apk.sha256
 ```
 
 ## License
