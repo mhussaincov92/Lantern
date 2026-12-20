@@ -909,3 +909,12 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - The crypto class and tests have been committed, but no local Gradle test/build has yet verified them. Next: fetch/review the exact committed sources, then ask the maintainer to pull and run `testDebugUnitTest assembleDebug` before building further layers.
 - No ZIP writer, manifest validation, SQLite snapshot, attachment packaging, restore journal, SAF integration, or backup UI has been implemented yet.
 - Do not claim a full backup is available until all of those layers and failure-injection tests are complete.
+
+
+### AES-GCM provisional-plaintext regression test — 2026-12-20
+
+- Added `modifiedCiphertextMayWriteProvisionalPlaintextBeforeAuthenticationFails` to `BackupCryptoTest.kt` in commit `b6807daf53bde5214eefafc5da8789db559c39ab`.
+- The test encrypts a payload larger than the crypto buffer, tampers with the authentication tag, then confirms decryption fails while provisional plaintext has already been written to the supplied output stream.
+- This makes the critical staging contract executable: callers must decrypt only to an isolated private staging file and discard it completely unless `BackupCrypto.decrypt` returns successfully. They must not parse the ZIP or move any files from that output before authentication completes.
+- The test source was re-fetched from the feature branch and its presence/assertions verified. It has **not** been run locally. The full `testDebugUnitTest assembleDebug` task is now required before implementing the ZIP layer.
+- No production code changed. No changes were made to the Python `lantern-kb` repository.
