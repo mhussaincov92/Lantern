@@ -78,7 +78,7 @@ import java.util.concurrent.TimeUnit
 
 private data class ModelOption(val id:String,val isDownloaded:Boolean=true,val availabilityLabel:String?=null,val unavailableMessage:String?=null,val displayName:String?=null)
 private data class SavedServer(val name:String,val base:String,val key:String="",val backend:String="",val isCustomName:Boolean=false,val apiProtocol:String="",val serverType:String="")
-private data class Server(val name:String,val base:String,val models:List<ModelOption>,val apiProtocol:String,val hasCacheMetadata:Boolean=false,val serverType:String="")
+private data class Server(val name:String,val base:String,val models:List<ModelOption>,val apiProtocol:String,val hasCacheMetadata:Boolean=false,val serverType:String="",val serverVersion:String="")
 private data class FetchedModels(val models:List<ModelOption>,val apiProtocol:String,val serverVersion:String="",val runningModels:List<String> = emptyList(),val serverType:String="")
 private data class Turn(val user:String,val answer:String="",val image:String?=null,val tokenCount:Int=0,val speedTps:Double=0.0,val images:List<String> = image?.let(::listOf) ?: emptyList(),val audio:String?=null)
 data class TtsVoiceOption(val name:String,val label:String,val searchText:String=label)
@@ -572,7 +572,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
       ollamaKeepAlive=prefs.getString("${settingsPrefix}_ollama_keep_alive",if(migrated)legacyKeepAlive else "2h")?:"2h"
       if(migrated)prefs.edit().putString("${settingsPrefix}_ollama_num_ctx",ollamaContext).putString("${settingsPrefix}_ollama_keep_alive",ollamaKeepAlive).apply()
      }
-     val protocolLabel=when(fetched.serverType){"ollama"->"Ollama API";"lm_studio"->"LM Studio";else->"OpenAI-compatible API"}
+     val protocolLabel=when(fetched.serverType){"ollama"->"Ollama API";"lm_studio"->"LM Studio";"koboldcpp"->"KoboldCpp";else->"OpenAI-compatible API"}
       val updatedSaved=upsertSavedServer(savedServers,norm,targetKey,protocolLabel,fetched.apiProtocol,fetched.serverType)
      savedServers=updatedSaved
      saveSavedServers(prefs,updatedSaved)
@@ -637,14 +637,14 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    if(norm!=base&&oldDedupe!=newDedupe){
     val oldEntry=savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}
     if(oldEntry!=null)migrateServerSettings(prefs,oldEntry.base,norm)
-    val backend=when(fetched.serverType){ "ollama"->"Ollama API"; "lm_studio"->"LM Studio"; else->"OpenAI-compatible API" }
+    val backend=when(fetched.serverType){ "ollama"->"Ollama API"; "lm_studio"->"LM Studio"; "koboldcpp"->"KoboldCpp"; else->"OpenAI-compatible API" }
     val migrated=if(oldEntry!=null){
      val updatedName=if(oldEntry.isCustomName&&oldEntry.name.isNotBlank())oldEntry.name else defaultServerName(norm,backend)
      savedServers.filterNot{serverDedupeKey(it.base)==newDedupe}.map{if(serverDedupeKey(it.base)==oldDedupe)it.copy(base=norm,backend=backend,apiProtocol=fetched.apiProtocol,serverType=fetched.serverType,name=updatedName) else it}
     }else upsertSavedServer(savedServers,norm,key,backend,fetched.apiProtocol,fetched.serverType)
     savedServers=migrated;saveSavedServers(prefs,migrated)
    }
-   val refreshedBackend=when(fetched.serverType){"ollama"->"Ollama API";"lm_studio"->"LM Studio";else->"OpenAI-compatible API"}
+   val refreshedBackend=when(fetched.serverType){"ollama"->"Ollama API";"lm_studio"->"LM Studio";"koboldcpp"->"KoboldCpp";else->"OpenAI-compatible API"}
    savedServers=upsertSavedServer(savedServers,norm,key,refreshedBackend,fetched.apiProtocol,fetched.serverType)
    saveSavedServers(prefs,savedServers)
    base=norm
@@ -1159,6 +1159,7 @@ private suspend fun checkServerLiveness(base:String,key:String,apiProtocol:Strin
  if(base.isBlank()||apiProtocol.isBlank())return@withContext false
  val path=when{
   serverType=="lm_studio"->"/api/v1/models"
+  serverType=="koboldcpp"->"/api/extra/version"
   apiProtocol=="ollama"->"/api/tags"
   else->"/v1/models"
  }
@@ -1188,6 +1189,14 @@ private suspend fun discoverSinglePort(context:Context,port:Int,checkLmStudio:Bo
 private suspend fun discover(context:Context):List<Server> = withContext(Dispatchers.IO){val wifi=context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager;val ip=runCatching{wifi.connectionInfo.ipAddress}.getOrDefault(0);if(ip==0)return@withContext emptyList();val prefix="${ip and 255}.${ip shr 8 and 255}.${ip shr 16 and 255}.";val semaphore=Semaphore(48);val ports=listOf(11434,5272,5001,8080,8000,5000,1234);(1..254).flatMap{host->ports.map{port->async{semaphore.withPermit{probe("http://$prefix$host:$port",checkLmStudio=port==1234,quickProbe=true)}}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}}
 private suspend fun probe(base:String,key:String="",checkLmStudio:Boolean=true,quickProbe:Boolean=false):Server?=withContext(Dispatchers.IO){
  val norm=normalizeServerUrl(base)
+ val koboldVersion=readKoboldCppVersion(norm,key,quickProbe)
+ if(koboldVersion!=null){
+  val koboldModels=readModelEndpoint(norm,"/v1/models","data",key)
+  if(koboldModels!=null){
+   Log.i("LanternNetwork","probe success type=koboldcpp endpoint=/api/extra/version version=$koboldVersion models=${koboldModels.first.size}")
+   return@withContext Server("KoboldCpp",norm,koboldModels.first,"openai",koboldModels.second,"koboldcpp",koboldVersion)
+  }
+ }
  val native=readModelEndpoint(norm,"/api/tags","models",key)
  if(native!=null){
   Log.i("LanternNetwork","probe success type=ollama endpoint=/api/tags models=${native.first.size}")
@@ -1201,6 +1210,22 @@ private suspend fun probe(base:String,key:String="",checkLmStudio:Boolean=true,q
  val openAi=readModelEndpoint(norm,"/v1/models","data",key)?:return@withContext null
  Log.i("LanternNetwork","probe success type=openai_compatible endpoint=/v1/models models=${openAi.first.size}")
  Server("OpenAI-compatible API",norm,openAi.first,"openai",openAi.second,"openai_compatible")
+}
+private fun readKoboldCppVersion(base:String,key:String="",quickProbe:Boolean=false):String?{
+ var c:HttpURLConnection?=null
+ return try{
+  c=URL(base.trimEnd('/')+"/api/extra/version").openConnection() as HttpURLConnection
+  c.connectTimeout=if(quickProbe)1000 else 2500;c.readTimeout=if(quickProbe)1500 else 4000
+  if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
+  val code=c.responseCode
+  if(code !in 200..299)return null
+  val payload=JSONObject(c.inputStream.bufferedReader().use{it.readText()})
+  if(payload.optString("result")!="KoboldCpp")return null
+  payload.optString("version").takeIf{it.isNotBlank()}
+ }catch(e:Exception){
+  Log.d("LanternNetwork","KoboldCpp fingerprint unavailable: ${e.message}")
+  null
+ }finally{runCatching{c?.disconnect()}}
 }
 private fun readLmStudioModels(base:String,key:String="",quickProbe:Boolean=false):List<ModelOption>?{
  var c:HttpURLConnection?=null
