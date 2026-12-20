@@ -620,3 +620,13 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - This confirms the changed tasks were actually executed (unlike the preceding all-up-to-date checkpoint), and the combined `testDebugUnitTest assembleDebug` task completed successfully for this branch baseline. This includes the four new `BoundedTextImportTest` cases, subject to Gradle's successful task result.
 - The separate `.\gradlew.bat --stop` command was part of the agreed workflow; no claim is made about unrelated Java processes.
 - This is local JVM unit-test and debug APK build verification only. No device install, runtime import attempt, malformed-provider test, or Android storage-provider compatibility test was performed.
+
+### Attachment retry verification memory reduction — 2026-12-20
+
+- Reviewed `ConversationRepository.verifyExistingAttachments()`. Previously it decoded every incoming image/audio Base64 payload into a retained list before querying SQLite, then loaded each stored payload for comparison. Peak temporary memory therefore included all decoded incoming attachments plus the currently-read stored attachment.
+- Changed the expected list to retain the already-present Base64 strings and decode only the attachment currently being checked. The decoded incoming payload is released from the loop's live references before the next attachment is processed.
+- Integrity behavior is preserved: attachment count/order/type/MIME/byte-size checks remain, file-backed stored data is still checked by AttachmentStore against recorded size and SHA-256, legacy inline rows are still decoded, and exact byte-for-byte comparison remains.
+- Invalid incoming Base64 now fails with a contextual retry-verification error.
+- Commit: `294469d` — decode retry attachments one at a time.
+- This reduces peak duplicate decoded-payload memory for multi-attachment retries; it does **not** eliminate the two simultaneous byte arrays for the single attachment currently being compared. A true streaming byte comparison could reduce that further, but should only be attempted with tests that preserve Android Base64.DEFAULT whitespace/error semantics.
+- Exact committed source has been refetched for static verification. Local JVM tests/debug APK build are still required. No device/runtime memory profiling was performed.
