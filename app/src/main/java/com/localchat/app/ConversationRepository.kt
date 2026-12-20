@@ -133,13 +133,16 @@ internal class ConversationRepository(
         promptPresetId: String?,
         position: Int,
         messageId: String,
-        userText: String
+        userText: String,
+        images: List<String> = emptyList(),
+        audio: String? = null
     ) {
         require(conversationId.isNotBlank()) { "Conversation ID must not be blank" }
         require(title.isNotBlank()) { "Conversation title must not be blank" }
         require(messageId.isNotBlank()) { "Message ID must not be blank" }
         require(position >= 0) { "Message position must not be negative" }
         val db = database.writableDatabase
+        val newAttachmentPaths = mutableListOf<String>()
         db.beginTransaction()
         try {
             val now = System.currentTimeMillis()
@@ -179,6 +182,28 @@ internal class ConversationRepository(
                     put("created_at", now)
                 }
                 db.insertOrThrow("messages", null, message)
+                images.forEachIndexed { attachmentPosition, image ->
+                    insertAttachment(
+                        db = db,
+                        messageId = messageId,
+                        type = "image",
+                        data = image,
+                        mimeType = "image/jpeg",
+                        position = attachmentPosition,
+                        createdPaths = newAttachmentPaths
+                    )
+                }
+                audio?.let { audioData ->
+                    insertAttachment(
+                        db = db,
+                        messageId = messageId,
+                        type = "audio",
+                        data = audioData,
+                        mimeType = "audio/wav",
+                        position = images.size,
+                        createdPaths = newAttachmentPaths
+                    )
+                }
             } else {
                 check(
                     existingMessage.first == conversationId &&
@@ -187,6 +212,9 @@ internal class ConversationRepository(
                 ) { "Checkpoint ID already belongs to a different message" }
             }
             db.setTransactionSuccessful()
+        } catch (error: Exception) {
+            newAttachmentPaths.forEach { path -> runCatching { attachmentStore.delete(path) } }
+            throw error
         } finally {
             db.endTransaction()
         }
