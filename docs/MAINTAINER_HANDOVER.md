@@ -304,7 +304,7 @@ The next three-pass work was performed on `fix/server-discovery-protocol` as fou
 - Next checkpoint: pull the branch and run the maintainer's preferred command:
   ```powershell
   git pull
-  .\\gradlew.bat assembleDebug > build.log 2>&1; Get-Content build.log -Tail 25
+  .\gradlew.bat assembleDebug > build.log 2>&1; Get-Content build.log -Tail 25
   ```
 - If the build succeeds, the maintainer can report only `BUILD SUCCESSFUL`. If it fails, provide `BUILD FAILED` plus the relevant preceding error lines.
 - Continue with focused automated tests and review the send/cancellation checkpoint path before starting the full ZIP backup implementation.
