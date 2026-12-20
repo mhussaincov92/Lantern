@@ -88,10 +88,21 @@ internal class AttachmentStore(context: Context) {
         relativePath: String,
         expectedSha256: String? = null,
         expectedByteSize: Long? = null
-    ): String = Base64.encodeToString(
-        readBytes(relativePath, expectedSha256, expectedByteSize),
-        Base64.NO_WRAP
-    )
+    ): String {
+        val file = resolve(relativePath)
+        if (!file.isFile) throw IllegalStateException("Attachment file is missing: $relativePath")
+        expectedByteSize?.let { expected ->
+            require(expected >= 0) { "Expected attachment size must not be negative" }
+            check(file.length() == expected) {
+                "Attachment size verification failed: $relativePath"
+            }
+        }
+        return AttachmentBase64Reader.encode(
+            input = file.inputStream(),
+            expectedSha256 = expectedSha256,
+            expectedByteSize = expectedByteSize
+        )
+    }
 
     fun delete(relativePath: String): Boolean {
         val file = resolve(relativePath)
