@@ -596,15 +596,20 @@ private fun normalizeServerUrl(raw:String):String{
  val withScheme=if("://" in trimmed)trimmed else "http://$trimmed"
  return runCatching{
   val u=URI(withScheme)
-  val scheme=(u.scheme?:"http").lowercase(Locale.ROOT)
+  val scheme=(u.scheme?:"").lowercase(Locale.ROOT)
   val host=(u.host?:"").lowercase(Locale.ROOT)
-  if(host.isBlank())trimmed else buildString{
+  // Server URLs are origins/base paths only. Reject credentials and URL
+  // components that could hide a different destination or leak in logs.
+  require(scheme=="http"||scheme=="https")
+  require(host.isNotBlank()&&u.rawUserInfo==null&&u.rawQuery==null&&u.rawFragment==null)
+  require(u.port==-1||u.port in 1..65535)
+  buildString{
    append(scheme).append("://").append(host)
    if(u.port!=-1)append(":").append(u.port)
    val path=u.rawPath?.trimEnd('/').orEmpty()
    if(path.isNotBlank())append(path)
   }
- }.getOrDefault(trimmed)
+ }.getOrDefault("")
 }
 
 private fun serverDedupeKey(raw:String):String{
@@ -735,7 +740,8 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   return savedServers.firstOrNull{serverDedupeKey(it.base)==dedupe}?.name?:detectBackendType(base)
  }
  fun connectAndLoadModels(targetUrl:String=base,targetKey:String=key,navigateOnSuccess:Boolean=false,fromScreen:LanternScreen=screen,knownProtocol:String="",knownServerType:String=""){
-  val norm=normalizeServerUrl(targetUrl).ifBlank{targetUrl.trim().trimEnd('/')}
+  val norm=normalizeServerUrl(targetUrl)
+  if(norm.isBlank()){announce("Enter a valid HTTP or HTTPS server URL without credentials, query parameters or fragments.");return}
   base=norm;key=targetKey;saveSettings()
   testing=true
   a.lifecycleScope.launch(Dispatchers.IO){
@@ -804,7 +810,8 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   reconnectTrigger++
  }
  suspend fun handleReconnected(newBase:String,detectedProtocol:String="",detectedServerType:String=""):Boolean{
-  val norm=normalizeServerUrl(newBase).ifBlank{newBase}
+  val norm=normalizeServerUrl(newBase)
+  if(norm.isBlank()){Log.w("LanternNetwork","Rejected invalid server URL during reconnect");return false}
   val oldDedupe=serverDedupeKey(base)
   val newDedupe=serverDedupeKey(norm)
   val protocolHint=detectedProtocol.ifBlank{savedServers.firstOrNull{serverDedupeKey(it.base)==newDedupe}?.apiProtocol?:savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}?.apiProtocol.orEmpty()}
