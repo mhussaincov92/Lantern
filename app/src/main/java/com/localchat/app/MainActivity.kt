@@ -1069,6 +1069,10 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     }
 
     withContext(Dispatchers.Main){
+     if(finalCheckpoint.isFailure){
+      requestError=requestError?: "The response could not be fully saved."
+      announce("Warning. The latest response could not be fully saved.")
+     }
      if(ioDisconnected){
       if(useStreamingTts)a.stopSpeak()
       shareAutoRead=false
@@ -1081,10 +1085,6 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
        shareAutoRead=false
        liveStatus="Request failed"
        announce("Request failed. ${requestFailure}")
-      }
-      if(finalCheckpoint.isFailure){
-       requestError=requestError?: "The response could not be fully saved."
-       announce("Warning. The latest response could not be fully saved.")
       }
       livenessJob?.cancel()
       livenessJob=null
