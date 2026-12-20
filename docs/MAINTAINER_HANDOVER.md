@@ -254,3 +254,50 @@ Suggested order:
 7. Revisit the broader action-taking digital assistant and secure updater as separate projects.
 
 When a task is resumed, first check the current branch and recent commits, fetch the relevant source, and update this handover file when a material architecture decision or verified milestone changes. Keep this file factual: clearly distinguish implemented, planned, and merely proposed behavior.
+
+
+## 12. Security-focused three-pass update — 2026-12-20
+
+The maintainer confirmed a successful local `assembleDebug` build after pulling commit `6adf8f8` (37 actionable tasks; `BUILD SUCCESSFUL in 12s`). That compile/package checkpoint covers the preceding history-selection, active-pointer ordering, startup-restore and settings-restore work. It does not cover the four later commits below.
+
+The next three-pass work was performed on `fix/server-discovery-protocol` as four small commits (four commits, two source files changed; compare from `6adf8f8` to `f1d0492`):
+
+### Pass 1 — fail closed on malformed legacy attachments
+
+- `LegacyConversationMigration.legacyImages()` no longer silently drops malformed entries from an `images` array.
+- An array entry must be a non-empty string other than the legacy literal `"null"`; invalid entries now abort the import.
+- A single `image` value must be absent/null or a string; other JSON types abort the import.
+- Base64 decode, private-file write, checksum verification, and SQLite transaction failure continue to abort migration. Original SharedPreferences are not deleted or rewritten, and the completion marker is not committed on failure.
+- This deliberately prefers a retryable migration error over silently completing with missing attachment data.
+
+### Pass 2 — stricter settings-backup validation
+
+- Settings JSON validation now checks the contents of optional history objects, not just the root JSON type.
+- History entries must be arrays of turn objects, or objects containing a turns array. Message text and response statistics must have expected JSON types; image attachment fields must have expected shapes.
+- History timestamp values must be numeric.
+- Server-specific preference keys must match the actual encoded server-key format and supported Ollama/LM Studio suffixes; arbitrary keys beginning with `server_settings_` are rejected.
+- Existing known preference type validation remains in place.
+- This is still the legacy JSON settings/history restore, **not** the full ZIP archive. Do not describe it as a complete conversation/database/attachment backup.
+
+### Pass 3 — stable prompt preset identities
+
+- `PromptPreset` now carries a UUID ID.
+- Legacy `system_prompts` entries without IDs receive UUIDs, which are persisted. Duplicate IDs are replaced.
+- Legacy positional `selected_prompt` values are translated to the corresponding preset UUID; the old default `general` resolves to the first preset. The stable ID is then persisted.
+- Prompt selection, editing, rename/save, import and deletion now target IDs rather than titles or list positions.
+- Conversation `prompt_preset_id` snapshots now receive the stable ID for new turns. Existing stored conversation rows are not rewritten by this change.
+- Preset content remains in SharedPreferences for now. Moving presets into SQLite is still a later, separately migrated step.
+
+### Verification boundary and next action
+
+- Static source checks after the four commits confirmed the UUID import, ID persistence, legacy-index mapping, ID-based selection/edit/delete, strict history validation, server-key allowlist and strict legacy attachment handling.
+- The latest source head is `f1d049259dd04a1cabeb61d386404941b35c9582`.
+- **The four security/prompt commits have not yet had a local Gradle build or device/runtime test.** The earlier user-reported successful build applies only through `6adf8f8`.
+- No automated persistence test suite has been added yet. Do not claim migration, restore, prompt-ID, rollback or runtime behavior is test-verified.
+- Next checkpoint: pull the branch and run the maintainer's preferred command:
+  ```powershell
+  git pull
+  .\\gradlew.bat assembleDebug > build.log 2>&1; Get-Content build.log -Tail 25
+  ```
+- If the build succeeds, the maintainer can report only `BUILD SUCCESSFUL`. If it fails, provide `BUILD FAILED` plus the relevant preceding error lines.
+- Continue with focused automated tests and review the send/cancellation checkpoint path before starting the full ZIP backup implementation.
