@@ -871,9 +871,11 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
 
     val elapsedForSpeed=((System.currentTimeMillis()-(if(firstToken>0)firstToken else started)).coerceAtLeast(1))/1000.0
     finalSpeedTps=if(succeeded)latestTokenCount/elapsedForSpeed else 0.0
-    runCatching{
+    val finalCheckpoint=runCatching{
      a.conversationRepository.checkpointAssistantResponse(newTurn.id,latestAssistantText,latestTokenCount,finalSpeedTps)
-    }.onFailure{error->
+    }
+    if(finalCheckpoint.isFailure){
+     val error=finalCheckpoint.exceptionOrNull()
      Log.e("LanternStorage","Final assistant checkpoint failed for message ${newTurn.id}",error)
      withContext(Dispatchers.Main){
       requestError=requestError?: "The response could not be fully saved."
