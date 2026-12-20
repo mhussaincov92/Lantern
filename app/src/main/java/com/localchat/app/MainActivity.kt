@@ -79,7 +79,7 @@ import java.util.concurrent.TimeUnit
 private data class ModelOption(val id:String,val isDownloaded:Boolean=true)
 private data class SavedServer(val name:String,val base:String,val key:String="",val backend:String="",val isCustomName:Boolean=false,val apiProtocol:String="")
 private data class Server(val name:String,val base:String,val models:List<ModelOption>,val apiProtocol:String,val hasCacheMetadata:Boolean=false)
-private data class FetchedModels(val models:List<ModelOption>,val apiProtocol:String)
+private data class FetchedModels(val models:List<ModelOption>,val apiProtocol:String,val serverVersion:String="",val runningModels:List<String> = emptyList())
 private data class Turn(val user:String,val answer:String="",val image:String?=null,val tokenCount:Int=0,val speedTps:Double=0.0,val images:List<String> = image?.let(::listOf) ?: emptyList(),val audio:String?=null)
 data class TtsVoiceOption(val name:String,val label:String,val searchText:String=label)
 private val settingsBackupKeys=setOf("url","model","key","saved_servers","auto_start","auto_read","speech_rate","system_prompt","trim_context","omit_images","ultra_low_ram","show_speed","speak_speed","show_ocr","keep_awake","audio_cues","camera_countdown","camera_haptics","volume_shutter","single_image_openai","selected_prompt","system_prompts","tts_engine","tts_voice","guided_focus_cues","focus_lock_haptic","focus_lock_speech","auto_torch_low_light","handsfree_loop","quick_chat","volume_down_voice","ollama_num_ctx","ollama_keep_alive","strip_think_tts","no_think_mode","stream_tts","combine_tts_screens")
@@ -535,7 +535,13 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
       serverStatus="Server found, but no models are currently loaded."
      }else{
       if(model.isBlank()||ready.none{it.id==model}){model=ready.firstOrNull()?.id?:""}
-      serverStatus="Connected to $serverLabel, ${ready.size} ${if(ready.size==1)"model" else "models"} available."
+      val runtimeSummary=if(fetched.apiProtocol=="ollama"){
+       buildString{
+        if(fetched.serverVersion.isNotBlank())append(", Ollama ").append(fetched.serverVersion)
+        if(fetched.runningModels.isNotEmpty())append(", ").append(fetched.runningModels.size).append(" currently running")
+       }
+      }else""
+      serverStatus="Connected to ${ready.size} ready models on $serverLabel$runtimeSummary."
       if(navigateOnSuccess){
        modelReturnScreen=fromScreen
        screen=LanternScreen.SELECT_MODEL
@@ -1069,6 +1075,22 @@ private fun fetchLoadedModelIds(base:String,key:String):Pair<Boolean,Set<String>
   c.disconnect()
  }
 }
+private fun fetchOllamaRuntimeInfo(base:String,key:String):Pair<String,List<String>>{
+ fun get(path:String):JSONObject?{
+  var c:HttpURLConnection?=null
+  return try{
+   c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection
+   c.connectTimeout=1800;c.readTimeout=1800
+   if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
+   if(c.responseCode !in 200..299)return null
+   JSONObject(c.inputStream.bufferedReader().use{it.readText()})
+  }catch(_:Exception){null}finally{runCatching{c?.disconnect()}}
+ }
+ val version=get("/api/version")?.optString("version").orEmpty()
+ val models=get("/api/ps")?.optJSONArray("models")
+ val running=if(models==null)emptyList()else (0 until models.length()).mapNotNull{i->models.optJSONObject(i)?.let{o->o.optString("name").ifBlank{o.optString("model")}.takeIf{it.isNotBlank()}}}
+ return version to running
+}
 private suspend fun fetchModels(base:String,key:String,knownProtocol:String=""):FetchedModels = withContext(Dispatchers.IO){
  val known=knownProtocol.takeIf{it=="ollama"||it=="openai"}
  val discovered=if(known==null)probe(base,key) else null
@@ -1089,7 +1111,8 @@ private suspend fun fetchModels(base:String,key:String,knownProtocol:String=""):
   val arr=if(discovered!=null)JSONArray() else j.optJSONArray(if(protocol=="ollama")"models" else "data")?:JSONArray()
   if(protocol=="ollama"){
    val found=discovered?.models?: (0 until arr.length()).mapNotNull{i->arr.optJSONObject(i)?.let{o->(o.optString("name").takeIf{it.isNotBlank()}?:o.optString("id").takeIf{it.isNotBlank()})?.let{ModelOption(it,true)}}}
-   return@withContext FetchedModels(found,protocol)
+   val runtime=fetchOllamaRuntimeInfo(base,key)
+   return@withContext FetchedModels(found,protocol,runtime.first,runtime.second)
   }
   if(discovered!=null&&discovered.models.isEmpty())return@withContext FetchedModels(emptyList(),protocol)
   if(arr.length()==0&&discovered==null)return@withContext FetchedModels(emptyList(),protocol)
