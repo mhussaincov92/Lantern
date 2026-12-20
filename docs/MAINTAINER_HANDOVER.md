@@ -645,3 +645,10 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - This is a focused UI allocation reduction; it does not change image encoding, stored attachment bytes, network payloads, or persistence semantics.
 - Commit: `345327c` — cache attachment decoding with image previews.
 - Static source verification only so far. Local unit tests/debug APK build required; no device memory profiling or Compose runtime test performed.
+
+### Attachment preview decode-caching build checkpoint — 2026-12-20
+
+- Maintainer pulled commit `345327c` and ran `testDebugUnitTest assembleDebug`.
+- Reported result: `BUILD SUCCESSFUL in 12s`; `43 actionable tasks: 7 executed`.
+- This confirms the changed tasks executed and the combined JVM unit-test/debug APK build completed successfully for the Compose attachment-preview decode-caching change.
+- No device install, Compose runtime test, or memory profiling was performed.
