@@ -1303,9 +1303,16 @@ private fun fetchOllamaRuntimeInfo(base:String,key:String):Pair<String,List<Stri
 }
 private suspend fun fetchModels(base:String,key:String,knownProtocol:String="",knownServerType:String=""):FetchedModels = withContext(Dispatchers.IO){
  val known=knownProtocol.takeIf{it=="ollama"||it=="openai"}
- val discovered=if(known==null||knownServerType=="lm_studio")probe(base,key) else null
+ val discovered=when{
+  known==null->probe(base,key)
+  known=="openai"&&(knownServerType.isBlank()||knownServerType=="openai_compatible"||knownServerType=="lm_studio")->{
+   val lmModels=readLmStudioModels(base,key)
+   if(lmModels!=null)Server("LM Studio",normalizeServerUrl(base),lmModels,"openai",true,"lm_studio")else null
+  }
+  else->null
+ }
  val protocol=known?:discovered?.apiProtocol?:throw IllegalStateException("Server did not expose a supported Ollama, LM Studio, or OpenAI-compatible API.")
- val serverType=knownServerType.ifBlank{discovered?.serverType?:if(protocol=="ollama")"ollama" else "openai_compatible"}
+ val serverType=discovered?.serverType?.takeIf{it=="lm_studio"}?:knownServerType.ifBlank{discovered?.serverType?:if(protocol=="ollama")"ollama" else "openai_compatible"}
  if(serverType=="lm_studio"){
   val lmModels=if(discovered?.serverType=="lm_studio")discovered.models else readLmStudioModels(base,key)
    ?:throw IllegalStateException("LM Studio was identified, but its native /api/v1/models endpoint could not be read.")
