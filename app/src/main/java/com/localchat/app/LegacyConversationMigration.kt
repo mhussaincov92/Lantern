@@ -1,6 +1,7 @@
 package com.localchat.app
 
 import android.content.ContentValues
+import android.database.sqlite.SQLiteDatabase
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -73,9 +74,15 @@ internal object LegacyConversationMigration {
 
         val currentTurns = JSONArray(currentText)
         validateTurns(currentTurns, "current chat")
-        val currentIsAlreadyInHistory = currentTurns.length() > 0 &&
-            historyArrays.any { it == currentTurns.toString() }
-        if (currentTurns.length() > 0 && !currentIsAlreadyInHistory) {
+        val matchingHistoryIndex = if (currentTurns.length() > 0) {
+            historyArrays.indexOf(currentTurns.toString())
+        } else {
+            -1
+        }
+        var activeLegacyKey: String? = null
+        if (matchingHistoryIndex >= 0) {
+            activeLegacyKey = legacyConversations[matchingHistoryIndex].legacyKey
+        } else if (currentTurns.length() > 0) {
             val firstUser = currentTurns.optJSONObject(0)?.optString("user").orEmpty()
             val title = firstUser.lineSequence().firstOrNull().orEmpty()
                 .take(48).ifBlank { "Current chat" }
@@ -85,6 +92,7 @@ internal object LegacyConversationMigration {
                 updatedAt = System.currentTimeMillis(),
                 turns = currentTurns
             )
+            activeLegacyKey = CURRENT_CHAT_KEY
         }
 
         val db = database.writableDatabase
@@ -168,6 +176,32 @@ internal object LegacyConversationMigration {
                         db.insertOrThrow("attachments", null, attachmentValues)
                         attachmentsPreserved++
                     }
+                }
+            }
+
+            activeLegacyKey?.let { legacyKey ->
+                val activeConversationId = db.query(
+                    "conversations",
+                    arrayOf("id"),
+                    "legacy_key = ?",
+                    arrayOf(legacyKey),
+                    null,
+                    null,
+                    null
+                ).use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                }
+                if (activeConversationId != null) {
+                    val activeValues = ContentValues().apply {
+                        put("key", "active_conversation_id")
+                        put("value", activeConversationId)
+                    }
+                    db.insertWithOnConflict(
+                        "app_state",
+                        null,
+                        activeValues,
+                        SQLiteDatabase.CONFLICT_REPLACE
+                    )
                 }
             }
 
