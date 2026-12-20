@@ -30,7 +30,11 @@ internal object LegacyConversationMigration {
         val turns: JSONArray
     )
 
-    fun migrate(database: LanternDatabase, preferences: Map<String, *>): LegacyMigrationResult {
+    fun migrate(
+        database: LanternDatabase,
+        preferences: Map<String, *>,
+        attachmentStore: AttachmentStore
+    ): LegacyMigrationResult {
         // A single SharedPreferences.all snapshot should be supplied by the caller,
         // preventing different keys from being read from different save moments.
         if (hasMigrationMarker(database)) {
@@ -84,6 +88,7 @@ internal object LegacyConversationMigration {
         }
 
         val db = database.writableDatabase
+        val createdAttachmentPaths = mutableListOf<String>()
         db.beginTransaction()
         try {
             val marker = db.query(
@@ -146,16 +151,18 @@ internal object LegacyConversationMigration {
 
                     val images = legacyImages(turn)
                     for ((attachmentPosition, imageData) in images.withIndex()) {
+                        val storedFile = attachmentStore.storeBase64("image", imageData, "image/jpeg")
+                        createdAttachmentPaths += storedFile.relativePath
                         val attachmentValues = ContentValues().apply {
                             put("id", UUID.randomUUID().toString())
                             put("message_id", messageId)
                             put("attachment_type", "image")
                             put("position", attachmentPosition)
-                            putNull("relative_path")
-                            put("legacy_data", imageData)
-                            put("mime_type", "image/jpeg")
-                            put("byte_size", estimateBase64Bytes(imageData))
-                            putNull("sha256")
+                            put("relative_path", storedFile.relativePath)
+                            putNull("legacy_data")
+                            put("mime_type", storedFile.mimeType)
+                            put("byte_size", storedFile.byteSize)
+                            put("sha256", storedFile.sha256)
                         }
                         db.insertOrThrow("attachments", null, attachmentValues)
                         attachmentsPreserved++
@@ -175,6 +182,11 @@ internal object LegacyConversationMigration {
                 messagesImported = messagesImported,
                 attachmentsPreserved = attachmentsPreserved
             )
+        } catch (error: Exception) {
+            createdAttachmentPaths.forEach { path ->
+                runCatching { attachmentStore.delete(path) }
+            }
+            throw error
         } finally {
             db.endTransaction()
         }
@@ -213,14 +225,5 @@ internal object LegacyConversationMigration {
             .orEmpty()
     }
 
-    private fun estimateBase64Bytes(value: String): Long {
-        return try {
-            android.util.Base64.decode(value, android.util.Base64.DEFAULT).size.toLong()
-        } catch (error: IllegalArgumentException) {
-            throw IllegalStateException(
-                "A legacy image attachment contains invalid Base64 data; migration was rolled back",
-                error
-            )
-        }
-    }
+
 }
