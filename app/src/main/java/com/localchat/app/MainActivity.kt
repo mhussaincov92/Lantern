@@ -948,42 +948,49 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     var succeeded=false
     var ioDisconnected=false
     try{
-     // Wait for a preceding New Chat reset so its asynchronous clear cannot erase
-     // the active pointer written by this message checkpoint.
-     pendingActivePointerUpdate?.join()
-     // Preserve any in-memory legacy turns before starting a new SQLite-backed chat.
-     // Normally startup migration or history-open has already supplied this ID.
-     val conversationId=conversationIdAtSend?:java.util.UUID.randomUUID().toString()
-     val titleSource=requestTurns.firstOrNull()?.user?:newTurn.user
-     val conversationTitle=titleSource.lineSequence().firstOrNull().orEmpty().take(48).ifBlank{"New chat"}
-     if(conversationIdAtSend==null&&previousTurns.isNotEmpty()){
-      a.conversationRepository.saveConversation(
-       StoredConversation(
-        id=conversationId,
-        title=conversationTitle,
-        createdAt=previousTurns.first().createdAt,
-        updatedAt=System.currentTimeMillis(),
-        systemPrompt=requestSystemPrompt,
-        promptPresetId=requestPromptPresetId,
-        turns=previousTurns.map{turn->
-         StoredTurn(turn.user,turn.answer,turn.tokenCount,turn.speedTps,turn.images,turn.audio,turn.createdAt,turn.id,turn.imageReferences,turn.audioReference)
-        }
+     // Make the user's turn durable before allowing cancellation to finish.
+     // History switching/New Chat can cancel this job while it is waiting for a
+     // preceding pointer reset; this section waits, then commits the user message
+     // before the final assistant checkpoint runs.
+     val conversationId=withContext(NonCancellable + Dispatchers.IO){
+      // Wait for a preceding New Chat reset so its asynchronous clear cannot erase
+      // the active pointer written by this message checkpoint.
+      pendingActivePointerUpdate?.join()
+      // Preserve any in-memory legacy turns before starting a new SQLite-backed chat.
+      // Normally startup migration or history-open has already supplied this ID.
+      val id=conversationIdAtSend?:java.util.UUID.randomUUID().toString()
+      val titleSource=requestTurns.firstOrNull()?.user?:newTurn.user
+      val conversationTitle=titleSource.lineSequence().firstOrNull().orEmpty().take(48).ifBlank{"New chat"}
+      if(conversationIdAtSend==null&&previousTurns.isNotEmpty()){
+       a.conversationRepository.saveConversation(
+        StoredConversation(
+         id=id,
+         title=conversationTitle,
+         createdAt=previousTurns.first().createdAt,
+         updatedAt=System.currentTimeMillis(),
+         systemPrompt=requestSystemPrompt,
+         promptPresetId=requestPromptPresetId,
+         turns=previousTurns.map{turn->
+          StoredTurn(turn.user,turn.answer,turn.tokenCount,turn.speedTps,turn.images,turn.audio,turn.createdAt,turn.id,turn.imageReferences,turn.audioReference)
+         }
+        )
        )
+      }
+      // This transaction inserts the user turn and atomically selects its conversation.
+      a.conversationRepository.checkpointNewTurn(
+       conversationId=id,
+       title=conversationTitle,
+       createdAt=newTurn.createdAt,
+       systemPrompt=requestSystemPrompt,
+       promptPresetId=requestPromptPresetId,
+       position=previousTurns.size,
+       messageId=newTurn.id,
+       userText=newTurn.user,
+       images=newTurn.images,
+       audio=newTurn.audio
       )
+      id
      }
-     // This transaction inserts the user turn and atomically selects its conversation.
-     a.conversationRepository.checkpointNewTurn(
-      conversationId=conversationId,
-      title=conversationTitle,
-      createdAt=newTurn.createdAt,
-      systemPrompt=requestSystemPrompt,
-      promptPresetId=requestPromptPresetId,
-      position=previousTurns.size,
-      messageId=newTurn.id,
-      userText=newTurn.user,
-      images=newTurn.images,
-      audio=newTurn.audio
-     )
      withContext(Dispatchers.Main){
       activeConversationId=conversationId
       livenessJob?.cancel()
