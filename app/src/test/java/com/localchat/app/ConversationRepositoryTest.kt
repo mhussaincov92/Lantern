@@ -254,6 +254,104 @@ class ConversationRepositoryTest {
         assertFalse(repository.deleteConversation("attachment-owner"))
     }
 
+    @Test
+    fun restoreImportsLegacyImagePayloadIntoManagedAttachmentStorage() {
+        val history = JSONObject().put(
+            "legacy-photo-chat",
+            JSONArray().put(
+                JSONObject()
+                    .put("user", "Describe this photo")
+                    .put("answer", "A saved answer")
+                    .put("image", "AQID")
+            )
+        )
+
+        assertEquals(
+            1,
+            repository.restoreBackupHistory(
+                history,
+                JSONObject().put("legacy-photo-chat", 123L)
+            )
+        )
+
+        val conversation = repository.listConversations().single()
+        val restored = repository.loadConversation(conversation.id)
+        assertNotNull(restored)
+        val reference = restored!!.turns.single().imageReferences.single()
+        assertEquals("image/jpeg", reference.mimeType)
+        assertEquals(3L, reference.byteSize)
+        assertArrayEquals(
+            byteArrayOf(1, 2, 3),
+            attachmentStore.readBytes(reference.relativePath, reference.sha256, reference.byteSize)
+        )
+        assertTrue(File(context.filesDir, reference.relativePath).isFile)
+    }
+
+    @Test
+    fun failedImageBackupRestoreRollsBackExistingConversationAndNewFiles() {
+        val key = "stable-image-key"
+        val initialHistory = JSONObject().put(
+            key,
+            JSONObject()
+                .put("title", "Original imported chat")
+                .put(
+                    "turns",
+                    JSONArray().put(
+                        JSONObject()
+                            .put("user", "Original image")
+                            .put("image", "AQID")
+                    )
+                )
+        )
+        assertEquals(1, repository.restoreBackupHistory(initialHistory, JSONObject()))
+
+        val original = repository.listConversations().single()
+        val originalReference = repository.loadConversation(original.id)!!
+            .turns.single().imageReferences.single()
+        val originalFile = File(context.filesDir, originalReference.relativePath)
+
+        val invalidReplacement = JSONObject().put(
+            key,
+            JSONObject()
+                .put("title", "Must not replace")
+                .put(
+                    "turns",
+                    JSONArray()
+                        .put(
+                            JSONObject()
+                                .put("user", "New valid image")
+                                .put("images", JSONArray().put("BAUG"))
+                        )
+                        .put(
+                            JSONObject()
+                                .put("user", "Invalid later image")
+                                .put("images", JSONArray().put("===="))
+                        )
+                )
+        )
+        val failure = runCatching {
+            repository.restoreBackupHistory(invalidReplacement, JSONObject())
+        }.exceptionOrNull()
+
+        assertNotNull(failure)
+        assertTrue(originalFile.isFile)
+        val afterFailure = repository.loadConversation(original.id)
+        assertNotNull(afterFailure)
+        assertEquals("Original imported chat", afterFailure!!.title)
+        assertEquals(listOf("Original image"), afterFailure.turns.map { it.user })
+        val retainedReference = afterFailure.turns.single().imageReferences.single()
+        assertEquals(originalReference.relativePath, retainedReference.relativePath)
+        assertArrayEquals(
+            byteArrayOf(1, 2, 3),
+            attachmentStore.readBytes(
+                retainedReference.relativePath,
+                retainedReference.sha256,
+                retainedReference.byteSize
+            )
+        )
+        assertEquals(1, File(context.filesDir, "attachments").listFiles().orEmpty().size)
+    }
+
     private fun historyWithTurn(title: String, user: String, answer: String): JSONObject =
         JSONObject().put(
             "stable-key",
