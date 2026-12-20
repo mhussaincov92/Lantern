@@ -1238,7 +1238,42 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   }
  }
  BackHandler(enabled=screen!=LanternScreen.CHAT){navigateBack()}
- Scaffold(topBar={TopAppBar(navigationIcon={if(screen!=LanternScreen.CHAT)IconButton(onClick={navigateBack()},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Back"}){Icon(Icons.Default.ArrowBack,"Back")}},title={Text(title,fontWeight=FontWeight.SemiBold)},actions={if(screen==LanternScreen.CHAT){IconButton(onClick={livenessJob?.cancel();livenessJob=null;if(busy){conn?.cancel();a.activeStreamingCall?.cancel();work?.cancel();busy=false;LanternForegroundService.sync(a,false,speaking)};saveHistory();turns=emptyList();activeConversationId=null;activeConversationSelection++;val pendingPointerUpdate=activePointerUpdate;activePointerUpdate=a.lifecycleScope.launch(Dispatchers.IO){pendingPointerUpdate?.join();runCatching{a.conversationRepository.setAppState("active_conversation_id",null)}.onFailure{Log.e("LanternStorage","Could not clear active conversation pointer for New Chat",it)}};input="";images=emptyList();attachedAudio=null;attachedAudioSecs=0;requestError=null;liveStatus="";liveSpeed="";prefs.edit().putString("current_chat","[]").apply();announce("New chat started")},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="New chat"}){Icon(Icons.Default.Add,"New chat")};IconButton(onClick={screen=LanternScreen.HISTORY},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Chat history"}){Icon(Icons.Default.History,"History")};IconButton(onClick={screen=LanternScreen.SERVER_SETUP},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Server setup"}){Icon(Icons.Default.Dns,"Server setup")};IconButton(onClick={screen=LanternScreen.SETTINGS},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Settings"}){Icon(Icons.Default.Settings,"Settings")};IconButton(onClick={a.exportText=turns.joinToString("\n\n"){"You: ${it.user}\n\nLantern: ${it.answer}"};a.export.launch("lantern-chat.txt")},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Export chat"}){Icon(Icons.Default.FileDownload,"Export")}}})}){padding->
+ Scaffold(topBar={TopAppBar(navigationIcon={if(screen!=LanternScreen.CHAT)IconButton(onClick={navigateBack()},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Back"}){Icon(Icons.Default.ArrowBack,"Back")}},title={Text(title,fontWeight=FontWeight.SemiBold)},actions={if(screen==LanternScreen.CHAT){IconButton(onClick={
+  val generationToFinish=work
+  val precedingPointerUpdate=activePointerUpdate
+  livenessJob?.cancel()
+  livenessJob=null
+  if(busy){
+   conn?.cancel()
+   a.activeStreamingCall?.cancel()
+   busy=false
+   liveStatus="Generation stopped"
+   LanternForegroundService.sync(a,false,speaking)
+  }
+  generationToFinish?.cancel()
+  saveHistory()
+  turns=emptyList()
+  activeConversationId=null
+  activeConversationSelection++
+  // Publish the reset job immediately. A subsequent Send captures and waits
+  // for it, so it cannot publish a new active ID before the old generation
+  // has completed its non-cancellable final checkpoint and the pointer is cleared.
+  activePointerUpdate=a.lifecycleScope.launch(Dispatchers.IO){
+   precedingPointerUpdate?.join()
+   generationToFinish?.join()
+   runCatching{a.conversationRepository.setAppState("active_conversation_id",null)}
+    .onFailure{Log.e("LanternStorage","Could not clear active conversation pointer for New Chat",it)}
+  }
+  input=""
+  images=emptyList()
+  attachedAudio=null
+  attachedAudioSecs=0
+  requestError=null
+  liveStatus=""
+  liveSpeed=""
+  prefs.edit().putString("current_chat","[]").apply()
+  announce("New chat started")
+},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="New chat"}){Icon(Icons.Default.Add,"New chat")};IconButton(onClick={screen=LanternScreen.HISTORY},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Chat history"}){Icon(Icons.Default.History,"History")};IconButton(onClick={screen=LanternScreen.SERVER_SETUP},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Server setup"}){Icon(Icons.Default.Dns,"Server setup")};IconButton(onClick={screen=LanternScreen.SETTINGS},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Settings"}){Icon(Icons.Default.Settings,"Settings")};IconButton(onClick={a.exportText=turns.joinToString("\n\n"){"You: ${it.user}\n\nLantern: ${it.answer}"};a.export.launch("lantern-chat.txt")},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Export chat"}){Icon(Icons.Default.FileDownload,"Export")}}})}){padding->
   when(screen){
    LanternScreen.CHAT->ChatScreenContent(turns,input,{input=it},images,imageBatchCount,{images=it},attachedAudio,attachedAudioSecs,{attachedAudio=null;attachedAudioSecs=0},recordingAudio,connectionBanner,::reconnectNow,busy,liveStatus,liveSpeed,showSpeed,showOcr,speakSpeed,stripThinkFromTts,quickChat,requestError,speaking,activeServerDisplayName(),model,{if(models.isNotEmpty()){modelReturnScreen=LanternScreen.CHAT;screen=LanternScreen.SELECT_MODEL}else{connectAndLoadModels(base,key,navigateOnSuccess=true,fromScreen=LanternScreen.CHAT)}},a,::send,{index->val selected=turns.getOrNull(index)?:return@ChatScreenContent;a.lifecycleScope.launch(Dispatchers.IO){val restored=runCatching{val restoredImages=selected.images.ifEmpty{selected.image?.let(::listOf).orEmpty()}+selected.imageReferences.map{a.readAttachmentBase64(it)};val restoredAudio=selected.audio?:selected.audioReference?.let{a.readAttachmentBase64(it)};restoredImages to restoredAudio};withContext(Dispatchers.Main){restored.onSuccess{(restoredImages,restoredAudio)->turns=turns.take(index);input=selected.user;images=restoredImages;attachedAudio=restoredAudio;requestError=null;send()}.onFailure{announce("Could not restore the selected attachments: ${it.message}")}}}},{index,instruction->val selected=turns.getOrNull(index)?:return@ChatScreenContent;turns=turns.take(index+1);images=emptyList();attachedAudio=null;input=instruction;requestError=null;send()},padding)
     LanternScreen.HISTORY -> {
