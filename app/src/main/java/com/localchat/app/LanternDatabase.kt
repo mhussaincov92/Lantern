@@ -62,8 +62,11 @@ internal class LanternDatabase(context: Context) : SQLiteOpenHelper(
                 message_id TEXT NOT NULL,
                 attachment_type TEXT NOT NULL
                     CHECK (attachment_type IN ('image', 'audio')),
+                position INTEGER NOT NULL DEFAULT 0,
                 relative_path TEXT,
                 legacy_data TEXT,
+                CHECK ((relative_path IS NOT NULL AND legacy_data IS NULL) OR
+                       (relative_path IS NULL AND legacy_data IS NOT NULL)),
                 mime_type TEXT NOT NULL,
                 byte_size INTEGER NOT NULL DEFAULT 0,
                 sha256 TEXT,
@@ -94,16 +97,62 @@ internal class LanternDatabase(context: Context) : SQLiteOpenHelper(
             "CREATE INDEX index_attachments_message " +
                 "ON attachments(message_id)"
         )
+        db.execSQL(
+            "CREATE UNIQUE INDEX index_attachments_message_position " +
+                "ON attachments(message_id, position)"
+        )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        throw IllegalStateException(
-            "No Lantern database migration is defined from version $oldVersion to $newVersion"
-        )
+        var version = oldVersion
+        if (version < 2) {
+            db.execSQL("ALTER TABLE attachments ADD COLUMN position INTEGER NOT NULL DEFAULT 0")
+            db.execSQL(
+                """
+                UPDATE attachments
+                SET position = (
+                    SELECT COUNT(*)
+                    FROM attachments AS earlier
+                    WHERE earlier.message_id = attachments.message_id
+                      AND earlier.rowid < attachments.rowid
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX index_attachments_message_position " +
+                    "ON attachments(message_id, position)"
+            )
+            db.execSQL(
+                """
+                CREATE TRIGGER attachments_storage_insert
+                BEFORE INSERT ON attachments
+                WHEN (NEW.relative_path IS NULL) = (NEW.legacy_data IS NULL)
+                BEGIN
+                    SELECT RAISE(ABORT, 'Attachment must have exactly one storage location');
+                END
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                CREATE TRIGGER attachments_storage_update
+                BEFORE UPDATE OF relative_path, legacy_data ON attachments
+                WHEN (NEW.relative_path IS NULL) = (NEW.legacy_data IS NULL)
+                BEGIN
+                    SELECT RAISE(ABORT, 'Attachment must have exactly one storage location');
+                END
+                """.trimIndent()
+            )
+            version = 2
+        }
+        if (version != newVersion) {
+            throw IllegalStateException(
+                "No Lantern database migration is defined from version $version to $newVersion"
+            )
+        }
     }
 
     companion object {
         const val DATABASE_NAME = "lantern.db"
-        const val DATABASE_VERSION = 1
+        const val DATABASE_VERSION = 2
     }
 }
