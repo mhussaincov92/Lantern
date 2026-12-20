@@ -407,3 +407,60 @@ These are deliberate future work items, not completed features:
 - Static refetch checks confirmed the three intended code paths are present. The compare from `92950c5` reports only `MainActivity.kt` changed (42 additions, 9 deletions).
 - **These three changes are not yet compiled or runtime-tested.** Ask the maintainer for a fresh `assembleDebug` checkpoint before proceeding with another source-edit batch.
 - No automated tests were added in this pass. Next, review the new URL validation against IPv4, IPv6, hostnames, optional paths and existing saved-server formats; then add automated tests for URL normalization and settings backup validation before expanding the network security changes.
+
+## 15. Batched verification and first JVM tests — 2026-12-20
+
+### Maintainer build checkpoint
+
+- The maintainer reported `BUILD SUCCESSFUL in 12s` after pulling commit `1975595`.
+- This compile/package checkpoint covers the preceding restore-merge, fail-closed history-export and server URL-validation changes as they existed before the extraction/test commits below.
+- The new test source and URL-validator extraction are not yet compiled or executed locally by the maintainer.
+
+### URL validator extracted for direct testing
+
+- Extracted the pure Java-URI-based normalization logic from `MainActivity.kt` into `ServerUrlValidator.kt`.
+- MainActivity delegates to this helper; the validation policy is intended to remain unchanged.
+- The helper accepts HTTP/HTTPS URLs with a host and valid optional port, rejects credentials/query/fragment/unsupported schemes, adds HTTP to scheme-less LAN addresses, lowercases scheme/host, and preserves an optional base path.
+- Invalid input returns an empty string; manual connection and reconnect callers fail closed.
+- This is input validation only. It does not add TLS, authenticate a server, or restrict connections to a trusted LAN.
+
+### First automated test infrastructure
+
+- Added JUnit 4.13.2 as an app test dependency.
+- Added `ServerUrlValidatorTest.kt` with JVM tests for:
+  - scheme-less IPv4 LAN addresses and trailing slash normalization;
+  - HTTPS host canonicalization, port and base-path preservation;
+  - IPv6 loopback literal handling;
+  - unsupported schemes;
+  - embedded credentials, query strings and fragments;
+  - invalid ports, missing hosts and blank input;
+  - hostnames without explicit ports.
+- Repository tree inspection confirms the test source is present and there is currently no `.github/workflows` CI workflow.
+- **Tests have not been executed.** Do not call them passing until `testDebugUnitTest` has actually run successfully.
+
+### Commits in this batch
+
+- `a91e85d` — extract URL normalization from MainActivity.
+- `5bb2a55` — add independently testable ServerUrlValidator.
+- `26d8b2d` — add URL validator JVM tests.
+- `5ee7cc1` — add JUnit 4.13.2 dependency.
+- The source changes are deliberately separate commits for easier diagnosis/revert. The maintainer handover is updated after these commits.
+
+### Next local verification command
+
+Run both the unit-test task and debug APK build in one Gradle invocation:
+```powershell
+git pull
+.\\gradlew.bat testDebugUnitTest assembleDebug > build.log 2>&1; Get-Content build.log -Tail 35
+```
+- On success, report `BUILD SUCCESSFUL` and whether the test task completed.
+- On failure, provide `BUILD FAILED` plus the relevant final error lines.
+- If IPv6 tests fail on the JVM, fix the validator/test behavior based on the actual exception/output rather than weakening the test without understanding the URI parsing behavior.
+
+### Next engineering batch
+
+1. Review the send/cancellation checkpoint path, especially whether a failed initial SQLite checkpoint can ever allow a network request to proceed.
+2. Add tests around URL validation and backup validation without introducing Android framework dependencies into local JVM tests.
+3. Review saved-server parsing and URL normalization call sites for any fallback that bypasses validation.
+4. Review attachment URI/path trust boundaries and import size limits.
+5. Keep full ZIP backup, SQLite prompt-preset migration and Android 16/17 target-SDK work separate; do not increase target SDK during this security batch.
