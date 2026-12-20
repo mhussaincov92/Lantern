@@ -1331,9 +1331,14 @@ private suspend fun fetchModels(base:String,key:String,knownProtocol:String="",k
  val known=knownProtocol.takeIf{it=="ollama"||it=="openai"}
  val discovered=when{
   known==null->probe(base,key)
-  known=="openai"&&(knownServerType.isBlank()||knownServerType=="openai_compatible"||knownServerType=="lm_studio")->{
-   val lmModels=readLmStudioModels(base,key)
-   if(lmModels!=null)Server("LM Studio",normalizeServerUrl(base),lmModels,"openai",true,"lm_studio")else null
+  known=="openai"&&(knownServerType.isBlank()||knownServerType=="openai_compatible"||knownServerType=="lm_studio"||knownServerType=="koboldcpp")->{
+   val koboldVersion=readKoboldCppVersion(base,key)
+   val koboldModels=if(koboldVersion!=null)readModelEndpoint(base,"/v1/models","data",key)else null
+   if(koboldVersion!=null&&koboldModels!=null)Server("KoboldCpp",normalizeServerUrl(base),koboldModels.first,"openai",koboldModels.second,"koboldcpp",koboldVersion)
+   else{
+    val lmModels=readLmStudioModels(base,key)
+    if(lmModels!=null)Server("LM Studio",normalizeServerUrl(base),lmModels,"openai",true,"lm_studio")else null
+   }
   }
   else->null
  }
@@ -1376,7 +1381,7 @@ private suspend fun fetchModels(base:String,key:String,knownProtocol:String="",k
    val isDownloaded=if(hasLoadedEndpoint)(id in loadedIds||itemFlag) else if(hasExplicitCacheMetadata)itemFlag else true
    ModelOption(id,isDownloaded)
   }
-  FetchedModels(fetched,protocol,serverType=serverType)
+  FetchedModels(fetched,protocol,serverVersion=discovered?.serverVersion.orEmpty(),serverType=serverType)
  }finally{c?.disconnect()}
 }
 private fun serverMessage(body:String):String=runCatching{val j=JSONObject(body);j.optJSONObject("error")?.optString("message")?.takeIf{it.isNotBlank()}?:j.optString("error").takeIf{it.isNotBlank()}?:body}.getOrDefault(body).ifBlank{"No error message returned by server."}
