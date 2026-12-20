@@ -158,10 +158,11 @@ Still incomplete:
 ### Suggested next implementation pass
 
 Work through these connected areas in small commits:
-1. Establish/reuse the active SQLite conversation and safely carry forward any in-memory legacy turns before a new send.
-2. Checkpoint the user message and attachments before starting the HTTP request.
-3. Checkpoint streamed assistant text without excessive database writes; ensure the final response is committed.
-4. Handle cancellation and all failure paths so partial output remains recoverable.
+1. Run a fresh local compile checkpoint after the latest history-deletion changes.
+2. Add focused repository tests for checkpoint idempotency, active-pointer updates, attachment rollback, and conversation deletion.
+3. Review New Chat, startup restore, history open/delete, and send as one state-transition flow; address any remaining races.
+4. Move prompt presets into SQLite with a safe, idempotent migration while preserving existing preferences until verified.
+5. Design and implement staged full ZIP backup/restore (database, attachment payloads, settings, manifest) with failure-safe rollback.
 
 Inspect the current exact `send()` implementation before editing. Pay particular attention to coroutine cancellation and dispatcher boundaries. Do not assume the latest chunk has reached the database merely because it is visible in Compose state.
 
