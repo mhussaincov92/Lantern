@@ -21,6 +21,7 @@ class ConversationRepositoryTest {
     private lateinit var context: Context
     private lateinit var database: LanternDatabase
     private lateinit var repository: ConversationRepository
+    private lateinit var attachmentStore: AttachmentStore
 
     @Before
     fun setUp() {
@@ -28,7 +29,8 @@ class ConversationRepositoryTest {
         context.deleteDatabase(LanternDatabase.DATABASE_NAME)
         File(context.filesDir, "attachments").deleteRecursively()
         database = LanternDatabase(context)
-        repository = ConversationRepository(database, AttachmentStore(context))
+        attachmentStore = AttachmentStore(context)
+        repository = ConversationRepository(database, attachmentStore)
     }
 
     @After
@@ -167,6 +169,88 @@ class ConversationRepositoryTest {
         assertTrue(error is IllegalArgumentException)
         assertTrue(repository.listConversations().isEmpty())
         assertNull(repository.loadConversation("missing"))
+    }
+
+    @Test
+    fun failedConversationReplacementRollsBackRowsAndRemovesOnlyNewFiles() {
+        val original = StoredConversation(
+            id = "rollback-chat",
+            title = "Original",
+            createdAt = 1L,
+            updatedAt = 2L,
+            turns = listOf(StoredTurn(user = "Original turn", images = listOf("AQID"), id = "original-message"))
+        )
+        repository.saveConversation(original)
+        val originalReference = repository.loadConversation(original.id)!!
+            .turns.single().imageReferences.single()
+        val originalFile = File(context.filesDir, originalReference.relativePath)
+
+        val replacement = original.copy(
+            title = "Must not commit",
+            updatedAt = 3L,
+            turns = listOf(
+                StoredTurn(user = "New attachment", images = listOf("BAUG"), id = "duplicate-message"),
+                StoredTurn(user = "Duplicate primary key", id = "duplicate-message")
+            )
+        )
+        val failure = runCatching { repository.saveConversation(replacement) }.exceptionOrNull()
+
+        assertNotNull(failure)
+        assertTrue(originalFile.isFile)
+        assertArrayEquals(byteArrayOf(1, 2, 3), attachmentStore.readBytes(
+            originalReference.relativePath,
+            originalReference.sha256,
+            originalReference.byteSize
+        ))
+        val restored = repository.loadConversation(original.id)
+        assertNotNull(restored)
+        assertEquals("Original", restored!!.title)
+        assertEquals(listOf("Original turn"), restored.turns.map { it.user })
+        assertEquals(originalReference.relativePath, restored.turns.single().imageReferences.single().relativePath)
+        assertEquals(1, File(context.filesDir, "attachments").listFiles().orEmpty().size)
+    }
+
+    @Test
+    fun deletingConversationPreservesAttachmentSharedByAnotherConversation() {
+        repository.saveConversation(
+            StoredConversation(
+                id = "attachment-owner",
+                title = "Original owner",
+                createdAt = 1L,
+                updatedAt = 2L,
+                turns = listOf(StoredTurn(user = "Image", images = listOf("AQID"), id = "owner-message"))
+            )
+        )
+        val sharedReference = repository.loadConversation("attachment-owner")!!
+            .turns.single().imageReferences.single()
+        repository.saveConversation(
+            StoredConversation(
+                id = "attachment-sharing",
+                title = "Second reference",
+                createdAt = 3L,
+                updatedAt = 4L,
+                turns = listOf(
+                    StoredTurn(
+                        user = "Shared image",
+                        id = "sharing-message",
+                        imageReferences = listOf(sharedReference)
+                    )
+                )
+            )
+        )
+
+        assertTrue(repository.deleteConversation("attachment-owner"))
+
+        val surviving = repository.loadConversation("attachment-sharing")
+        assertNotNull(surviving)
+        val survivingReference = surviving!!.turns.single().imageReferences.single()
+        assertEquals(sharedReference.relativePath, survivingReference.relativePath)
+        assertArrayEquals(byteArrayOf(1, 2, 3), attachmentStore.readBytes(
+            survivingReference.relativePath,
+            survivingReference.sha256,
+            survivingReference.byteSize
+        ))
+        assertFalse(repository.deleteConversation("attachment-owner"))
     }
 
     private fun historyWithTurn(title: String, user: String, answer: String): JSONObject =
