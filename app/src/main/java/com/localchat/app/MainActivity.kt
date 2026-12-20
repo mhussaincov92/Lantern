@@ -434,15 +434,17 @@ private fun serverDedupeKey(raw:String):String{
  }.getOrDefault(norm.lowercase(Locale.ROOT))
 }
 
-private fun detectBackendType(base:String):String{
- val port=runCatching{URI(normalizeServerUrl(base)).port}.getOrDefault(-1)
- return when(port){
-  11434->"Ollama"
-  5272->"Foundry Local"
-  5001->"KoboldCpp"
-  1234->"LM Studio"
-  else->"llama.cpp / OpenAI"
- }
+private fun detectBackendType(base:String):String="API server"
+
+private fun isNativeOllamaApi(base:String,key:String=""):Boolean{
+ var c:HttpURLConnection?=null
+ return try{
+  c=URL(base.trimEnd('/')+"/api/tags").openConnection() as HttpURLConnection
+  c.connectTimeout=1500;c.readTimeout=1500
+  if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
+  if(c.responseCode !in 200..299)return false
+  runCatching{JSONObject(c.inputStream.bufferedReader().use{it.readText()}).optJSONArray("models")!=null}.getOrDefault(false)
+ }catch(_:Exception){false}finally{runCatching{c?.disconnect()}}
 }
 
 private fun defaultServerName(base:String,backend:String=detectBackendType(base)):String{
@@ -994,7 +996,7 @@ private fun isWifiCurrentlyConnected(context:Context):Boolean{
 }
 private suspend fun checkServerLiveness(base:String,key:String):Boolean=withContext(Dispatchers.IO){
  if(base.isBlank())return@withContext false
- val ollama=runCatching{URL(base).port==11434}.getOrDefault(false)
+ val ollama=isNativeOllamaApi(base,key)
  val endpoint=base.trimEnd('/')+if(ollama)"/api/tags" else "/v1/models"
  var c:HttpURLConnection?=null
  try{
@@ -1013,12 +1015,30 @@ private suspend fun discoverSinglePort(context:Context,port:Int):List<Server> = 
  val ip=runCatching{wifi.connectionInfo.ipAddress}.getOrDefault(0)
  if(ip==0)return@withContext emptyList()
  val prefix="${ip and 255}.${ip shr 8 and 255}.${ip shr 16 and 255}."
- val path=if(port==11434)"/api/tags" else "/v1/models"
  val semaphore=Semaphore(48)
- (1..254).map{host->async{semaphore.withPermit{probe("http://$prefix$host:$port",path)}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}
+ (1..254).map{host->async{semaphore.withPermit{probe("http://$prefix$host:$port")}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}
 }
-private suspend fun discover(context:Context):List<Server> = withContext(Dispatchers.IO){val wifi=context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager;val ip=runCatching{wifi.connectionInfo.ipAddress}.getOrDefault(0);if(ip==0)return@withContext emptyList();val prefix="${ip and 255}.${ip shr 8 and 255}.${ip shr 16 and 255}.";val semaphore=Semaphore(48);val ports=listOf(11434 to "/api/tags",5272 to "/v1/models",5001 to "/v1/models",8080 to "/v1/models",8000 to "/v1/models",5000 to "/v1/models",1234 to "/v1/models");(1..254).flatMap{host->ports.map{(port,path)->async{semaphore.withPermit{probe("http://$prefix$host:$port",path)}}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}}
-private suspend fun probe(base:String,path:String):Server?=withContext(Dispatchers.IO){try{val c=URL(base+path).openConnection() as HttpURLConnection;c.connectTimeout=400;c.readTimeout=400;if(c.responseCode !in 200..299){c.disconnect();return@withContext null};val j=JSONObject(c.inputStream.bufferedReader().readText());val arr=j.optJSONArray("models")?:j.optJSONArray("data")?:JSONArray();val models=(0 until arr.length()).mapNotNull{i->arr.optJSONObject(i)?.let{o->(o.optString("name").takeIf{it.isNotBlank()}?:o.optString("id").takeIf{it.isNotBlank()})?.let{id->ModelOption(id,true)}}};c.disconnect();Server(detectBackendType(base),normalizeServerUrl(base),models)}catch(_:Exception){null}}
+private suspend fun discover(context:Context):List<Server> = withContext(Dispatchers.IO){val wifi=context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager;val ip=runCatching{wifi.connectionInfo.ipAddress}.getOrDefault(0);if(ip==0)return@withContext emptyList();val prefix="${ip and 255}.${ip shr 8 and 255}.${ip shr 16 and 255}.";val semaphore=Semaphore(48);val ports=listOf(11434,5272,5001,8080,8000,5000,1234);(1..254).flatMap{host->ports.map{port->async{semaphore.withPermit{probe("http://$prefix$host:$port")}}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}}
+private suspend fun probe(base:String):Server?=withContext(Dispatchers.IO){
+ val norm=normalizeServerUrl(base)
+ val native=readModelEndpoint(norm,"/api/tags","models")
+ val openAi=readModelEndpoint(norm,"/v1/models","data")
+ if(native==null&&openAi==null)return@withContext null
+ val useNative=native!=null
+ val models=native?:openAi!!
+ Server(if(useNative)"Ollama API" else "OpenAI-compatible API",norm,models)
+}
+private fun readModelEndpoint(base:String,path:String,arrayKey:String):List<ModelOption>?{
+ var c:HttpURLConnection?=null
+ return try{
+  c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection
+  c.connectTimeout=700;c.readTimeout=700
+  if(c.responseCode !in 200..299)return null
+  val json=JSONObject(c.inputStream.bufferedReader().use{it.readText()})
+  val arr=json.optJSONArray(arrayKey)?:return null
+  (0 until arr.length()).mapNotNull{i->arr.optJSONObject(i)?.let{o->(o.optString("name").takeIf{it.isNotBlank()}?:o.optString("id").takeIf{it.isNotBlank()})?.let{id->ModelOption(id,true)}}}
+ }catch(_:Exception){null}finally{runCatching{c?.disconnect()}}
+}
 private fun fetchLoadedModelIds(base:String,key:String):Pair<Boolean,Set<String>>{
  val endpoint=base.trimEnd('/')+"/openai/loadedmodels"
  val c=URL(endpoint).openConnection() as HttpURLConnection
@@ -1056,7 +1076,7 @@ private fun fetchLoadedModelIds(base:String,key:String):Pair<Boolean,Set<String>
  }
 }
 private suspend fun fetchModels(base:String,key:String):List<ModelOption> = withContext(Dispatchers.IO){
- val ollama=runCatching{URL(base).port==11434}.getOrDefault(false)
+ val ollama=isNativeOllamaApi(base,key)
  val endpoint=base.trimEnd('/')+if(ollama)"/api/tags" else "/v1/models"
  val c=URL(endpoint).openConnection() as HttpURLConnection
  try{
@@ -1084,7 +1104,7 @@ private suspend fun fetchModels(base:String,key:String):List<ModelOption> = with
 }
 private fun serverMessage(body:String):String=runCatching{val j=JSONObject(body);j.optJSONObject("error")?.optString("message")?.takeIf{it.isNotBlank()}?:j.optString("error").takeIf{it.isNotBlank()}?:body}.getOrDefault(body).ifBlank{"No error message returned by server."}
 private suspend fun checkOllamaRam(base:String):String=withContext(Dispatchers.IO){
- require(URL(base).port==11434){"This check is available for Ollama servers on port 11434."}
+ require(isNativeOllamaApi(base)){"This check is available for servers exposing the native Ollama API."}
  val c=URL(base.trimEnd('/')+"/api/ps").openConnection() as HttpURLConnection
  try {
   c.connectTimeout=5000;c.readTimeout=5000
@@ -1102,7 +1122,7 @@ private suspend fun checkOllamaRam(base:String):String=withContext(Dispatchers.I
  } finally { c.disconnect() }
 }
 private suspend fun chat(base:String,model:String,key:String,history:List<Turn>,systemPrompt:String,trimContext:Boolean,noThinkMode:Boolean,singleImageOpenAi:Boolean,ollamaContext:String,ollamaKeepAlive:String,onConnect:(Call)->Unit,onToken:suspend(String)->Unit){
- val context=if(trimContext)history.takeLast(10)else history;val ollama=runCatching{URL(base).port==11434}.getOrDefault(false);val hasAudio=context.any{!it.audio.isNullOrBlank()};val useNativeOllama=ollama&&!hasAudio;val effectiveSystem=if(noThinkMode&&systemPrompt.isNotBlank())"$systemPrompt\n/no_think" else systemPrompt;val messages=JSONArray().put(JSONObject().put("role","system").put("content",effectiveSystem))
+ val context=if(trimContext)history.takeLast(10)else history;val ollama=isNativeOllamaApi(base,key);val hasAudio=context.any{!it.audio.isNullOrBlank()};val useNativeOllama=ollama&&!hasAudio;val effectiveSystem=if(noThinkMode&&systemPrompt.isNotBlank())"$systemPrompt\n/no_think" else systemPrompt;val messages=JSONArray().put(JSONObject().put("role","system").put("content",effectiveSystem))
  var totalSentImages=0
  val lastImageTurnIdx=context.indexOfLast{it.images.isNotEmpty()||!it.image.isNullOrBlank()}
  context.forEachIndexed{idx,turn->
