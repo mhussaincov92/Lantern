@@ -70,7 +70,7 @@ internal class ConversationRepository(
             db.delete("messages", "conversation_id = ?", arrayOf(conversation.id))
 
             conversation.turns.forEachIndexed { position, turn ->
-                val messageId = UUID.randomUUID().toString()
+                val messageId = turn.id
                 val messageValues = ContentValues().apply {
                     put("id", messageId)
                     put("conversation_id", conversation.id)
@@ -317,7 +317,8 @@ internal class ConversationRepository(
                         speedTps = cursor.getDouble(4),
                         images = images,
                         audio = audio,
-                        createdAt = cursor.getLong(5)
+                        createdAt = cursor.getLong(5),
+                        id = messageId
                     )
                 )
             }
@@ -433,7 +434,8 @@ internal data class StoredTurn(
     val speedTps: Double = 0.0,
     val images: List<String> = emptyList(),
     val audio: String? = null,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val id: String = UUID.randomUUID().toString()
 )
 
 internal data class StoredConversationSummary(
