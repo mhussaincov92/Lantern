@@ -4,6 +4,8 @@ import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
 import android.util.Log
 import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Application-level access to saved conversations.
@@ -511,6 +513,112 @@ internal class ConversationRepository(
             promptPresetId = header.promptPresetId,
             turns = turns
         )
+    }
+
+    /**
+     * Merge text-only conversations from a settings backup into the canonical SQLite store.
+     * A stable backup key makes repeated restores update the same imported conversation.
+     * Existing conversations not present in the backup are left untouched.
+     */
+    fun restoreTextHistory(history: JSONObject, historyTimes: JSONObject): Int {
+        val db = database.writableDatabase
+        var restored = 0
+        db.beginTransaction()
+        try {
+            val keys = history.keys()
+            while (keys.hasNext()) {
+                val backupKey = keys.next()
+                require(backupKey.isNotBlank() && backupKey.length <= 512) {
+                    "Backup conversation key is invalid"
+                }
+                val entry = history.opt(backupKey)
+                val turns = when (entry) {
+                    is JSONArray -> entry
+                    is JSONObject -> entry.optJSONArray("turns")
+                        ?: throw IllegalArgumentException("Backup conversation '$backupKey' has no turns array")
+                    else -> throw IllegalArgumentException("Backup conversation '$backupKey' has an invalid format")
+                }
+                val title = if (entry is JSONObject) entry.optString("title", backupKey) else backupKey
+                require(title.isNotBlank() && title.length <= 512) {
+                    "Backup conversation title is invalid"
+                }
+
+                val updatedAt = (historyTimes.opt(backupKey) as? Number)
+                    ?.toLong()
+                    ?.takeIf { it > 0L }
+                    ?: System.currentTimeMillis()
+                val legacyKey = "backup_history:$backupKey"
+                val existing = db.rawQuery(
+                    "SELECT id, created_at, system_prompt, prompt_preset_id FROM conversations WHERE legacy_key = ?",
+                    arrayOf(legacyKey)
+                ).use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        arrayOf(
+                            cursor.getString(0),
+                            cursor.getLong(1).toString(),
+                            cursor.getString(2),
+                            cursor.getString(3)
+                        )
+                    } else null
+                }
+                val conversationId = existing?.get(0) ?: UUID.randomUUID().toString()
+                val createdAt = existing?.get(1)?.toLongOrNull() ?: updatedAt
+                val header = ContentValues().apply {
+                    put("id", conversationId)
+                    put("title", title)
+                    put("created_at", createdAt)
+                    put("updated_at", updatedAt)
+                    put("system_prompt", existing?.get(2) ?: "")
+                    val preset = existing?.get(3)
+                    if (preset == null) putNull("prompt_preset_id") else put("prompt_preset_id", preset)
+                    put("legacy_key", legacyKey)
+                }
+                if (existing == null) {
+                    db.insertOrThrow("conversations", null, header)
+                } else {
+                    check(db.update("conversations", header, "id = ?", arrayOf(conversationId)) == 1) {
+                        "Could not update restored conversation '$title'"
+                    }
+                    // Backup-imported conversations are text-only; replacing their
+                    // messages cannot orphan attachment payloads.
+                    db.delete("messages", "conversation_id = ?", arrayOf(conversationId))
+                }
+
+                for (position in 0 until turns.length()) {
+                    val turn = turns.optJSONObject(position)
+                        ?: throw IllegalArgumentException("Backup conversation '$title' contains an invalid turn")
+                    val images = turn.optJSONArray("images")
+                    require(images == null || images.length() == 0) {
+                        "Backup conversation '$title' contains image data; this restore supports text-only history"
+                    }
+                    val image = turn.opt("image")
+                    require(image == null || image === JSONObject.NULL || image == "") {
+                        "Backup conversation '$title' contains image data; this restore supports text-only history"
+                    }
+                    val tokens = (turn.opt("tokens") as? Number)?.toInt() ?: 0
+                    val speed = (turn.opt("speed") as? Number)?.toDouble() ?: 0.0
+                    require(tokens >= 0 && speed.isFinite() && speed >= 0.0) {
+                        "Backup conversation '$title' contains invalid response statistics"
+                    }
+                    val message = ContentValues().apply {
+                        put("id", UUID.randomUUID().toString())
+                        put("conversation_id", conversationId)
+                        put("position", position)
+                        put("user_text", turn.optString("user", ""))
+                        put("assistant_text", turn.optString("answer", ""))
+                        put("token_count", tokens)
+                        put("speed_tps", speed)
+                        put("created_at", updatedAt)
+                    }
+                    db.insertOrThrow("messages", null, message)
+                }
+                restored++
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return restored
     }
 
     fun listConversations(): List<StoredConversationSummary> {
