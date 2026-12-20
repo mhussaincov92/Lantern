@@ -545,13 +545,20 @@ internal class ConversationRepository(
                             .put("speed", turn.speedTps)
                     )
                 }
+                val backupKey = db.rawQuery(
+                    "SELECT legacy_key FROM conversations WHERE id = ?",
+                    arrayOf(conversation.id)
+                ).use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) ?: conversation.id
+                    else conversation.id
+                }
                 history.put(
-                    conversation.id,
+                    backupKey,
                     JSONObject()
                         .put("title", conversation.title)
                         .put("turns", turns)
                 )
-                historyTimes.put(conversation.id, conversation.updatedAt)
+                historyTimes.put(backupKey, conversation.updatedAt)
             }
             db.setTransactionSuccessful()
         } finally {
@@ -593,7 +600,11 @@ internal class ConversationRepository(
                     ?.toLong()
                     ?.takeIf { it > 0L }
                     ?: System.currentTimeMillis()
-                val legacyKey = "backup_history:$backupKey"
+                val legacyKey = if (backupKey.startsWith("backup_history:")) {
+                    backupKey
+                } else {
+                    "backup_history:$backupKey"
+                }
                 val existing = db.rawQuery(
                     "SELECT id, created_at, system_prompt, prompt_preset_id FROM conversations WHERE legacy_key = ?",
                     arrayOf(legacyKey)
