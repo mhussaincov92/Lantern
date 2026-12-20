@@ -119,7 +119,16 @@ A process death between file creation and SQLite commit can leave an orphan file
 - `checkpointAssistantResponse(...)` updates the assistant text, token count, speed and conversation timestamp without replacing the message or attachments.
 - `getAppState(...)` / `setAppState(...)` persist small state values.
 
-The checkpoint methods are implemented, but their integration into the live streaming path in `MainActivity.send()` remains the critical unfinished task.
+The targeted checkpoint methods are now integrated into the live `MainActivity.send()` path in commit `6a4b637` (compile checkpoint pending):
+- The send path snapshots the existing turns and stable new-turn ID before launching background work.
+- If an active SQLite ID is missing but legacy in-memory turns exist, those earlier turns are first seeded into a new SQLite conversation rather than discarded.
+- The user message and attachments are checkpointed before the HTTP request starts.
+- The checkpoint transaction writes `active_conversation_id` in the same SQLite transaction as the user message, preventing a committed turn from being left without its active-chat pointer.
+- Streaming assistant text is checkpointed after each additional 1,024 characters, and a final checkpoint is attempted after success, cancellation, or request failure.
+- SQLite/file work runs from the IO coroutine; Compose state updates remain on Main.
+- Legacy preference history writes are deliberately retained until the new live path has been compiled and verified.
+
+This implementation has been source-reviewed and committed, but is **not yet compile-verified**. The next action is a local `assembleDebug` checkpoint. Do not claim runtime or device verification.
 
 ## 5. Current live-chat integration status
 
@@ -178,8 +187,8 @@ Current verified `app/build.gradle.kts` configuration on this branch:
 Important: target SDK is **not** the maximum Android version the app can run on. Android 16 and Android 17 devices can run an app targeting API 35, subject to normal platform compatibility. `compileSdk` controls available compile-time APIs; `targetSdk` opts into platform behavior changes and distribution requirements; `minSdk` is the install floor.
 
 Agreed direction:
-- Finish the SQLite live-chat persistence foundation first.
-- Then do a dedicated platform-modernisation pass.
+- Finish the SQLite live-chat persistence foundation first. Keep `targetSdk = 35` / `compileSdk = 36` unchanged during this work; do not switch to API 36 or API 37 yet.
+- After storage, history, prompts, and backup/restore are stable, do a dedicated platform-modernisation pass. API 36 is the likely next production target after behavior/toolchain review; do not target API 37 until its SDK/tooling is stable.
 - Evaluate moving `targetSdk` from 35 to 36 after checking the Android 16 behavior changes and compatible Android Gradle Plugin/toolchain.
 - Keep `minSdk = 26) for now. Do not lower it speculatively; first inspect source API use and all dependency minimum SDK requirements.
 - Do not target Android 17/API 37 as a production target until its SDK/tooling is stable.
