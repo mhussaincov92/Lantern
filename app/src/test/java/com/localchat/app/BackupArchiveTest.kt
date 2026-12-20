@@ -80,7 +80,7 @@ class BackupArchiveTest {
         )
 
         assertEquals(3, manifest.entries.size)
-        assertEquals(attachment.size.toLong(), manifest.entries.last().byteSize)
+        assertEquals(attachment.size.toLong(), manifest.entries.single { it.name.startsWith("attachments/") }.byteSize)
     }
 
     @Test
