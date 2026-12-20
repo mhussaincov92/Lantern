@@ -509,3 +509,20 @@ git pull
 - The monitor still uses the same immutable server/key/protocol/backend snapshot as the chat request.
 - Commit: `c03412a` — start server liveness checks after durable turn checkpoint.
 - The prompt-metadata and liveness-ordering corrections (`ae81c9c`, `c03412a`) have been statically refetched and inspected, but neither is covered by the maintainer's preceding successful local build/test result. Run `testDebugUnitTest assembleDebug` after the next source-edit batch.
+
+
+### Storage audit: idempotent attachment retry validation — 2026-12-20
+
+- Review of `ConversationRepository.checkpointNewTurn()` found that its existing-message retry guard compared only conversation ID, message position and user text.
+- A repeated call with the same message ID/text but different or missing images/audio could previously be accepted as an idempotent retry even though the durable attachment set did not match the attempted turn.
+- Added `verifyExistingAttachments()` to compare the complete ordered attachment set on the existing-message path:
+  - expected attachment count;
+  - image/audio type and ordered position;
+  - MIME type and byte size;
+  - actual bytes against the retry payload;
+  - stored-file SHA-256 verification when the attachment is file-backed.
+- Legacy inline Base64 attachment rows are also decoded and compared, rather than being treated as equivalent based on metadata alone.
+- A missing, extra, corrupt or different attachment now fails the retry instead of silently reusing a mismatched stored turn.
+- The helper runs inside the same SQLite transaction as the existing-message idempotency check; it does not modify the existing attachment rows or delete any files.
+- Commit: `3846f9c` — validate attachment identity on idempotent turn retries.
+- This change has been statically checked after editing but has **not** yet been locally compiled or tested. Request the combined unit-test/debug-build checkpoint after this batch.
