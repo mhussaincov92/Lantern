@@ -214,11 +214,13 @@ internal object LegacyConversationMigration {
     }
 
     private fun estimateBase64Bytes(value: String): Long {
-        val padding = when {
-            value.endsWith("==") -> 2
-            value.endsWith("=") -> 1
-            else -> 0
+        return try {
+            android.util.Base64.decode(value, android.util.Base64.DEFAULT).size.toLong()
+        } catch (error: IllegalArgumentException) {
+            throw IllegalStateException(
+                "A legacy image attachment contains invalid Base64 data; migration was rolled back",
+                error
+            )
         }
-        return ((value.length.toLong() * 3L) / 4L - padding).coerceAtLeast(0L)
     }
 }
