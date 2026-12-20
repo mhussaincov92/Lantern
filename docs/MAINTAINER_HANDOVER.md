@@ -937,7 +937,7 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - Enforced the writer allow-list, duplicate-name rejection, managed attachment UUID/extension naming, and limits of 1 MiB manifest, 2 GiB per payload, 4 GiB total payload, and 1,024 attachments.
 - Added `BackupArchiveTest.kt` in commit `4c5401d`, then corrected attachment digest selection in `cd2d001`. Tests cover ZIP contents/manifest metadata, attachment naming, duplicate/missing/traversal rejection, source mutation between passes, and caller-owned output stream lifetime.
 - Updated `docs/BACKUP_RESTORE_DESIGN.md` to distinguish implemented writer work from outstanding restore functionality.
-- These new ZIP writer tests have **not yet been run by the maintainer**. The next local checkpoint is `git pull --ff-only`, followed by ` .\gradlew.bat testDebugUnitTest assembleDebug` (without the leading space).
+- These new ZIP writer tests have **not yet been run by the maintainer**. The next local checkpoint is `git pull --ff-only`, followed by `.\\gradlew.bat testDebugUnitTest assembleDebug`.
 - No live export integration, SQLite snapshot, attachment enumeration, preferences snapshot, ZIP reader/manifest validator, restore staging, recovery journal, SAF flow, or UI exists yet. Do not describe Lantern as having a working full backup/restore feature.
 - No production conversation storage behavior or SQLite schema changed. No changes were made to the Python `lantern-kb` repository.
 
