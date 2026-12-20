@@ -155,7 +155,7 @@ Known status:
 
 Still incomplete:
 - The history deletion UI correction in commit `7cf0a89` passed the maintainer's local `assembleDebug` checkpoint (reported successful in 13 seconds).
-- **Further source changes made after that successful build have not yet been compiled.** They include history-open selection guards, active-pointer write ordering, send/startup restore generation protection, conditional stale-pointer cleanup, and settings-backup validation. Require a fresh local `assembleDebug` checkpoint before treating this batch as compile-verified.
+- **Further source changes made after that successful build have not yet been compiled.** They include history-open selection guards, active-pointer write ordering, send/startup restore generation protection, conditional stale-pointer cleanup, and settings-backup validation. Require a fresh local `assembleDebug` checkpoint before treating this batch as compile-verified. The settings-backup validator also enforces the known preference value types; current code has no string-set preference consumers, so do not add a new set-valued setting without extending the backup schema.
 - The repository tree currently has no `app/src/test` or `app/src/androidTest` files, and `app/build.gradle.kts` has no test dependencies. No automated persistence test suite exists yet. Add a deliberate test setup before claiming checkpoint, rollback, or restore behavior is tested.
 - Legacy SharedPreferences history writes and compatibility paths remain. Do not remove them until SQLite live operation and migration have been exercised and verified.
 - Prompt presets remain in SharedPreferences; full database-plus-attachments-plus-settings ZIP backup/restore is not implemented.
@@ -164,11 +164,11 @@ Still incomplete:
 ### Suggested next implementation pass
 
 Work through these connected areas in small commits:
-1. Run a fresh local compile checkpoint after the latest history-deletion changes.
-2. Add focused repository tests for checkpoint idempotency, active-pointer updates, attachment rollback, and conversation deletion.
-3. Review New Chat, startup restore, history open/delete, and send as one state-transition flow; address any remaining races.
-4. Move prompt presets into SQLite with a safe, idempotent migration while preserving existing preferences until verified.
-5. Design and implement staged full ZIP backup/restore (database, attachment payloads, settings, manifest) with failure-safe rollback.
+1. Run a fresh local compile checkpoint after the latest history-selection, startup-restore, pointer-ordering, and settings-restore changes.
+2. Add a deliberate Android test setup, then cover checkpoint idempotency, active-pointer updates, attachment rollback, history deletion, and migration retry behavior.
+3. Exercise New Chat, startup restore, history open/delete, and send as one state-transition flow; address remaining races before removing legacy preference writes.
+4. Introduce stable UUID identities for prompt presets, safely migrate positional selections, then move preset content into SQLite while retaining recoverable legacy preferences.
+5. Design and implement staged full ZIP backup/restore (database, attachment payloads, settings, manifest) with validation, integrity checks, and failure-safe rollback.
 
 Inspect the current exact `send()` implementation before editing. Pay particular attention to coroutine cancellation and dispatcher boundaries. Do not assume the latest chunk has reached the database merely because it is visible in Compose state.
 
