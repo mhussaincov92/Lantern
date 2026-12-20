@@ -14,6 +14,30 @@ internal class ConversationRepository(
     private val attachmentStore: AttachmentStore
 ) {
     /** Read a small piece of durable application state stored alongside conversations. */
+    /**
+     * Reconcile app-private attachment files against committed SQLite references.
+     * The write transaction serializes this scan with repository attachment writes.
+     */
+    fun cleanupUnreferencedAttachments(): Int {
+        val db = database.writableDatabase
+        db.beginTransaction()
+        try {
+            val referencedPaths = db.rawQuery(
+                "SELECT relative_path FROM attachments WHERE relative_path IS NOT NULL",
+                null
+            ).use { cursor ->
+                buildSet {
+                    while (cursor.moveToNext()) add(cursor.getString(0))
+                }
+            }
+            val deleted = attachmentStore.cleanupUnreferencedFiles(referencedPaths)
+            db.setTransactionSuccessful()
+            return deleted
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun getAppState(key: String): String? {
         require(key.isNotBlank()) { "State key must not be blank" }
         return database.readableDatabase.rawQuery(
