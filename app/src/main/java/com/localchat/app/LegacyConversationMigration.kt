@@ -161,7 +161,11 @@ internal object LegacyConversationMigration {
                     for ((attachmentPosition, imageData) in images.withIndex()) {
                         val storedFile = attachmentStore.storeBase64("image", imageData, "image/jpeg")
                         createdAttachmentPaths += storedFile.relativePath
-                        attachmentStore.readBytes(storedFile.relativePath, storedFile.sha256)
+                        attachmentStore.readBytes(
+                            storedFile.relativePath,
+                            storedFile.sha256,
+                            storedFile.byteSize
+                        )
                         val attachmentValues = ContentValues().apply {
                             put("id", UUID.randomUUID().toString())
                             put("message_id", messageId)
