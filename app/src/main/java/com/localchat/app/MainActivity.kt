@@ -1314,7 +1314,8 @@ private suspend fun fetchModels(base:String,key:String,knownProtocol:String="",k
  val protocol=known?:discovered?.apiProtocol?:throw IllegalStateException("Server did not expose a supported Ollama, LM Studio, or OpenAI-compatible API.")
  val serverType=discovered?.serverType?.takeIf{it=="lm_studio"}?:knownServerType.ifBlank{discovered?.serverType?:if(protocol=="ollama")"ollama" else "openai_compatible"}
  if(serverType=="lm_studio"){
-  val lmModels=if(discovered?.serverType=="lm_studio")discovered.models else readLmStudioModels(base,key)
+  val lmModels=discovered?.takeIf{it.serverType=="lm_studio"}?.models
+   ?:readLmStudioModels(base,key)
    ?:throw IllegalStateException("LM Studio was identified, but its native /api/v1/models endpoint could not be read.")
   Log.i("LanternNetwork","models loaded type=lm_studio count=${lmModels.size} ready=${lmModels.count{it.isDownloaded}}")
   return@withContext FetchedModels(lmModels,"openai",serverType="lm_studio")
