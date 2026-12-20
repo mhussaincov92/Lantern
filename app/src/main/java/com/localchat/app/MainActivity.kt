@@ -437,6 +437,18 @@ private fun serverDedupeKey(raw:String):String{
 
 private fun detectBackendType(base:String):String="API server"
 
+private fun migrateServerSettings(prefs:android.content.SharedPreferences,oldBase:String,newBase:String){
+ val oldPrefix=serverSettingsKey(oldBase)+"_"
+ val newPrefix=serverSettingsKey(newBase)+"_"
+ val editor=prefs.edit()
+ prefs.all.forEach{(key,value)->
+  if(key.startsWith(oldPrefix)&&value is String){
+   val newKey=newPrefix+key.removePrefix(oldPrefix)
+   if(!prefs.contains(newKey))editor.putString(newKey,value)
+  }
+ }
+ editor.apply()
+}
 private fun serverSettingsKey(base:String):String{
  val identity=serverDedupeKey(base)
  val encoded=Base64.encodeToString(identity.toByteArray(Charsets.UTF_8),Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
@@ -602,6 +614,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   withContext(Dispatchers.Main){
    if(norm!=base&&oldDedupe!=newDedupe){
     val oldEntry=savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}
+    if(oldEntry!=null)migrateServerSettings(prefs,oldEntry.base,norm)
     val backend=if(fetched?.serverType=="ollama"||detectedProtocol=="ollama")"Ollama API" else "OpenAI-compatible API"
     val migrated=if(oldEntry!=null){
      val updatedName=if(oldEntry.isCustomName&&oldEntry.name.isNotBlank())oldEntry.name else defaultServerName(norm,backend)
