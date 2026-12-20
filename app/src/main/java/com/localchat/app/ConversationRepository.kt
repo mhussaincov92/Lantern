@@ -7,13 +7,41 @@ import java.util.UUID
 /**
  * Application-level access to saved conversations.
  *
- * This repository is deliberately not connected to the UI yet. Callers should
- * perform database work off the main thread.
+ * Callers should perform database work off the main thread.
  */
 internal class ConversationRepository(
     private val database: LanternDatabase,
     private val attachmentStore: AttachmentStore
 ) {
+    /** Read a small piece of durable application state stored alongside conversations. */
+    fun getAppState(key: String): String? {
+        require(key.isNotBlank()) { "State key must not be blank" }
+        return database.readableDatabase.rawQuery(
+            "SELECT value FROM app_state WHERE key = ?",
+            arrayOf(key)
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+    }
+
+    /** Persist a small piece of application state in the conversation database. */
+    fun setAppState(key: String, value: String?) {
+        require(key.isNotBlank()) { "State key must not be blank" }
+        val db = database.writableDatabase
+        if (value == null) {
+            db.delete("app_state", "key = ?", arrayOf(key))
+        } else {
+            val values = ContentValues().apply {
+                put("key", key)
+                put("value", value)
+            }
+            db.insertWithOnConflict(
+                "app_state",
+                null,
+                values,
+                SQLiteDatabase.CONFLICT_REPLACE
+            )
+        }
+    }
+
     fun saveConversation(conversation: StoredConversation) {
         require(conversation.id.isNotBlank()) { "Conversation ID must not be blank" }
         require(conversation.title.isNotBlank()) { "Conversation title must not be blank" }
