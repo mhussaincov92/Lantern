@@ -927,3 +927,16 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - Removed that provider-specific assertion test. The existing `rejectsWrongPasswordAndModifiedCiphertext` test continues to verify that modified ciphertext is rejected with `SecurityException`.
 - The production contract remains unchanged and mandatory: decrypt only into isolated private staging, do not parse or install provisional output, and discard the entire staging output whenever decryption throws. This is necessary even if a particular provider happens to buffer all plaintext until authentication.
 - This correction changes tests/documentation only; no production crypto code changed. The maintainer must rerun `testDebugUnitTest assembleDebug` before ZIP implementation proceeds.
+
+
+### Streaming encrypted-backup ZIP writer — 2026-12-20
+
+- The maintainer pulled the AES-GCM provider-portability correction and reported `BUILD SUCCESSFUL` for `testDebugUnitTest assembleDebug` in 27 seconds. This verifies the corrected crypto tests and debug assembly on the maintainer's Windows/JDK environment.
+- Added `BackupArchive.kt` in commit `63b2474`. It creates a streaming ZIP payload with a generated `manifest.json`, mandatory `database/lantern.db` and `settings/settings.json` entries, and optional managed attachment entries.
+- The writer accepts stream factories, hashes/sizes every source in a first pass, and streams it into the ZIP in a second pass while rechecking size and SHA-256. A changed source causes export to fail; the caller must discard the incomplete ZIP.
+- Enforced the writer allow-list, duplicate-name rejection, managed attachment UUID/extension naming, and limits of 1 MiB manifest, 2 GiB per payload, 4 GiB total payload, and 1,024 attachments.
+- Added `BackupArchiveTest.kt` in commit `4c5401d`, then corrected attachment digest selection in `cd2d001`. Tests cover ZIP contents/manifest metadata, attachment naming, duplicate/missing/traversal rejection, source mutation between passes, and caller-owned output stream lifetime.
+- Updated `docs/BACKUP_RESTORE_DESIGN.md` to distinguish implemented writer work from outstanding restore functionality.
+- These new ZIP writer tests have **not yet been run by the maintainer**. The next local checkpoint is `git pull --ff-only`, followed by ` .\gradlew.bat testDebugUnitTest assembleDebug` (without the leading space).
+- No live export integration, SQLite snapshot, attachment enumeration, preferences snapshot, ZIP reader/manifest validator, restore staging, recovery journal, SAF flow, or UI exists yet. Do not describe Lantern as having a working full backup/restore feature.
+- No production conversation storage behavior or SQLite schema changed. No changes were made to the Python `lantern-kb` repository.
