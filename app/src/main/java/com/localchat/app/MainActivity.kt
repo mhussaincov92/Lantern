@@ -123,6 +123,9 @@ class MainActivity:ComponentActivity(){
  private val voice=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){r->r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let{pendingVoice?.invoke(it)}}
  override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);isIncomingShare=intent.action==Intent.ACTION_SEND||intent.action==Intent.ACTION_SEND_MULTIPLE;if(intent.action==Intent.ACTION_SEND){if(intent.type?.startsWith("text/")==true)initialText=intent.getStringExtra(Intent.EXTRA_TEXT);if(intent.type?.startsWith("image/")==true)initialImage=intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?:intent.clipData?.takeIf{it.itemCount>0}?.getItemAt(0)?.uri};if(intent.action==Intent.ACTION_SEND_MULTIPLE&&intent.type?.startsWith("image/")==true)initialImages=(intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?:intent.clipData?.let{clip->(0 until clip.itemCount).mapNotNull{clip.getItemAt(it).uri}}?:emptyList())
   val migrationPreferences=getSharedPreferences("settings",0)
+  speechRateValue=migrationPreferences.getFloat("speech_rate",1f)
+  activeVoiceName=migrationPreferences.getString("tts_voice",null)
+  initializeTts(migrationPreferences.getString("tts_engine",null))
   val legacyConversationSnapshot=migrationPreferences.all.toMap()
   val conversationDatabase=LanternDatabase(this)
   val attachmentStore=AttachmentStore(this)
@@ -135,11 +138,10 @@ class MainActivity:ComponentActivity(){
    }finally{
     conversationDatabase.close()
    }
+   withContext(Dispatchers.Main){
+    setContent{App(this@MainActivity)}
+   }
   }
-  speechRateValue=migrationPreferences.getFloat("speech_rate",1f)
-  activeVoiceName=migrationPreferences.getString("tts_voice",null)
-  initializeTts(migrationPreferences.getString("tts_engine",null))
-  setContent{App(this)}
  }
  private fun initializeTts(enginePackage:String?){
   val generation=++ttsGeneration
