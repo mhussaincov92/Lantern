@@ -180,7 +180,7 @@ class MainActivity:ComponentActivity(){
       // after the one-time migration marker has been written.
       val history = json.optJSONObject("history")
       if (history != null) {
-       restoredHistoryCount = conversationRepository.restoreTextHistory(
+       restoredHistoryCount = conversationRepository.restoreBackupHistory(
         history,
         json.optJSONObject("history_times") ?: JSONObject()
        )
