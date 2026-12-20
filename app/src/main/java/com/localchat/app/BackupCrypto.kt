@@ -52,10 +52,10 @@ internal object BackupCrypto {
         encryptedOutput: OutputStream,
         password: CharArray
     ) {
-        require(password.size >= MIN_PASSWORD_CHARS) {
-            "Backup password must contain at least $MIN_PASSWORD_CHARS characters"
-        }
         try {
+            require(password.size >= MIN_PASSWORD_CHARS) {
+                "Backup password must contain at least $MIN_PASSWORD_CHARS characters"
+            }
             val salt = ByteArray(SALT_BYTES).also(random::nextBytes)
             val nonce = ByteArray(NONCE_BYTES).also(random::nextBytes)
             val header = ByteBuffer.allocate(HEADER_BYTES).order(ByteOrder.BIG_ENDIAN)
