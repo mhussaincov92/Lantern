@@ -1,0 +1,208 @@
+package com.localchat.app
+
+import android.content.ContentValues
+import android.content.SharedPreferences
+import android.database.sqlite.SQLiteDatabase
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+internal data class LegacyMigrationResult(
+    val alreadyMigrated: Boolean,
+    val conversationsImported: Int,
+    val messagesImported: Int,
+    val attachmentsPreserved: Int
+)
+
+/**
+ * One-way, non-destructive import of the legacy conversation preferences.
+ *
+ * Call from a background thread. The old SharedPreferences values are never
+ * removed or rewritten by this importer. A single SQLite transaction covers
+ * the import and completion marker, so a failed import can safely be retried.
+ */
+internal object LegacyConversationMigration {
+    private const val MIGRATION_KEY = "legacy_conversations_v1"
+    private const val CURRENT_CHAT_KEY = "current_chat"
+
+    private data class LegacyConversation(
+        val legacyKey: String,
+        val title: String,
+        val updatedAt: Long,
+        val turns: JSONArray
+    )
+
+    fun migrate(database: LanternDatabase, preferences: SharedPreferences): LegacyMigrationResult {
+        val historyText = preferences.getString("history", "{}") ?: "{}"
+        val timesText = preferences.getString("history_times", "{}") ?: "{}"
+        val currentText = preferences.getString(CURRENT_CHAT_KEY, "[]") ?: "[]"
+        val systemPrompt = preferences.getString("system_prompt", "").orEmpty()
+
+        // Parse and validate before opening the transaction. Invalid legacy JSON
+        // must fail the migration rather than silently marking data as imported.
+        val history = JSONObject(historyText)
+        val times = JSONObject(timesText)
+        val legacyConversations = mutableListOf<LegacyConversation>()
+        val historyArrays = mutableListOf<String>()
+        val historyKeys = history.keys()
+        while (historyKeys.hasNext()) {
+            val title = historyKeys.next()
+            val raw = history.opt(title)
+            val turns = when (raw) {
+                is JSONArray -> raw
+                is JSONObject -> raw.optJSONArray("turns")
+                    ?: throw IllegalStateException("History entry '$title' has no turns array")
+                else -> throw IllegalStateException("History entry '$title' is not a conversation")
+            }
+            validateTurns(turns, "history entry '$title'")
+            historyArrays += turns.toString()
+            legacyConversations += LegacyConversation(
+                legacyKey = "history:$title",
+                title = title.ifBlank { "Untitled chat" },
+                updatedAt = times.optLong(title).takeIf { it > 0L } ?: System.currentTimeMillis(),
+                turns = turns
+            )
+        }
+
+        val currentTurns = JSONArray(currentText)
+        validateTurns(currentTurns, "current chat")
+        val currentIsAlreadyInHistory = currentTurns.length() > 0 &&
+            historyArrays.any { it == currentTurns.toString() }
+        if (currentTurns.length() > 0 && !currentIsAlreadyInHistory) {
+            val firstUser = currentTurns.optJSONObject(0)?.optString("user").orEmpty()
+            val title = firstUser.lineSequence().firstOrNull().orEmpty()
+                .take(48).ifBlank { "Current chat" }
+            legacyConversations += LegacyConversation(
+                legacyKey = CURRENT_CHAT_KEY,
+                title = title,
+                updatedAt = System.currentTimeMillis(),
+                turns = currentTurns
+            )
+        }
+
+        val db = database.writableDatabase
+        db.beginTransaction()
+        try {
+            val marker = db.query(
+                "app_state",
+                arrayOf("value"),
+                "key = ?",
+                arrayOf(MIGRATION_KEY),
+                null,
+                null,
+                null
+            ).use { cursor -> cursor.moveToFirst() }
+            if (marker) {
+                db.setTransactionSuccessful()
+                return LegacyMigrationResult(true, 0, 0, 0)
+            }
+
+            var conversationsImported = 0
+            var messagesImported = 0
+            var attachmentsPreserved = 0
+            for (conversation in legacyConversations) {
+                val exists = db.query(
+                    "conversations",
+                    arrayOf("id"),
+                    "legacy_key = ?",
+                    arrayOf(conversation.legacyKey),
+                    null,
+                    null,
+                    null
+                ).use { cursor -> cursor.moveToFirst() }
+                if (exists) continue
+
+                val conversationId = UUID.randomUUID().toString()
+                val conversationValues = ContentValues().apply {
+                    put("id", conversationId)
+                    put("title", conversation.title)
+                    put("created_at", conversation.updatedAt)
+                    put("updated_at", conversation.updatedAt)
+                    put("system_prompt", systemPrompt)
+                    putNull("prompt_preset_id")
+                    put("legacy_key", conversation.legacyKey)
+                }
+                db.insertOrThrow("conversations", null, conversationValues)
+                conversationsImported++
+
+                for (position in 0 until conversation.turns.length()) {
+                    val turn = conversation.turns.getJSONObject(position)
+                    val messageId = UUID.randomUUID().toString()
+                    val messageValues = ContentValues().apply {
+                        put("id", messageId)
+                        put("conversation_id", conversationId)
+                        put("position", position)
+                        put("user_text", turn.optString("user"))
+                        put("assistant_text", turn.optString("answer"))
+                        put("token_count", turn.optInt("tokens", 0))
+                        put("speed_tps", turn.optDouble("speed", 0.0))
+                        put("created_at", conversation.updatedAt)
+                    }
+                    db.insertOrThrow("messages", null, messageValues)
+                    messagesImported++
+
+                    val images = legacyImages(turn)
+                    for (imageData in images) {
+                        val attachmentValues = ContentValues().apply {
+                            put("id", UUID.randomUUID().toString())
+                            put("message_id", messageId)
+                            put("attachment_type", "image")
+                            putNull("relative_path")
+                            put("legacy_data", imageData)
+                            put("mime_type", "image/jpeg")
+                            put("byte_size", estimateBase64Bytes(imageData))
+                            putNull("sha256")
+                        }
+                        db.insertOrThrow("attachments", null, attachmentValues)
+                        attachmentsPreserved++
+                    }
+                }
+            }
+
+            val markerValues = ContentValues().apply {
+                put("key", MIGRATION_KEY)
+                put("value", System.currentTimeMillis().toString())
+            }
+            db.insertOrThrow("app_state", null, markerValues)
+            db.setTransactionSuccessful()
+            return LegacyMigrationResult(
+                alreadyMigrated = false,
+                conversationsImported = conversationsImported,
+                messagesImported = messagesImported,
+                attachmentsPreserved = attachmentsPreserved
+            )
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    private fun validateTurns(turns: JSONArray, source: String) {
+        for (index in 0 until turns.length()) {
+            if (turns.opt(index) !is JSONObject) {
+                throw IllegalStateException("$source contains an invalid turn at position $index")
+            }
+        }
+    }
+
+    private fun legacyImages(turn: JSONObject): List<String> {
+        val images = turn.optJSONArray("images")
+        if (images != null) {
+            return (0 until images.length()).mapNotNull { index ->
+                images.optString(index).takeIf { it.isNotBlank() && it != "null" }
+            }
+        }
+        return turn.optString("image")
+            .takeIf { it.isNotBlank() && it != "null" }
+            ?.let(::listOf)
+            .orEmpty()
+    }
+
+    private fun estimateBase64Bytes(value: String): Long {
+        val padding = when {
+            value.endsWith("==") -> 2
+            value.endsWith("=") -> 1
+            else -> 0
+        }
+        return ((value.length.toLong() * 3L) / 4L - padding).coerceAtLeast(0L)
+    }
+}
