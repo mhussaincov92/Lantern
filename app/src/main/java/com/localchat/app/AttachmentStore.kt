@@ -1,0 +1,115 @@
+package com.localchat.app
+
+import android.content.Context
+import android.util.Base64
+import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
+import java.util.UUID
+
+internal data class StoredAttachmentFile(
+    val relativePath: String,
+    val mimeType: String,
+    val byteSize: Long,
+    val sha256: String
+)
+
+/**
+ * Owns attachment payloads in app-private storage.
+ *
+ * Database rows should store only the returned relative path and metadata.
+ * The caller is responsible for coordinating file creation/deletion with its
+ * SQLite transaction and cleaning up files if that transaction fails.
+ */
+internal class AttachmentStore(context: Context) {
+    private val root = File(context.applicationContext.filesDir, ATTACHMENT_DIRECTORY)
+
+    fun storeBase64(type: String, encoded: String, mimeType: String): StoredAttachmentFile {
+        require(type == "image" || type == "audio") { "Unsupported attachment type" }
+        require(mimeType.isNotBlank()) { "Attachment MIME type must not be blank" }
+        val bytes = try {
+            Base64.decode(encoded, Base64.DEFAULT)
+        } catch (error: IllegalArgumentException) {
+            throw IllegalArgumentException("Attachment contains invalid Base64 data", error)
+        }
+        return storeBytes(type, bytes, mimeType)
+    }
+
+    fun storeBytes(type: String, bytes: ByteArray, mimeType: String): StoredAttachmentFile {
+        require(type == "image" || type == "audio") { "Unsupported attachment type" }
+        require(bytes.isNotEmpty()) { "Attachment payload must not be empty" }
+        require(mimeType.isNotBlank()) { "Attachment MIME type must not be blank" }
+        if (!root.exists() && !root.mkdirs()) {
+            throw IllegalStateException("Could not create the private attachment directory")
+        }
+
+        val extension = when (mimeType.lowercase()) {
+            "image/jpeg" -> "jpg"
+            "image/png" -> "png"
+            "image/webp" -> "webp"
+            "audio/wav", "audio/x-wav" -> "wav"
+            "audio/mpeg" -> "mp3"
+            "audio/mp4" -> "m4a"
+            else -> if (type == "image") "img" else "audio"
+        }
+        val name = "${UUID.randomUUID()}.$extension"
+        val destination = File(root, name)
+        val temporary = File(root, "$name.tmp")
+        try {
+            FileOutputStream(temporary).use { output ->
+                output.write(bytes)
+                output.fd.sync()
+            }
+            if (!temporary.renameTo(destination)) {
+                throw IllegalStateException("Could not finalise the attachment file")
+            }
+        } catch (error: Exception) {
+            temporary.delete()
+            destination.delete()
+            throw error
+        }
+
+        return StoredAttachmentFile(
+            relativePath = "$ATTACHMENT_DIRECTORY/$name",
+            mimeType = mimeType,
+            byteSize = bytes.size.toLong(),
+            sha256 = MessageDigest.getInstance("SHA-256")
+                .digest(bytes)
+                .joinToString("") { byte -> "%02x".format(byte) }
+        )
+    }
+
+    fun readBytes(relativePath: String): ByteArray {
+        return resolve(relativePath).let { file ->
+            if (!file.isFile) throw IllegalStateException("Attachment file is missing: $relativePath")
+            file.readBytes()
+        }
+    }
+
+    fun readBase64(relativePath: String): String =
+        Base64.encodeToString(readBytes(relativePath), Base64.NO_WRAP)
+
+    fun delete(relativePath: String): Boolean {
+        val file = resolve(relativePath)
+        return !file.exists() || file.delete()
+    }
+
+    private fun resolve(relativePath: String): File {
+        require(relativePath.startsWith("$ATTACHMENT_DIRECTORY/")) {
+            "Attachment path is outside the managed attachment directory"
+        }
+        val candidate = File(contextRoot(), relativePath.removePrefix("$ATTACHMENT_DIRECTORY/"))
+        val canonicalRoot = root.canonicalFile
+        val canonicalCandidate = candidate.canonicalFile
+        require(canonicalCandidate.path.startsWith(canonicalRoot.path + File.separator)) {
+            "Attachment path escapes the managed attachment directory"
+        }
+        return canonicalCandidate
+    }
+
+    private fun contextRoot(): File = root
+
+    companion object {
+        private const val ATTACHMENT_DIRECTORY = "attachments"
+    }
+}
