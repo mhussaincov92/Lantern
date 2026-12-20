@@ -672,3 +672,16 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - The test suite/build passed locally. No APK installation, Android device/runtime Base64 decoding test, or memory profiling was performed.
 - Android's actual `Base64InputStream` behavior with the app's real payloads (including whitespace and malformed input) remains a runtime/instrumentation verification item.
 - No arbitrary attachment-size cap was added. The stream path removes the extra full decoded-payload byte array, while the original Base64 string and ASCII input representation still exist during decoding.
+
+
+### Attachment read-path memory audit and streamed Base64 reconstruction — 2026-12-20
+
+- Traced the durable attachment read path from `ConversationRepository.loadConversation()` through `AttachmentStore.readBase64()`, Compose image previews, and the outgoing Ollama/OpenAI-compatible request builders.
+- Confirmed that the current `Turn` and chat-request models still consume Base64 Strings. Replacing those Strings with file-backed attachment references would be a wider data-model and request-serialization change, so this pass preserves that contract.
+- Before this change, `readBase64()` called `readBytes()`, allocating a complete raw attachment `ByteArray`, then Base64-encoded it into another representation. It now streams the file through a SHA-256 digest and Java's unwrapped Base64 encoder directly into the final encoded output buffer. The raw-payload-sized byte array is no longer required on this load path.
+- Stored byte size is checked against the file length before opening and against the actual streamed byte count during/after reading. SHA-256 is calculated during the same pass and compared before the Base64 String is returned.
+- The final Base64 String is still materialised because existing Compose state and chat request JSON require it. This is not a full file-backed/lazy attachment architecture and does not remove the Base64 Strings retained by loaded conversation turns.
+- Added pure-JVM `AttachmentBase64ReaderTest` cases for multi-chunk output equivalence/no line breaks, recorded-size mismatch in both directions, and checksum mismatch.
+- Commits: `614c6d0` (streaming Base64 reader), `5375cdc` (reader tests), `12e77e0` (wire reader into AttachmentStore).
+- Exact source was refetched after the commits. Local `testDebugUnitTest assembleDebug` verification is pending. No Android device/runtime test or memory profiling has been performed.
+- Next architectural opportunity after this focused pass: evaluate a file-backed attachment reference in the in-memory `Turn` model so loading a conversation does not retain every attachment as Base64 Strings, while preserving the existing server-specific JSON payloads and image preview behavior. Treat that as a separate, carefully staged refactor; do not combine it with this streaming-reader change.
