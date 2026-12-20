@@ -1094,7 +1094,7 @@ if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null},tit
   Text("Choose an installed language model")
   if(models.isEmpty())Text("No LM Studio language models were returned by the native API.")
   models.forEach{item->
-   Row(Modifier.fillMaxWidth().heightIn(min=52.dp).clickable{onModelSelected(item.id)}.semantics{contentDescription="${item.displayName?:item.id}, ${item.id}, ${item.availabilityLabel?:if(item.isDownloaded)"Loaded and ready" else "Installed, not loaded"}"},verticalAlignment=Alignment.CenterVertically){
+   Row(Modifier.fillMaxWidth().heightIn(min=52.dp).clickable{onModelSelected(item.id)}.semantics{contentDescription="${item.displayName?:item.id}, ${item.id}, ${item.availabilityLabel?:if(item.isDownloaded)"Loaded and ready" else "Installed, not loaded"}";stateDescription=if(item.id==selectedModel)"Selected" else "Not selected"},verticalAlignment=Alignment.CenterVertically){
     RadioButton(selected=item.id==selectedModel,onClick={onModelSelected(item.id)})
     Column(Modifier.weight(1f).padding(start=8.dp)){
      Text(item.displayName?:item.id)
