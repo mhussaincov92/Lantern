@@ -940,3 +940,5 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - These new ZIP writer tests have **not yet been run by the maintainer**. The next local checkpoint is `git pull --ff-only`, followed by ` .\gradlew.bat testDebugUnitTest assembleDebug` (without the leading space).
 - No live export integration, SQLite snapshot, attachment enumeration, preferences snapshot, ZIP reader/manifest validator, restore staging, recovery journal, SAF flow, or UI exists yet. Do not describe Lantern as having a working full backup/restore feature.
 - No production conversation storage behavior or SQLite schema changed. No changes were made to the Python `lantern-kb` repository.
+
+- Follow-up review in commit `c86a60c` moved cumulative uncompressed-size enforcement into the first-pass hashing loop. Oversized multi-entry archives now fail as soon as the running total crosses 4 GiB instead of hashing every remaining source first.
