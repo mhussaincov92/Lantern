@@ -760,3 +760,10 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - Combined with `7b1d56a`, conversation deletion runs the full unreferenced-file reconciliation under a write transaction after its database delete commits. The intended invariant is now: before a managed attachment file is deleted, cleanup holds a SQLite write transaction and confirms no attachment row references its path.
 - Static diff review confirms the helper is called only after the preceding conversation transaction has ended, avoiding nested transactions. Filesystem deletion failures remain best-effort and can be retried by startup orphan cleanup.
 - Build verification is pending for both shared-attachment safety commits and the earlier New Chat ordering fix. No runtime test with intentionally shared attachment paths or concurrent attachment writes has been run.
+
+
+### New Chat and shared-attachment safety build checkpoint — 2026-12-20
+
+- Maintainer confirmed that the local `testDebugUnitTest assembleDebug` build completed successfully after pulling the latest branch changes.
+- This verifies the combined JVM unit-test task and debug APK compilation/package for the New Chat pointer-reset ordering fix (`4a67d6f`), shared attachment deletion reconciliation (`7b1d56a`), and serialized attachment reference-check/file-deletion helper (`aff0cb3`), together with the preceding lifecycle/history-switch changes.
+- No APK installation, device/runtime test, rapid New Chat/Send test, shared-path attachment test, or concurrent attachment-write stress test has been performed. Those behaviors remain source-reviewed but runtime-unverified.
