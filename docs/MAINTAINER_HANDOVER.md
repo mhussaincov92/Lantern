@@ -804,3 +804,12 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - Relevant source commits: `d57e477`, `aafd3f5`, `9c3d31d`, `d66b2a8`, `028df26`, `da61721`, `1e12898`, `7aaf6a1`, `4e95a6c`, `708d848`, `a47da9d`, `ebf5265`, and `28c75aa`. The repository and Activity source were refetched after the edits; compare from the preceding audit checkpoint shows only those two Kotlin files changed in this pass.
 - No SQLite repository tests were added because the current module has only JUnit JVM tests and no Android SQLite/Robolectric instrumentation setup. The existing JUnit suite cannot execute `SQLiteOpenHelper` transactions meaningfully. **Build verification is pending for this entire backup/restore change set.** No device restore/export test has been performed.
 - This remains the existing JSON settings backup with optional text-only conversation history, not the planned full ZIP backup containing the SQLite database, attachment payload directory, settings, and manifest. Do not describe it as a complete app-data backup.
+
+
+### SQLite-backed JSON history backup/restore build checkpoint — 2026-12-20
+
+- The maintainer pulled the latest backup/restore changes and confirmed `BUILD SUCCESSFUL in 15s` with `43 actionable tasks: 8 executed`.
+- This confirms the local `testDebugUnitTest assembleDebug` workflow completed successfully for the SQLite-backed history export/restore implementation and its MainActivity integration. The JVM unit-test task passed and the debug APK compiled and packaged.
+- This is a compile/package and existing-JVM-suite checkpoint only. No Android device/runtime export or restore test has been performed; verify that exported history reimports into SQLite and appears in the history UI, that repeated restores update rather than duplicate imported conversations, and that older JSON backups containing image payloads still import correctly.
+- No dedicated SQLite repository tests exist yet; the current JVM suite does not exercise Android SQLite transactions. The settings SharedPreferences commit and SQLite history transaction are separate stores and are not cross-resource atomic.
+- The current feature remains the JSON settings backup with optional text-only conversation history (while retaining compatibility with older image-bearing JSON imports). The agreed full ZIP backup containing the SQLite database, attachment payloads, settings, and manifest remains unimplemented.
