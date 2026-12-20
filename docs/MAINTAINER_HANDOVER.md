@@ -813,3 +813,16 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - This is a compile/package and existing-JVM-suite checkpoint only. No Android device/runtime export or restore test has been performed; verify that exported history reimports into SQLite and appears in the history UI, that repeated restores update rather than duplicate imported conversations, and that older JSON backups containing image payloads still import correctly.
 - No dedicated SQLite repository tests exist yet; the current JVM suite does not exercise Android SQLite transactions. The settings SharedPreferences commit and SQLite history transaction are separate stores and are not cross-resource atomic.
 - The current feature remains the JSON settings backup with optional text-only conversation history (while retaining compatibility with older image-bearing JSON imports). The agreed full ZIP backup containing the SQLite database, attachment payloads, settings, and manifest remains unimplemented.
+
+### Robolectric SQLite repository test harness — 2026-12-20
+
+- Added Robolectric 4.14.1 as a test-only dependency and enabled Android resources for local unit tests. Production dependencies and app SDK levels are unchanged. This lets the existing testDebugUnitTest task execute Android framework SQLite code without requiring a physical device.
+- Added ConversationRepositoryTest.kt with four database-backed cases:
+  1. Save/load round-trip preserves conversation metadata, ordered turns, message IDs, and summary turn count.
+  2. Text export keeps two conversations with identical display titles distinct by stable IDs and emits photo/audio markers without embedding payloads.
+  3. Repeated restore updates the same stable-key conversation rather than duplicating it, while preserving an unrelated local conversation absent from the backup.
+  4. A malformed later turn causes the complete restore transaction to roll back, leaving no partially imported conversation.
+- Tests use Robolectric's application context, the real LanternDatabase, AttachmentStore, and ConversationRepository; they are not mocks of the SQLite layer. Test setup/teardown clears the dedicated database and managed attachment directory.
+- Commits: 2cbeb89 (Robolectric test runtime/configuration) and 7b4b5ee (repository tests).
+- Both changed files were re-fetched from fix/server-discovery-protocol after commits and their contents reviewed. No local Gradle build or test execution has yet been performed against these new changes. The maintainer must pull and run testDebugUnitTest assembleDebug; first run may need network access to download Robolectric and its runtime artifacts. If dependency resolution fails, capture the Gradle error rather than removing the tests pre-emptively.
+- These tests cover core repository persistence/export/restore transactions, not the full migration matrix, every attachment failure mode, multi-thread contention, device filesystem behaviour, or UI flows. Add further focused tests after this first harness is confirmed working.
