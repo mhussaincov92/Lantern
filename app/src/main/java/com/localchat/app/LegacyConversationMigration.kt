@@ -145,11 +145,12 @@ internal object LegacyConversationMigration {
                     messagesImported++
 
                     val images = legacyImages(turn)
-                    for (imageData in images) {
+                    for ((attachmentPosition, imageData) in images.withIndex()) {
                         val attachmentValues = ContentValues().apply {
                             put("id", UUID.randomUUID().toString())
                             put("message_id", messageId)
                             put("attachment_type", "image")
+                            put("position", attachmentPosition)
                             putNull("relative_path")
                             put("legacy_data", imageData)
                             put("mime_type", "image/jpeg")
