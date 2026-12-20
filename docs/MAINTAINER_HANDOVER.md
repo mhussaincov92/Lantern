@@ -40,7 +40,11 @@ Working preferences:
 Use this exact Windows PowerShell build command at compile checkpoints:
 
 ```powershell
-.\gradlew.bat assembleDebug > build.log 2>&1; Get-Content build.log -Tail 25
+.\gradlew.bat testDebugUnitTest assembleDebug > build.log 2>&1
+$buildExitCode = $LASTEXITCODE
+Get-Content build.log -Tail 35
+.\gradlew.bat --stop
+if ($buildExitCode -ne 0) { throw "Gradle build failed with exit code $buildExitCode" }
 ```
 
 The maintainer pastes the output; interpret it. Avoid asking them to read the entire build log.
@@ -552,3 +556,15 @@ git pull
 - No source-code change was made in this audit pass; this was a source inspection and handover correction only. No simulated disk-full, permission, process-kill, fsync, rename, SQLite commit-failure, or device/runtime test was performed.
 - Next targeted hardening candidate: make the write operation's temporary/final-file lifecycle easier to test and tighten failure cleanup without weakening atomicity or deleting a path not created by the current operation. Before changing it, inspect the project's existing test setup and all `storeBytes`/`storeBase64` call sites. Keep the current same-directory temp-write, fsync, and rename sequence unless a tested alternative is demonstrably safer.
 - Maintainer reported `BUILD SUCCESSFUL in 14s` after pulling the orphan-recovery batch. This confirms the combined debug unit-test and APK build command for that source baseline; it does not cover the audit notes or any runtime/device failure simulation.
+
+
+### Attachment writer extraction and failure-injection tests — 2026-12-20
+
+- Extracted the same-directory temporary-file, fsync, and rename sequence from the Android-context-dependent AttachmentStore into AttachmentFileWriter.kt. The writer accepts a small filesystem-operations interface so JVM tests can inject failures without Android framework mocks.
+- AttachmentStore.storeBytes() now calculates SHA-256 before creating directories or files. A digest failure therefore cannot leave a newly renamed payload behind without metadata.
+- Tightened failure cleanup: the writer best-effort deletes only the temporary file. It no longer blindly deletes the final destination after any exception, avoiding the possibility of deleting a pre-existing destination if a rename failed or behaved ambiguously. If rename throws after moving the file, the recognised UUID final file is left for startup reconciliation rather than guessed at during error handling.
+- Added AttachmentFileWriterTest.kt covering successful write/rename, a write failure after the temp file is created, rename failure, and the case where cleanup itself fails and leaves a temp file for startup recovery.
+- Commits: 759804b (checksum before write), f4d58fa (extract writer), 45b4592 (failure-cleanup tests).
+- Exact committed source was refetched. Static review confirms AttachmentStore delegates to the extracted writer and the four success/failure test cases are present. These new tests and source changes have not yet been run through Gradle; maintainer verification is pending.
+- No simulated SQLite commit failure, real disk-full condition, Android process kill, or device/runtime test was performed. The injected tests exercise the writer's filesystem boundary on the JVM, not Android filesystem/storage hardware behavior.
+- Future build checkpoints should run testDebugUnitTest assembleDebug and then gradlew --stop so idle Gradle daemons are shut down after packaging. This only stops Gradle daemons for the wrapper version; it does not terminate unrelated Java processes or reduce peak build memory.
