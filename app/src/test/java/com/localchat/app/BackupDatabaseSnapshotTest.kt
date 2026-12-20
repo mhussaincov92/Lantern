@@ -49,6 +49,16 @@ class BackupDatabaseSnapshotTest {
             "INSERT INTO app_state(key, value) VALUES(?, ?)",
             arrayOf("active_conversation_id", "conversation-1")
         )
+        source.execSQL(
+            """
+            CREATE TRIGGER snapshot_test_trigger
+            BEFORE INSERT ON app_state
+            WHEN NEW.key = 'blocked'
+            BEGIN
+                SELECT RAISE(ABORT, 'blocked by snapshot test trigger');
+            END
+            """.trimIndent()
+        )
 
         val snapshot = File(context.cacheDir, "snapshot-${System.nanoTime()}.db")
         try {
@@ -85,8 +95,16 @@ class BackupDatabaseSnapshotTest {
                 ).use { assertTrue(it.moveToFirst()) }
                 database.rawQuery(
                     "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?",
-                    arrayOf("attachments_storage_insert")
+                    arrayOf("snapshot_test_trigger")
                 ).use { assertTrue(it.moveToFirst()) }
+                try {
+                    database.execSQL(
+                        "INSERT INTO app_state(key, value) VALUES('blocked', 'no')"
+                    )
+                    throw AssertionError("Expected the copied trigger to reject the insert")
+                } catch (_: android.database.sqlite.SQLiteConstraintException) {
+                    // The trigger was recreated and remains active in the snapshot.
+                }
                 database.rawQuery("PRAGMA integrity_check", null).use {
                     assertTrue(it.moveToFirst())
                     assertEquals("ok", it.getString(0))
