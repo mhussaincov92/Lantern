@@ -927,27 +927,6 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    var lastCheckpointLength=0
    var finalSpeedTps=0.0
 
-   livenessJob?.cancel()
-   livenessJob=a.lifecycleScope.launch(Dispatchers.IO){
-    var consecutiveFailures=0
-    while(isActive&&busy){
-     delay(5000)
-     if(!busy)break
-     val alive=checkServerLiveness(requestBase,requestKey,requestApiProtocol,requestServerType)
-     if(alive){
-      consecutiveFailures=0
-      if(firstToken==0L&&System.currentTimeMillis()-started>=15_000L){
-       withContext(Dispatchers.Main){if(busy&&firstToken==0L&&liveStatus!="Model loading or analyzing…")liveStatus="Model loading or analyzing…"}
-      }
-     }else{
-      consecutiveFailures++
-      if(consecutiveFailures>=2){
-       withContext(Dispatchers.Main){triggerDisconnect("Server disconnected")}
-       break
-      }
-     }
-    }
-   }
 
    work=a.lifecycleScope.launch(Dispatchers.IO){
     var succeeded=false
@@ -989,7 +968,31 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
       images=newTurn.images,
       audio=newTurn.audio
      )
-     withContext(Dispatchers.Main){activeConversationId=conversationId}
+     withContext(Dispatchers.Main){
+      activeConversationId=conversationId
+      livenessJob?.cancel()
+      livenessJob=a.lifecycleScope.launch(Dispatchers.IO){
+       var consecutiveFailures=0
+       while(isActive&&busy){
+        delay(5000)
+        if(!busy)break
+        val alive=checkServerLiveness(requestBase,requestKey,requestApiProtocol,requestServerType)
+        if(alive){
+         consecutiveFailures=0
+         if(firstToken==0L&&System.currentTimeMillis()-started>=15_000L){
+          withContext(Dispatchers.Main){if(busy&&firstToken==0L&&liveStatus!="Model loading or analyzing…")liveStatus="Model loading or analyzing…"}
+         }
+        }else{
+         consecutiveFailures++
+         if(consecutiveFailures>=2){
+          withContext(Dispatchers.Main){triggerDisconnect("Server disconnected")}
+          break
+         }
+        }
+       }
+      }
+
+     }
 
      chat(requestBase,requestModel,requestKey,requestApiProtocol,requestTurns,requestSystemPrompt,requestTrimContext,requestNoThinkMode,requestSingleImageOpenAi,requestOllamaContext,requestOllamaKeepAlive,{call->conn=call;a.activeStreamingCall=call},{piece->
       val checkpoint=withContext(Dispatchers.Main){
