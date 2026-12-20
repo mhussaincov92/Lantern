@@ -529,7 +529,8 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     testing=false
     result.onSuccess{fetched->
      models=fetched
-     val updatedSaved=upsertSavedServer(savedServers,norm,targetKey,detectBackendType(norm))
+     val protocolLabel=if(isNativeOllamaApi(norm,targetKey))"Ollama API" else "OpenAI-compatible API"
+      val updatedSaved=upsertSavedServer(savedServers,norm,targetKey,protocolLabel)
      savedServers=updatedSaved
      saveSavedServers(prefs,updatedSaved)
      val ready=fetched.filter{it.isDownloaded}
@@ -573,7 +574,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   withContext(Dispatchers.Main){
    if(norm!=base&&oldDedupe!=newDedupe){
     val oldEntry=savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}
-    val backend=detectBackendType(norm)
+    val backend=if(isNativeOllamaApi(norm,key))"Ollama API" else "OpenAI-compatible API"
     val migrated=if(oldEntry!=null){
      val updatedName=if(oldEntry.isCustomName&&oldEntry.name.isNotBlank())oldEntry.name else defaultServerName(norm,backend)
      savedServers.filterNot{serverDedupeKey(it.base)==newDedupe}.map{if(serverDedupeKey(it.base)==oldDedupe)it.copy(base=norm,backend=backend,name=updatedName) else it}
@@ -622,7 +623,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      found.forEach{s->
       val dedupe=serverDedupeKey(s.base)
       if(updated.any{serverDedupeKey(it.base)==dedupe}){
-       updated=upsertSavedServer(updated,s.base,"",detectBackendType(s.base))
+       updated=upsertSavedServer(updated,s.base,"",s.name)
       }
      }
      if(updated!=savedServers){savedServers=updated;saveSavedServers(prefs,updated)}
