@@ -737,7 +737,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      failures++
      val now=System.currentTimeMillis()
      if(failures>=3&&(lastSubnetScanAt==0L||now-lastSubnetScanAt>=30_000L)){
-      val found=discoverSinglePort(ctx,port).firstOrNull()
+      val found=discoverSinglePort(ctx,port,activeServerType()=="lm_studio").firstOrNull()
       lastSubnetScanAt=System.currentTimeMillis()
       if(found!=null){
        handleReconnected(found.base,found.apiProtocol,found.serverType)
@@ -1169,13 +1169,13 @@ private suspend fun checkServerLiveness(base:String,key:String,apiProtocol:Strin
   runCatching{c?.disconnect()}
  }
 }
-private suspend fun discoverSinglePort(context:Context,port:Int):List<Server> = withContext(Dispatchers.IO){
+private suspend fun discoverSinglePort(context:Context,port:Int,checkLmStudio:Boolean=false):List<Server> = withContext(Dispatchers.IO){
  val wifi=context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
  val ip=runCatching{wifi.connectionInfo.ipAddress}.getOrDefault(0)
  if(ip==0)return@withContext emptyList()
  val prefix="${ip and 255}.${ip shr 8 and 255}.${ip shr 16 and 255}."
  val semaphore=Semaphore(48)
- (1..254).map{host->async{semaphore.withPermit{probe("http://$prefix$host:$port",checkLmStudio=port==1234)}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}
+ (1..254).map{host->async{semaphore.withPermit{probe("http://$prefix$host:$port",checkLmStudio=checkLmStudio||port==1234)}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}
 }
 private suspend fun discover(context:Context):List<Server> = withContext(Dispatchers.IO){val wifi=context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager;val ip=runCatching{wifi.connectionInfo.ipAddress}.getOrDefault(0);if(ip==0)return@withContext emptyList();val prefix="${ip and 255}.${ip shr 8 and 255}.${ip shr 16 and 255}.";val semaphore=Semaphore(48);val ports=listOf(11434,5272,5001,8080,8000,5000,1234);(1..254).flatMap{host->ports.map{port->async{semaphore.withPermit{probe("http://$prefix$host:$port",checkLmStudio=port==1234)}}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}}
 private suspend fun probe(base:String,key:String="",checkLmStudio:Boolean=true):Server?=withContext(Dispatchers.IO){
