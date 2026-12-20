@@ -1,8 +1,6 @@
 package com.localchat.app
 
 import android.content.ContentValues
-import android.content.SharedPreferences
-import android.database.sqlite.SQLiteDatabase
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -32,11 +30,16 @@ internal object LegacyConversationMigration {
         val turns: JSONArray
     )
 
-    fun migrate(database: LanternDatabase, preferences: SharedPreferences): LegacyMigrationResult {
-        val historyText = preferences.getString("history", "{}") ?: "{}"
-        val timesText = preferences.getString("history_times", "{}") ?: "{}"
-        val currentText = preferences.getString(CURRENT_CHAT_KEY, "[]") ?: "[]"
-        val systemPrompt = preferences.getString("system_prompt", "").orEmpty()
+    fun migrate(database: LanternDatabase, preferences: Map<String, *>): LegacyMigrationResult {
+        // A single SharedPreferences.all snapshot should be supplied by the caller,
+        // preventing different keys from being read from different save moments.
+        if (hasMigrationMarker(database)) {
+            return LegacyMigrationResult(true, 0, 0, 0)
+        }
+        val historyText = preferences["history"] as? String ?: "{}"
+        val timesText = preferences["history_times"] as? String ?: "{}"
+        val currentText = preferences[CURRENT_CHAT_KEY] as? String ?: "[]"
+        val systemPrompt = preferences["system_prompt"] as? String ?: ""
 
         // Parse and validate before opening the transaction. Invalid legacy JSON
         // must fail the migration rather than silently marking data as imported.
@@ -174,6 +177,18 @@ internal object LegacyConversationMigration {
         } finally {
             db.endTransaction()
         }
+    }
+
+    private fun hasMigrationMarker(database: LanternDatabase): Boolean {
+        return database.readableDatabase.query(
+            "app_state",
+            arrayOf("value"),
+            "key = ?",
+            arrayOf(MIGRATION_KEY),
+            null,
+            null,
+            null
+        ).use { cursor -> cursor.moveToFirst() }
     }
 
     private fun validateTurns(turns: JSONArray, source: String) {
