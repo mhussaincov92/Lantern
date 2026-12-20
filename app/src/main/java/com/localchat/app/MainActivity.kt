@@ -196,6 +196,12 @@ class MainActivity:ComponentActivity(){
    }finally{
     // The activity owns this database; keep it open for live repository operations.
    }
+   runCatching {
+    val removed=conversationRepository.cleanupUnreferencedAttachments()
+    if(removed>0)Log.i("LanternStorage","Removed $removed unreferenced attachment files")
+   }.onFailure { error ->
+    Log.e("LanternStorage","Attachment orphan cleanup failed; files were left for a later retry",error)
+   }
    withContext(Dispatchers.Main){
     setContent{App(this@MainActivity)}
    }
