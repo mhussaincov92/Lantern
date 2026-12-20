@@ -499,3 +499,13 @@ git pull
 2. Review idempotent retry behavior in `checkpointNewTurn`, especially whether a pre-existing message ID is validated against its attachment metadata as well as conversation, position and user text.
 3. Continue auditing settings-backup validation against the exact SharedPreferences key/type schema; keep it separate from full ZIP archive implementation.
 4. Keep attachment cleanup conservative: remove only files proven unreferenced by committed database state.
+
+
+### Follow-up liveness/checkpoint ordering correction
+
+- A second review found that the server liveness monitor was started before the background task waited for the prior New Chat pointer update and completed the initial SQLite user-turn checkpoint.
+- Moved liveness-monitor startup to immediately after `checkpointNewTurn()` succeeds and the active conversation ID is published on the main thread.
+- If the initial SQLite checkpoint fails or is cancelled, no liveness monitor is started and the chat request is not reached. This also avoids reporting a server disconnect while Lantern is still waiting on local database/file persistence.
+- The monitor still uses the same immutable server/key/protocol/backend snapshot as the chat request.
+- Commit: `c03412a` — start server liveness checks after durable turn checkpoint.
+- The prompt-metadata and liveness-ordering corrections (`ae81c9c`, `c03412a`) have been statically refetched and inspected, but neither is covered by the maintainer's preceding successful local build/test result. Run `testDebugUnitTest assembleDebug` after the next source-edit batch.
