@@ -11,13 +11,29 @@ import java.util.UUID
  * perform database work off the main thread.
  */
 internal class ConversationRepository(
-    private val database: LanternDatabase
+    private val database: LanternDatabase,
+    private val attachmentStore: AttachmentStore
 ) {
     fun saveConversation(conversation: StoredConversation) {
         require(conversation.id.isNotBlank()) { "Conversation ID must not be blank" }
         require(conversation.title.isNotBlank()) { "Conversation title must not be blank" }
 
         val db = database.writableDatabase
+        val newAttachmentPaths = mutableListOf<String>()
+        val oldAttachmentPaths = db.rawQuery(
+            """
+            SELECT a.relative_path
+            FROM attachments a
+            INNER JOIN messages m ON m.id = a.message_id
+            WHERE m.conversation_id = ? AND a.relative_path IS NOT NULL
+            """.trimIndent(),
+            arrayOf(conversation.id)
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(cursor.getString(0))
+            }
+        }
+        var transactionCommitted = false
         db.beginTransaction()
         try {
             val existingCreatedAt = db.rawQuery(
@@ -74,7 +90,8 @@ internal class ConversationRepository(
                         type = "image",
                         data = image,
                         mimeType = "image/jpeg",
-                        position = attachmentPosition
+                        position = attachmentPosition,
+                        createdPaths = newAttachmentPaths
                     )
                 }
                 turn.audio?.let { audio ->
@@ -84,14 +101,22 @@ internal class ConversationRepository(
                         type = "audio",
                         data = audio,
                         mimeType = "audio/wav",
-                        position = turn.images.size
+                        position = turn.images.size,
+                        createdPaths = newAttachmentPaths
                     )
                 }
             }
 
             db.setTransactionSuccessful()
+            transactionCommitted = true
+        } catch (error: Exception) {
+            newAttachmentPaths.forEach { path -> runCatching { attachmentStore.delete(path) } }
+            throw error
         } finally {
             db.endTransaction()
+            if (transactionCommitted) {
+                oldAttachmentPaths.forEach { path -> runCatching { attachmentStore.delete(path) } }
+            }
         }
     }
 
@@ -244,13 +269,12 @@ internal class ConversationRepository(
                 ).use { attachmentCursor ->
                     while (attachmentCursor.moveToNext()) {
                         val relativePath = attachmentCursor.getString(1)
-                        if (relativePath != null) {
-                            throw IllegalStateException(
-                                "Attachment file '$relativePath' cannot yet be loaded by this repository"
-                            )
+                        val data = if (relativePath != null) {
+                            attachmentStore.readBase64(relativePath)
+                        } else {
+                            attachmentCursor.getString(2)
+                                ?: throw IllegalStateException("Attachment has no readable storage payload")
                         }
-                        val data = attachmentCursor.getString(2)
-                            ?: throw IllegalStateException("Attachment has no readable storage payload")
                         when (attachmentCursor.getString(0)) {
                             "image" -> images.add(data)
                             "audio" -> audio = data
@@ -310,11 +334,23 @@ internal class ConversationRepository(
     }
 
     fun deleteConversation(id: String): Boolean {
-        return database.writableDatabase.delete(
-            "conversations",
-            "id = ?",
+        val db = database.writableDatabase
+        val paths = db.rawQuery(
+            """
+            SELECT a.relative_path
+            FROM attachments a
+            INNER JOIN messages m ON m.id = a.message_id
+            WHERE m.conversation_id = ? AND a.relative_path IS NOT NULL
+            """.trimIndent(),
             arrayOf(id)
-        ) > 0
+        ).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(cursor.getString(0))
+            }
+        }
+        val deleted = db.delete("conversations", "id = ?", arrayOf(id)) > 0
+        if (deleted) paths.forEach { path -> runCatching { attachmentStore.delete(path) } }
+        return deleted
     }
 
     private fun insertAttachment(
@@ -323,22 +359,21 @@ internal class ConversationRepository(
         type: String,
         data: String,
         mimeType: String,
-        position: Int = 0
+        position: Int = 0,
+        createdPaths: MutableList<String>
     ) {
-        val decodedSize = try {
-            android.util.Base64.decode(data, android.util.Base64.DEFAULT).size.toLong()
-        } catch (error: IllegalArgumentException) {
-            throw IllegalArgumentException("Attachment contains invalid Base64 data", error)
-        }
+        val stored = attachmentStore.storeBase64(type, data, mimeType)
+        createdPaths += stored.relativePath
         val values = ContentValues().apply {
             put("id", UUID.randomUUID().toString())
             put("message_id", messageId)
             put("attachment_type", type)
             put("position", position)
-            putNull("relative_path")
-            put("legacy_data", data)
-            put("mime_type", mimeType)
-            put("byte_size", decodedSize)
+            put("relative_path", stored.relativePath)
+            putNull("legacy_data")
+            put("mime_type", stored.mimeType)
+            put("byte_size", stored.byteSize)
+            put("sha256", stored.sha256)
         }
         check(db.insertOrThrow("attachments", null, values) != -1L)
     }
