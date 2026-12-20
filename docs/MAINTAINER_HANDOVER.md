@@ -612,3 +612,11 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - Exact source changes are committed, but this batch has **not** yet been compiled or tested locally. Require the split `testDebugUnitTest assembleDebug` workflow before marking it verified.
 - Legacy conversation migration and `AttachmentStore.storeBase64()` deliberately remain uncapped in this pass: the same storage path is used by legacy recovery, and an arbitrary ceiling could make old image attachments unrecoverable. A future change should separate trusted legacy migration from new user-selected attachment limits, with explicit compatibility behavior and tests.
 - No change was made to backup semantics: settings JSON remains a settings/text-history export, not the planned full SQLite-plus-attachments ZIP archive. No runtime/device test was performed.
+
+### Bounded prompt/settings import verification — 2026-12-20
+
+- Maintainer pulled the bounded text-import changes and ran the split PowerShell build workflow.
+- Reported result: `BUILD SUCCESSFUL in 32s`; `43 actionable tasks: 8 executed`.
+- This confirms the changed tasks were actually executed (unlike the preceding all-up-to-date checkpoint), and the combined `testDebugUnitTest assembleDebug` task completed successfully for this branch baseline. This includes the four new `BoundedTextImportTest` cases, subject to Gradle's successful task result.
+- The separate `.\gradlew.bat --stop` command was part of the agreed workflow; no claim is made about unrelated Java processes.
+- This is local JVM unit-test and debug APK build verification only. No device install, runtime import attempt, malformed-provider test, or Android storage-provider compatibility test was performed.
