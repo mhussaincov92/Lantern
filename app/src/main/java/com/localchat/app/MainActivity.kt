@@ -199,7 +199,7 @@ class MainActivity:ComponentActivity(){
    }catch(error:Exception){
     Log.e("LanternStorage","Legacy conversation migration failed; original preferences were retained",error)
    }finally{
-    // The activity owns this database; keep it open for live repository operations.
+    // The Application owns this database; it remains available across Activity recreation.
    }
    runCatching {
     val removed=conversationRepository.cleanupUnreferencedAttachments()
