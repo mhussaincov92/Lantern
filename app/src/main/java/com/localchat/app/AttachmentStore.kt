@@ -73,26 +73,35 @@ internal class AttachmentStore(context: Context) {
             relativePath = "$ATTACHMENT_DIRECTORY/$name",
             mimeType = mimeType,
             byteSize = bytes.size.toLong(),
-            sha256 = MessageDigest.getInstance("SHA-256")
-                .digest(bytes)
-                .joinToString("") { byte -> "%02x".format(byte) }
+            sha256 = sha256(bytes)
         )
     }
 
-    fun readBytes(relativePath: String): ByteArray {
-        return resolve(relativePath).let { file ->
-            if (!file.isFile) throw IllegalStateException("Attachment file is missing: $relativePath")
-            file.readBytes()
+    fun readBytes(relativePath: String, expectedSha256: String? = null): ByteArray {
+        val file = resolve(relativePath)
+        if (!file.isFile) throw IllegalStateException("Attachment file is missing: $relativePath")
+        val bytes = file.readBytes()
+        if (!expectedSha256.isNullOrBlank()) {
+            val actual = sha256(bytes)
+            check(actual.equals(expectedSha256, ignoreCase = true)) {
+                "Attachment checksum verification failed: $relativePath"
+            }
         }
+        return bytes
     }
 
-    fun readBase64(relativePath: String): String =
-        Base64.encodeToString(readBytes(relativePath), Base64.NO_WRAP)
+    fun readBase64(relativePath: String, expectedSha256: String? = null): String =
+        Base64.encodeToString(readBytes(relativePath, expectedSha256), Base64.NO_WRAP)
 
     fun delete(relativePath: String): Boolean {
         val file = resolve(relativePath)
         return !file.exists() || file.delete()
     }
+
+    private fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(bytes)
+            .joinToString("") { byte -> "%02x".format(byte) }
 
     private fun resolve(relativePath: String): File {
         require(relativePath.startsWith("$ATTACHMENT_DIRECTORY/")) {
