@@ -517,8 +517,13 @@ private fun validateSettingsBackup(json:JSONObject,allowedKeys:Set<String>){
    val entry=history.opt(title)
    val turns=when(entry){
     is JSONArray->entry
-    is JSONObject->entry.opt("turns") as? JSONArray
-     ?:throw IllegalArgumentException("Backup history entry '$title' has no valid turns array.")
+    is JSONObject->{
+     require(entry.opt("title")==null||entry.opt("title") is String) {
+      "Backup history entry '$title' has an invalid title."
+     }
+     entry.opt("turns") as? JSONArray
+      ?:throw IllegalArgumentException("Backup history entry '$title' has no valid turns array.")
+    }
     else->throw IllegalArgumentException("Backup history entry '$title' is invalid.")
    }
    for(index in 0 until turns.length()){
