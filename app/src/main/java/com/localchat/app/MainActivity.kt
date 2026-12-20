@@ -897,6 +897,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    val requestApiProtocol=activeApiProtocol()
    val requestServerType=activeServerType()
    val requestSystemPrompt=systemPrompt
+   val requestPromptPresetId=selectedPrompt
    val requestTrimContext=trimContext
    val requestNoThinkMode=noThinkMode
    val requestSingleImageOpenAi=singleImageOpenAi
@@ -967,8 +968,8 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
         title=conversationTitle,
         createdAt=previousTurns.first().createdAt,
         updatedAt=System.currentTimeMillis(),
-        systemPrompt=systemPrompt,
-        promptPresetId=selectedPrompt,
+        systemPrompt=requestSystemPrompt,
+        promptPresetId=requestPromptPresetId,
         turns=previousTurns.map{turn->
          StoredTurn(turn.user,turn.answer,turn.tokenCount,turn.speedTps,turn.images,turn.audio,turn.createdAt,turn.id)
         }
@@ -980,8 +981,8 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
       conversationId=conversationId,
       title=conversationTitle,
       createdAt=newTurn.createdAt,
-      systemPrompt=systemPrompt,
-      promptPresetId=selectedPrompt,
+      systemPrompt=requestSystemPrompt,
+      promptPresetId=requestPromptPresetId,
       position=previousTurns.size,
       messageId=newTurn.id,
       userText=newTurn.user,
