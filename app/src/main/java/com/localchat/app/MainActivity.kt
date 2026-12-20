@@ -406,16 +406,21 @@ private fun validateSettingsBackup(json:JSONObject,allowedKeys:Set<String>){
  require(recognized.isNotEmpty()){"This file does not contain Lantern backup data."}
  require(json.opt("history")==null||json.opt("history") is JSONObject){"Backup history data is invalid."}
  require(json.opt("history_times")==null||json.opt("history_times") is JSONObject){"Backup history timestamps are invalid."}
+
+ val stringKeys=setOf("url","model","key","saved_servers","system_prompt","selected_prompt","system_prompts","tts_engine","tts_voice","ollama_num_ctx","ollama_keep_alive")
+ val booleanKeys=setOf("auto_start","auto_read","trim_context","omit_images","ultra_low_ram","show_speed","speak_speed","show_ocr","keep_awake","audio_cues","camera_haptics","volume_shutter","single_image_openai","guided_focus_cues","focus_lock_haptic","focus_lock_speech","auto_torch_low_light","handsfree_loop","quick_chat","volume_down_voice","strip_think_tts","no_think_mode","stream_tts","combine_tts_screens")
  recognized.filter{it!="history"&&it!="history_times"}.forEach{key->
   val value=json.get(key)
-  require(value===JSONObject.NULL||value is Boolean||value is Int||value is Long||value is Double||value is String||value is JSONArray){
-   "Backup setting '$key' has an unsupported value."
+  val valid=when{
+   value===JSONObject.NULL->true
+   key.startsWith("server_settings_")->value is String
+   key in stringKeys->value is String
+   key in booleanKeys->value is Boolean
+   key=="camera_countdown"->value is Int
+   key=="speech_rate"->value is Double||value is Int
+   else->false
   }
-  if(value is JSONArray){
-   for(index in 0 until value.length()){
-    require(value.opt(index) is String){"Backup setting '$key' contains a non-text list item."}
-   }
-  }
+  require(valid){"Backup setting '$key' has the wrong data type."}
  }
 }
 
