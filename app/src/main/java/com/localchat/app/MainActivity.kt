@@ -450,7 +450,7 @@ private fun migrateServerSettings(prefs:android.content.SharedPreferences,oldBas
  editor.apply()
 }
 private fun lmStudioContextKey(base:String,model:String):String{
- val identity="${serverDedupeKey(base)}|${model}"
+ val identity=model
  val encoded=Base64.encodeToString(identity.toByteArray(Charsets.UTF_8),Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
  return "${serverSettingsKey(base)}_lmstudio_${encoded}"
 }
