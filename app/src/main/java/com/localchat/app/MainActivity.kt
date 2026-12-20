@@ -488,7 +488,13 @@ private fun loadPromptPresets(prefs:android.content.SharedPreferences):List<Prom
  var idsChanged=false
  if(stored!=null){
   for(index in 0 until stored.length()){
-   val item=stored.optJSONObject(index)?:continue
+   val item=stored.optJSONObject(index)
+   if(item==null||item.opt("title") !is String||item.opt("text") !is String||
+     (item.has("imported")&&item.opt("imported") !is Boolean)){
+    idsChanged=true
+    parsed+=PromptPreset(UUID.randomUUID().toString(),"Unavailable prompt ${index+1}","",true)
+    continue
+   }
    val savedId=item.optString("id").takeIf{it.isNotBlank()&&it!="null"}
    val id=if(savedId==null||!usedIds.add(savedId)){
     idsChanged=true
