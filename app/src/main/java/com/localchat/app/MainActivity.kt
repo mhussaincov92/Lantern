@@ -637,19 +637,17 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    if(norm!=base&&oldDedupe!=newDedupe){
     val oldEntry=savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}
     if(oldEntry!=null)migrateServerSettings(prefs,oldEntry.base,norm)
-    val backend=when(fetched?.serverType?:detectedServerType){ "ollama"->"Ollama API"; "lm_studio"->"LM Studio"; else->"OpenAI-compatible API" }
+    val backend=when(fetched.serverType){ "ollama"->"Ollama API"; "lm_studio"->"LM Studio"; else->"OpenAI-compatible API" }
     val migrated=if(oldEntry!=null){
      val updatedName=if(oldEntry.isCustomName&&oldEntry.name.isNotBlank())oldEntry.name else defaultServerName(norm,backend)
-     savedServers.filterNot{serverDedupeKey(it.base)==newDedupe}.map{if(serverDedupeKey(it.base)==oldDedupe)it.copy(base=norm,backend=backend,apiProtocol=fetched?.apiProtocol?:detectedProtocol.ifBlank{it.apiProtocol},serverType=fetched?.serverType?:it.serverType,name=updatedName) else it}
-    }else upsertSavedServer(savedServers,norm,key,backend,fetched?.apiProtocol?:detectedProtocol,fetched?.serverType.orEmpty())
+     savedServers.filterNot{serverDedupeKey(it.base)==newDedupe}.map{if(serverDedupeKey(it.base)==oldDedupe)it.copy(base=norm,backend=backend,apiProtocol=fetched.apiProtocol,serverType=fetched.serverType,name=updatedName) else it}
+    }else upsertSavedServer(savedServers,norm,key,backend,fetched.apiProtocol,fetched.serverType)
     savedServers=migrated;saveSavedServers(prefs,migrated)
    }
    base=norm
-   if(fetched!=null){
-    models=fetched.models
-    val ready=fetched.models.filter{it.isDownloaded}
-    if(model.isBlank()||ready.none{it.id==model}){model=ready.firstOrNull()?.id?:""}
-   }
+   models=fetched.models
+   val ready=fetched.models.filter{it.isDownloaded}
+   if(model.isBlank()||ready.none{it.id==model}){model=ready.firstOrNull()?.id?:""}
    saveSettings()
    disconnected=false
    connectionBanner=""
