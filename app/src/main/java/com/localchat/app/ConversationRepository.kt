@@ -370,10 +370,12 @@ internal class ConversationRepository(
             while (cursor.moveToNext()) {
                 val messageId = cursor.getString(0)
                 val images = mutableListOf<String>()
+                val imageReferences = mutableListOf<StoredAttachmentReference>()
                 var audio: String? = null
+                var audioReference: StoredAttachmentReference? = null
                 db.rawQuery(
                     """
-                    SELECT attachment_type, relative_path, legacy_data, sha256, byte_size
+                    SELECT attachment_type, relative_path, legacy_data, mime_type, sha256, byte_size
                     FROM attachments
                     WHERE message_id = ?
                     ORDER BY position ASC
@@ -381,20 +383,26 @@ internal class ConversationRepository(
                     arrayOf(messageId)
                 ).use { attachmentCursor ->
                     while (attachmentCursor.moveToNext()) {
+                        val type = attachmentCursor.getString(0)
                         val relativePath = attachmentCursor.getString(1)
-                        val data = if (relativePath != null) {
-                            attachmentStore.readBase64(
-                                relativePath,
-                                attachmentCursor.getString(3),
-                                attachmentCursor.getLong(4)
+                        if (relativePath != null) {
+                            val reference = StoredAttachmentReference(
+                                relativePath = relativePath,
+                                mimeType = attachmentCursor.getString(3),
+                                sha256 = attachmentCursor.getString(4),
+                                byteSize = attachmentCursor.getLong(5)
                             )
+                            when (type) {
+                                "image" -> imageReferences.add(reference)
+                                "audio" -> audioReference = reference
+                            }
                         } else {
-                            attachmentCursor.getString(2)
+                            val data = attachmentCursor.getString(2)
                                 ?: throw IllegalStateException("Attachment has no readable storage payload")
-                        }
-                        when (attachmentCursor.getString(0)) {
-                            "image" -> images.add(data)
-                            "audio" -> audio = data
+                            when (type) {
+                                "image" -> images.add(data)
+                                "audio" -> audio = data
+                            }
                         }
                     }
                 }
@@ -407,7 +415,9 @@ internal class ConversationRepository(
                         images = images,
                         audio = audio,
                         createdAt = cursor.getLong(5),
-                        id = messageId
+                        id = messageId,
+                        imageReferences = imageReferences,
+                        audioReference = audioReference
                     )
                 )
             }
@@ -617,7 +627,9 @@ internal data class StoredTurn(
     val images: List<String> = emptyList(),
     val audio: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
-    val id: String = UUID.randomUUID().toString()
+    val id: String = UUID.randomUUID().toString(),
+    val imageReferences: List<StoredAttachmentReference> = emptyList(),
+    val audioReference: StoredAttachmentReference? = null
 )
 
 internal data class StoredConversationSummary(
