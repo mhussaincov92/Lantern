@@ -520,7 +520,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
  fun activeApiProtocol():String=savedServers.firstOrNull{serverDedupeKey(it.base)==serverDedupeKey(base)}?.apiProtocol.orEmpty()
  fun activeServerType():String=savedServers.firstOrNull{serverDedupeKey(it.base)==serverDedupeKey(base)}?.serverType.orEmpty()
  fun saveActiveOllamaSettings(){
-  if(activeApiProtocol()!="ollama"||base.isBlank())return
+  if(activeServerType()!="ollama"||base.isBlank())return
   val prefix=serverSettingsKey(base)
   prefs.edit().putString("${prefix}_ollama_num_ctx",ollamaContext).putString("${prefix}_ollama_keep_alive",ollamaKeepAlive).apply()
  }
@@ -533,8 +533,9 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   base=norm;key=targetKey;saveSettings()
   testing=true
   a.lifecycleScope.launch(Dispatchers.IO){
-   val protocolHint=knownProtocol.ifBlank{savedServers.firstOrNull{serverDedupeKey(it.base)==serverDedupeKey(norm)}?.apiProtocol.orEmpty()}
-   val result=runCatching{fetchModels(norm,targetKey,protocolHint)}
+   val savedServer=savedServers.firstOrNull{serverDedupeKey(it.base)==serverDedupeKey(norm)}
+   val protocolHint=knownProtocol.ifBlank{savedServer?.apiProtocol.orEmpty()}
+   val result=runCatching{fetchModels(norm,targetKey,protocolHint,savedServer?.serverType.orEmpty())}
    withContext(Dispatchers.Main){
     testing=false
     result.onSuccess{fetched->
@@ -549,7 +550,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
       if(migrated)prefs.edit().putString("${settingsPrefix}_ollama_num_ctx",ollamaContext).putString("${settingsPrefix}_ollama_keep_alive",ollamaKeepAlive).apply()
      }
      val protocolLabel=if(fetched.apiProtocol=="ollama")"Ollama API" else "OpenAI-compatible API"
-      val updatedSaved=upsertSavedServer(savedServers,norm,targetKey,protocolLabel,fetched.apiProtocol)
+      val updatedSaved=upsertSavedServer(savedServers,norm,targetKey,protocolLabel,fetched.apiProtocol,fetched.serverType)
      savedServers=updatedSaved
      saveSavedServers(prefs,updatedSaved)
      val ready=fetched.models.filter{it.isDownloaded}
@@ -1149,10 +1150,11 @@ private fun fetchOllamaRuntimeInfo(base:String,key:String):Pair<String,List<Stri
  val running=if(models==null)emptyList()else (0 until models.length()).mapNotNull{i->models.optJSONObject(i)?.let{o->o.optString("name").ifBlank{o.optString("model")}.takeIf{it.isNotBlank()}}}
  return version to running
 }
-private suspend fun fetchModels(base:String,key:String,knownProtocol:String=""):FetchedModels = withContext(Dispatchers.IO){
+private suspend fun fetchModels(base:String,key:String,knownProtocol:String="",knownServerType:String=""):FetchedModels = withContext(Dispatchers.IO){
  val known=knownProtocol.takeIf{it=="ollama"||it=="openai"}
  val discovered=if(known==null)probe(base,key) else null
  val protocol=known?:discovered?.apiProtocol?:throw IllegalStateException("Server did not expose a supported Ollama or OpenAI-compatible API.")
+ val serverType=knownServerType.ifBlank{discovered?.serverType?:if(protocol=="ollama")"ollama" else "openai_compatible"}
  val endpoint=base.trimEnd('/')+if(protocol=="ollama")"/api/tags" else "/v1/models"
  val c=if(discovered!=null)null else URL(endpoint).openConnection() as HttpURLConnection
  try{
@@ -1170,9 +1172,9 @@ private suspend fun fetchModels(base:String,key:String,knownProtocol:String=""):
   if(protocol=="ollama"){
    val found=discovered?.models?: (0 until arr.length()).mapNotNull{i->arr.optJSONObject(i)?.let{o->(o.optString("name").takeIf{it.isNotBlank()}?:o.optString("id").takeIf{it.isNotBlank()})?.let{ModelOption(it,true)}}}
    val runtime=fetchOllamaRuntimeInfo(base,key)
-   return@withContext FetchedModels(found,protocol,runtime.first,runtime.second)
+   return@withContext FetchedModels(found,protocol,runtime.first,runtime.second,serverType)
   }
-  if(discovered!=null&&discovered.models.isEmpty())return@withContext FetchedModels(emptyList(),protocol)
+  if(discovered!=null&&discovered.models.isEmpty())return@withContext FetchedModels(emptyList(),protocol,serverType=serverType)
   if(arr.length()==0&&discovered==null)return@withContext FetchedModels(emptyList(),protocol)
   val (hasLoadedEndpoint,loadedIds)=if(protocol=="openai")fetchLoadedModelIds(base,key) else false to emptySet()
   val objects=(0 until arr.length()).mapNotNull{arr.optJSONObject(it)}
@@ -1183,7 +1185,7 @@ private suspend fun fetchModels(base:String,key:String,knownProtocol:String=""):
    val isDownloaded=if(hasLoadedEndpoint)(id in loadedIds||itemFlag) else if(hasExplicitCacheMetadata)itemFlag else true
    ModelOption(id,isDownloaded)
   }
-  FetchedModels(fetched,protocol)
+  FetchedModels(fetched,protocol,serverType=serverType)
  }finally{c?.disconnect()}
 }
 private fun serverMessage(body:String):String=runCatching{val j=JSONObject(body);j.optJSONObject("error")?.optString("message")?.takeIf{it.isNotBlank()}?:j.optString("error").takeIf{it.isNotBlank()}?:body}.getOrDefault(body).ifBlank{"No error message returned by server."}
