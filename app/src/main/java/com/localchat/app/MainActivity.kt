@@ -83,6 +83,8 @@ private data class Server(val name:String,val base:String,val models:List<ModelO
 private data class FetchedModels(val models:List<ModelOption>,val apiProtocol:String,val serverVersion:String="",val runningModels:List<String> = emptyList(),val serverType:String="")
 private data class Turn(val user:String,val answer:String="",val image:String?=null,val tokenCount:Int=0,val speedTps:Double=0.0,val images:List<String> = image?.let(::listOf) ?: emptyList(),val audio:String?=null,val id:String=java.util.UUID.randomUUID().toString(),val createdAt:Long=System.currentTimeMillis())
 data class TtsVoiceOption(val name:String,val label:String,val searchText:String=label)
+private const val MAX_PROMPT_IMPORT_BYTES = 1L * 1024L * 1024L
+private const val MAX_SETTINGS_IMPORT_BYTES = 10L * 1024L * 1024L
 private val settingsBackupKeys=setOf("url","model","key","saved_servers","auto_start","auto_read","speech_rate","system_prompt","trim_context","omit_images","ultra_low_ram","show_speed","speak_speed","show_ocr","keep_awake","audio_cues","camera_countdown","camera_haptics","volume_shutter","single_image_openai","selected_prompt","system_prompts","tts_engine","tts_voice","guided_focus_cues","focus_lock_haptic","focus_lock_speech","auto_torch_low_light","handsfree_loop","quick_chat","volume_down_voice","ollama_num_ctx","ollama_keep_alive","strip_think_tts","no_think_mode","stream_tts","combine_tts_screens")
 
 class MainActivity:ComponentActivity(){
@@ -109,7 +111,7 @@ class MainActivity:ComponentActivity(){
   val export=registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")){uri->if(uri!=null)runCatching{contentResolver.openOutputStream(uri)?.use{it.write(exportText.toByteArray())}}.onFailure{onPermissionIssue?.invoke("Export failed: ${it.message}")}}
   var transferText:String=""
   val exportPrompt=registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")){uri->if(uri!=null)runCatching{contentResolver.openOutputStream(uri)?.bufferedWriter()?.use{it.write(transferText)}}.onFailure{onPermissionIssue?.invoke("Prompt export failed: ${it.message}")}}
-  val importPrompt=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)runCatching{contentResolver.openInputStream(uri)?.bufferedReader()?.use{it.readText()}?:error("File could not be opened")}.onSuccess{transferText=it;onPromptImported?.invoke(it)}.onFailure{onPermissionIssue?.invoke("Prompt import failed: ${it.message}")}}
+  val importPrompt=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)runCatching{contentResolver.openInputStream(uri)?.let{BoundedTextImport.read(it,MAX_PROMPT_IMPORT_BYTES)}?:error("File could not be opened")}.onSuccess{transferText=it;onPromptImported?.invoke(it)}.onFailure{onPermissionIssue?.invoke("Prompt import failed: ${it.message}")}}
   val exportBackup=registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->if(uri!=null)runCatching{val prefs=getSharedPreferences("settings",0);val all=prefs.all.filterKeys{it in settingsBackupKeys||it.startsWith("server_settings_")};val json=JSONObject();all.forEach{(k,v)->json.put(k,when(v){is Set<*>->JSONArray(v.toList());else->v})};if(includeHistoryInBackup){
       val rawHist=JSONObject(prefs.getString("history","{}")?:"{}")
       val textOnlyHist=JSONObject()
@@ -139,7 +141,7 @@ class MainActivity:ComponentActivity(){
      };contentResolver.openOutputStream(uri)?.bufferedWriter()?.use{it.write(json.toString(2))}?:error("File could not be opened")}.onFailure{onPermissionIssue?.invoke("Settings export failed: ${it.message}")}}
    val importBackup=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->
     if(uri!=null)runCatching{
-     val json=contentResolver.openInputStream(uri)?.bufferedReader()?.use{JSONObject(it.readText())}?:error("File could not be opened")
+     val json=contentResolver.openInputStream(uri)?.let{JSONObject(BoundedTextImport.read(it,MAX_SETTINGS_IMPORT_BYTES))}?:error("File could not be opened")
      validateSettingsBackup(json,settingsBackupKeys)
      val prefs=getSharedPreferences("settings",0)
      // Merge only values present in the backup. Older or partial backups must
