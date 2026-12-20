@@ -90,12 +90,18 @@ internal object BackupArchive {
         require(createdAtEpochMs >= 0) { "Backup timestamp must not be negative" }
 
         val sortedSources = validateSources(sources)
-        val digests = sortedSources.map(::digestSource)
-        val totalBytes = digests.fold(0L) { total, entry ->
-            checkedAdd(total, entry.byteSize, "Backup payload exceeds the supported size limit")
-        }
-        require(totalBytes <= MAX_TOTAL_BYTES) {
-            "Backup payload exceeds the supported total size limit"
+        var totalBytes = 0L
+        val digests = sortedSources.map { source ->
+            val digest = digestSource(source)
+            totalBytes = checkedAdd(
+                totalBytes,
+                digest.byteSize,
+                "Backup payload exceeds the supported total size limit"
+            )
+            require(totalBytes <= MAX_TOTAL_BYTES) {
+                "Backup payload exceeds the supported total size limit"
+            }
+            digest
         }
 
         val manifest = Manifest(
