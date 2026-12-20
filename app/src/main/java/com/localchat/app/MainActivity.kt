@@ -1110,7 +1110,11 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
               activePointerUpdate?.join()
               if (activeConversationSelection != selectionAtOpen) return@launch
               val pointerWrite = a.lifecycleScope.launch(Dispatchers.IO) {
-               a.conversationRepository.setAppState("active_conversation_id", loaded.id)
+               runCatching {
+                a.conversationRepository.setAppState("active_conversation_id", loaded.id)
+               }.onFailure {
+                Log.e("LanternStorage", "Could not persist the selected history conversation", it)
+               }
               }
               activePointerUpdate = pointerWrite
               pointerWrite.join()
