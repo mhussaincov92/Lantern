@@ -251,6 +251,12 @@ internal class ConversationRepository(
                         existingMessage.second == position &&
                         existingMessage.third == userText
                 ) { "Checkpoint ID already belongs to a different message" }
+                verifyExistingAttachments(
+                    db = db,
+                    messageId = messageId,
+                    images = images,
+                    audio = audio
+                )
             }
 
             // Keep the active-chat pointer in the same transaction as the first
@@ -452,6 +458,75 @@ internal class ConversationRepository(
         // Files are removed only after the database transaction commits.
         if (deleted) paths.forEach { path -> runCatching { attachmentStore.delete(path) } }
         return deleted
+    }
+
+    /**
+     * An idempotent retry must match the complete original user turn, not only its text.
+     * Otherwise a retry with changed/missing attachments could silently reuse a different
+     * durable message and send content that no longer matches the stored conversation.
+     */
+    private fun verifyExistingAttachments(
+        db: SQLiteDatabase,
+        messageId: String,
+        images: List<String>,
+        audio: String?
+    ) {
+        val expected = buildList {
+            images.forEach { encoded ->
+                add("image" to android.util.Base64.decode(encoded, android.util.Base64.DEFAULT))
+            }
+            audio?.let { encoded ->
+                add("audio" to android.util.Base64.decode(encoded, android.util.Base64.DEFAULT))
+            }
+        }
+
+        db.rawQuery(
+            """
+            SELECT attachment_type, position, relative_path, legacy_data,
+                   mime_type, byte_size, sha256
+            FROM attachments
+            WHERE message_id = ?
+            ORDER BY position ASC
+            """.trimIndent(),
+            arrayOf(messageId)
+        ).use { cursor ->
+            var index = 0
+            while (cursor.moveToNext()) {
+                check(index < expected.size) {
+                    "Checkpoint retry contains unexpected stored attachments"
+                }
+                val (expectedType, expectedBytes) = expected[index]
+                val storedType = cursor.getString(0)
+                val storedPosition = cursor.getInt(1)
+                val relativePath = cursor.getString(2)
+                val legacyData = cursor.getString(3)
+                val storedMimeType = cursor.getString(4)
+                val storedByteSize = cursor.getLong(5)
+                val storedSha256 = cursor.getString(6)
+
+                val expectedPosition = index
+                val expectedMimeType = if (expectedType == "image") "image/jpeg" else "audio/wav"
+                check(
+                    storedType == expectedType &&
+                        storedPosition == expectedPosition &&
+                        storedMimeType == expectedMimeType &&
+                        storedByteSize == expectedBytes.size.toLong()
+                ) { "Checkpoint retry attachment metadata does not match the original message" }
+
+                val storedBytes = when {
+                    relativePath != null -> attachmentStore.readBytes(relativePath, storedSha256)
+                    legacyData != null -> android.util.Base64.decode(legacyData, android.util.Base64.DEFAULT)
+                    else -> error("Stored attachment has no readable payload")
+                }
+                check(storedBytes.contentEquals(expectedBytes)) {
+                    "Checkpoint retry attachment content does not match the original message"
+                }
+                index++
+            }
+            check(index == expected.size) {
+                "Checkpoint retry is missing one or more original attachments"
+            }
+        }
     }
 
     private fun insertAttachment(
