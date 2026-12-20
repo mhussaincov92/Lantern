@@ -1075,10 +1075,11 @@ private suspend fun fetchModels(base:String,key:String,knownProtocol:String=""):
  val c=if(discovered!=null)null else URL(endpoint).openConnection() as HttpURLConnection
  try{
   val payload=if(discovered!=null)"" else {
-   c!!.connectTimeout=5000;c.readTimeout=5000
-   if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
-   val code=c.responseCode
-   val body=(if(code in 200..299)c.inputStream else c.errorStream)?.bufferedReader()?.use{it.readText()}.orEmpty()
+   val connection=c!!
+   connection.connectTimeout=5000;connection.readTimeout=5000
+   if(key.isNotBlank())connection.setRequestProperty("Authorization","Bearer $key")
+   val code=connection.responseCode
+   val body=(if(code in 200..299)connection.inputStream else connection.errorStream)?.bufferedReader()?.use{it.readText()}.orEmpty()
    if(code !in 200..299)throw IllegalStateException("HTTP $code: ${serverMessage(body)}")
    body
   }
