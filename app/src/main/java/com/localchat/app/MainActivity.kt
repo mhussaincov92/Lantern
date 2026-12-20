@@ -77,9 +77,9 @@ import okhttp3.MediaType.Companion.toMediaType
 import java.util.concurrent.TimeUnit
 
 private data class ModelOption(val id:String,val isDownloaded:Boolean=true)
-private data class SavedServer(val name:String,val base:String,val key:String="",val backend:String="",val isCustomName:Boolean=false,val apiProtocol:String="")
-private data class Server(val name:String,val base:String,val models:List<ModelOption>,val apiProtocol:String,val hasCacheMetadata:Boolean=false)
-private data class FetchedModels(val models:List<ModelOption>,val apiProtocol:String,val serverVersion:String="",val runningModels:List<String> = emptyList())
+private data class SavedServer(val name:String,val base:String,val key:String="",val backend:String="",val isCustomName:Boolean=false,val apiProtocol:String="",val serverType:String="")
+private data class Server(val name:String,val base:String,val models:List<ModelOption>,val apiProtocol:String,val hasCacheMetadata:Boolean=false,val serverType:String="")
+private data class FetchedModels(val models:List<ModelOption>,val apiProtocol:String,val serverVersion:String="",val runningModels:List<String> = emptyList(),val serverType:String="")
 private data class Turn(val user:String,val answer:String="",val image:String?=null,val tokenCount:Int=0,val speedTps:Double=0.0,val images:List<String> = image?.let(::listOf) ?: emptyList(),val audio:String?=null)
 data class TtsVoiceOption(val name:String,val label:String,val searchText:String=label)
 private val settingsBackupKeys=setOf("url","model","key","saved_servers","auto_start","auto_read","speech_rate","system_prompt","trim_context","omit_images","ultra_low_ram","show_speed","speak_speed","show_ocr","keep_awake","audio_cues","camera_countdown","camera_haptics","volume_shutter","single_image_openai","selected_prompt","system_prompts","tts_engine","tts_voice","guided_focus_cues","focus_lock_haptic","focus_lock_speech","auto_torch_low_light","handsfree_loop","quick_chat","volume_down_voice","ollama_num_ctx","ollama_keep_alive","strip_think_tts","no_think_mode","stream_tts","combine_tts_screens")
@@ -465,7 +465,8 @@ private fun loadSavedServers(prefs:android.content.SharedPreferences):List<Saved
     val isCustom=o.optBoolean("custom",false)
     val name=o.optString("name").ifBlank{defaultServerName(b,backend)}
     val legacyProtocol=when(backend.lowercase(Locale.ROOT)){"ollama api"->"ollama";"openai-compatible api"->"openai";else->""}
-    SavedServer(name=name,base=b,key=o.optString("key"),backend=backend,isCustomName=isCustom,apiProtocol=o.optString("api_protocol").ifBlank{legacyProtocol})
+    val legacyType=when(legacyProtocol){"ollama"->"ollama";"openai"->"openai_compatible";else->""}
+    SavedServer(name=name,base=b,key=o.optString("key"),backend=backend,isCustomName=isCustom,apiProtocol=o.optString("api_protocol").ifBlank{legacyProtocol},serverType=o.optString("server_type").ifBlank{legacyType})
    }
   }
  }
@@ -476,12 +477,12 @@ private fun loadSavedServers(prefs:android.content.SharedPreferences):List<Saved
 private fun saveSavedServers(prefs:android.content.SharedPreferences,list:List<SavedServer>){
  val arr=JSONArray()
  list.forEach{s->
-  arr.put(JSONObject().put("name",s.name).put("base",s.base).put("key",s.key).put("backend",s.backend).put("custom",s.isCustomName).put("api_protocol",s.apiProtocol))
+  arr.put(JSONObject().put("name",s.name).put("base",s.base).put("key",s.key).put("backend",s.backend).put("custom",s.isCustomName).put("api_protocol",s.apiProtocol).put("server_type",s.serverType))
  }
  prefs.edit().putString("saved_servers",arr.toString()).apply()
 }
 
-private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,backend:String=detectBackendType(base),apiProtocol:String=""):List<SavedServer>{
+private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,backend:String=detectBackendType(base),apiProtocol:String="",serverType:String=""):List<SavedServer>{
  val norm=normalizeServerUrl(base)
  if(norm.isBlank())return list
  val dedupe=serverDedupeKey(norm)
@@ -493,11 +494,12 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    key=key.ifBlank{existing.key},
    backend=backend,
    apiProtocol=apiProtocol.ifBlank{existing.apiProtocol},
+   serverType=serverType.ifBlank{existing.serverType},
    name=if(existing.isCustomName&&existing.name.isNotBlank())existing.name else defaultServerName(norm,backend)
   )
   list.toMutableList().apply{set(existingIndex,updated)}
  }else{
-  listOf(SavedServer(name=defaultServerName(norm,backend),base=norm,key=key,backend=backend,isCustomName=false,apiProtocol=apiProtocol))+list
+  listOf(SavedServer(name=defaultServerName(norm,backend),base=norm,key=key,backend=backend,isCustomName=false,apiProtocol=apiProtocol,serverType=serverType))+list
  }
 }
 
@@ -516,6 +518,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   fun saveSettings(){prefs.edit().putString("url",base).putString("model",model).putString("key",key).putBoolean("auto_start",autoStart).putBoolean("auto_read",autoRead).putFloat("speech_rate",speechRate).putString("system_prompt",systemPrompt).putBoolean("trim_context",trimContext).putBoolean("omit_images",omitImages).putBoolean("ultra_low_ram",ultraLowRam).putBoolean("show_speed",showSpeed).putBoolean("speak_speed",speakSpeed).putBoolean("show_ocr",showOcr).putBoolean("keep_awake",keepAwake).putBoolean("audio_cues",audioCues).putInt("camera_countdown",cameraCountdown).putBoolean("camera_haptics",cameraHaptics).putBoolean("volume_shutter",volumeShutter).putBoolean("single_image_openai",singleImageOpenAi).putBoolean("guided_focus_cues",focusCues).putBoolean("focus_lock_haptic",focusHaptic).putBoolean("focus_lock_speech",focusSpeech).putBoolean("auto_torch_low_light",autoTorch).putBoolean("handsfree_loop",handsfreeLoop).putBoolean("quick_chat",quickChat).putBoolean("volume_down_voice",volumeDownVoice).putString("selected_prompt",selectedPrompt).putBoolean("strip_think_tts",stripThinkFromTts).putBoolean("no_think_mode",noThinkMode).putBoolean("stream_tts",streamTts).putBoolean("combine_tts_screens",combineTtsScreens).apply()}
   fun saveHistory(){if(turns.isEmpty())return;val title=turns.first().user.lineSequence().first().take(48).ifBlank{"New chat"};val arr=JSONArray();turns.forEach{t->val attached=t.images.ifEmpty{t.image?.let(::listOf).orEmpty()};val userLabel=buildString{append(t.user);if(omitImages&&attached.isNotEmpty())append(" [Photo attached]");if(t.audio!=null)append(" [Audio attached]")};val item=JSONObject().put("user",userLabel).put("answer",t.answer).put("tokens",t.tokenCount).put("speed",t.speedTps);if(!omitImages)item.put("images",JSONArray(attached));arr.put(item)};val history=runCatching{JSONObject(prefs.getString("history","{}"))}.getOrDefault(JSONObject());val times=runCatching{JSONObject(prefs.getString("history_times","{}"))}.getOrDefault(JSONObject());history.put(title,arr);times.put(title,System.currentTimeMillis());prefs.edit().putString("history",history.toString()).putString("history_times",times.toString()).putString("current_chat",arr.toString()).apply()}
  fun activeApiProtocol():String=savedServers.firstOrNull{serverDedupeKey(it.base)==serverDedupeKey(base)}?.apiProtocol.orEmpty()
+ fun activeServerType():String=savedServers.firstOrNull{serverDedupeKey(it.base)==serverDedupeKey(base)}?.serverType.orEmpty()
  fun saveActiveOllamaSettings(){
   if(activeApiProtocol()!="ollama"||base.isBlank())return
   val prefix=serverSettingsKey(base)
@@ -893,7 +896,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      SettingsLink("Assistant & Audio","Hands-free voice, assistant launch, and audio cues"){screen=LanternScreen.ASSISTANT_SETTINGS}
      SettingsLink("Camera Settings","Countdown timer, capture haptics, and volume shutter"){screen=LanternScreen.CAMERA_SETTINGS}
      SettingsLink("Guided Focus & Vision Assistance","Focus cues, haptic lock feedback, and automatic low-light torch"){screen=LanternScreen.FOCUS_ASSIST}
-     if(base.isNotBlank()&&activeApiProtocol()=="ollama")SettingsLink("Ollama Model Memory","Context window, keep-alive, and loaded model RAM"){screen=LanternScreen.OLLAMA_SETTINGS}
+     if(base.isNotBlank()&&activeServerType()=="ollama")SettingsLink("Ollama Model Memory","Context window, keep-alive, and loaded model RAM"){screen=LanternScreen.OLLAMA_SETTINGS}
      SettingsLink("RAM Saver & Performance","Image size, saved history, context, and photo cache"){screen=LanternScreen.RAM_SAVER}
      SettingsLink("TTS Engine & Voice","Choose an installed speech engine and voice"){ttsReturnScreen=LanternScreen.SETTINGS;screen=if(combineTtsScreens)LanternScreen.TTS else LanternScreen.TTS_ENGINE}
      SettingsLink("System Prompts","Create, select, edit, import, and export prompts"){screen=LanternScreen.PROMPTS}
@@ -1076,9 +1079,9 @@ private suspend fun discover(context:Context):List<Server> = withContext(Dispatc
 private suspend fun probe(base:String,key:String=""):Server?=withContext(Dispatchers.IO){
  val norm=normalizeServerUrl(base)
  val native=readModelEndpoint(norm,"/api/tags","models",key)
- if(native!=null)return@withContext Server("Ollama API",norm,native.first,"ollama",native.second)
+ if(native!=null)return@withContext Server("Ollama API",norm,native.first,"ollama",native.second,"ollama")
  val openAi=readModelEndpoint(norm,"/v1/models","data",key)?:return@withContext null
- Server("OpenAI-compatible API",norm,openAi.first,"openai",openAi.second)
+ Server("OpenAI-compatible API",norm,openAi.first,"openai",openAi.second,"openai_compatible")
 }
 private fun readModelEndpoint(base:String,path:String,arrayKey:String,key:String=""):Pair<List<ModelOption>,Boolean>?{
  var c:HttpURLConnection?=null
