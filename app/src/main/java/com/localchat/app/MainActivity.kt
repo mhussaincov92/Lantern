@@ -186,9 +186,12 @@ class MainActivity:ComponentActivity(){
   activeVoiceName=migrationPreferences.getString("tts_voice",null)
   initializeTts(migrationPreferences.getString("tts_engine",null))
   val legacyConversationSnapshot=migrationPreferences.all.toMap()
-  conversationDatabase=LanternDatabase(this)
-  attachmentStore=AttachmentStore(this)
-   conversationRepository=ConversationRepository(conversationDatabase,attachmentStore)
+  // Durable storage is owned by the Application, not this Activity. Android
+  // may destroy the Activity while a cancelled generation is saving its final checkpoint.
+  val storage = application as LanternApplication
+  conversationDatabase = storage.conversationDatabase
+  attachmentStore = storage.attachmentStore
+  conversationRepository = storage.conversationRepository
   lifecycleScope.launch(Dispatchers.IO){
    try{
     val result=LegacyConversationMigration.migrate(conversationDatabase,legacyConversationSnapshot,attachmentStore)
@@ -437,7 +440,7 @@ class MainActivity:ComponentActivity(){
  fun announce(message:String){window.decorView.announceForAccessibility(message)}
   override fun onKeyDown(keyCode:Int,event:android.view.KeyEvent):Boolean{if(keyCode==android.view.KeyEvent.KEYCODE_VOLUME_DOWN&&event.repeatCount==0&&::tts.isInitialized&&tts.isSpeaking&&getSharedPreferences("settings",0).getBoolean("volume_down_voice",true)){stopSpeak();onHandsFreeVoice?.let{callback->requestVoice(callback)};return true};return super.onKeyDown(keyCode,event)}
  fun openAppSettings(){startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName")))}
-  override fun onDestroy(){handsFreeJob?.cancel();voiceLaunchJob?.cancel();isRecordingAudioFlag=false;audioRecordJob?.cancel();activeStreamingCall?.cancel();activeStreamingCall=null;LanternForegroundService.sync(this,false,false);ttsGeneration++;if(::tts.isInitialized){tts.stop();tts.shutdown()};toneGenerator.release();if(::conversationDatabase.isInitialized)conversationDatabase.close();super.onDestroy()}
+  override fun onDestroy(){handsFreeJob?.cancel();voiceLaunchJob?.cancel();isRecordingAudioFlag=false;audioRecordJob?.cancel();activeStreamingCall?.cancel();activeStreamingCall=null;LanternForegroundService.sync(this,false,false);ttsGeneration++;if(::tts.isInitialized){tts.stop();tts.shutdown()};toneGenerator.release();super.onDestroy()}
 }
 private enum class LanternScreen { CHAT, HISTORY, SERVER_SETUP, SAVED_SERVERS, SELECT_MODEL, SETTINGS, CAMERA_SETTINGS, TTS, TTS_ENGINE, TTS_VOICE, PROMPTS, BACKUP, FOCUS_ASSIST, VOICE_SETTINGS, ASSISTANT_SETTINGS, OLLAMA_SETTINGS, LM_STUDIO_SETTINGS, KOBOLDCPP_SETTINGS, RAM_SAVER }
 private fun validateSettingsBackup(json:JSONObject,allowedKeys:Set<String>){
