@@ -106,8 +106,8 @@ class MainActivity:ComponentActivity(){
   var transferText:String=""
   val exportPrompt=registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")){uri->if(uri!=null)runCatching{contentResolver.openOutputStream(uri)?.bufferedWriter()?.use{it.write(transferText)}}.onFailure{onPermissionIssue?.invoke("Prompt export failed: ${it.message}")}}
   val importPrompt=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)runCatching{contentResolver.openInputStream(uri)?.bufferedReader()?.use{it.readText()}?:error("File could not be opened")}.onSuccess{transferText=it;onPromptImported?.invoke(it)}.onFailure{onPermissionIssue?.invoke("Prompt import failed: ${it.message}")}}
-  val exportBackup=registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->if(uri!=null)runCatching{val prefs=getSharedPreferences("settings",0);val all=prefs.all.filterKeys{it in settingsBackupKeys};val json=JSONObject();all.forEach{(k,v)->json.put(k,when(v){is Set<*>->JSONArray(v.toList());else->v})};if(includeHistoryInBackup){val rawHist=runCatching{JSONObject(prefs.getString("history","{}"))}.getOrDefault(JSONObject());val textOnlyHist=JSONObject();rawHist.keys().forEach{title->val turnsArr=historyArray(rawHist.opt(title));val cleanArr=JSONArray();for(i in 0 until turnsArr.length()){val o=turnsArr.optJSONObject(i)?:continue;cleanArr.put(JSONObject().put("user",o.optString("user")).put("answer",o.optString("answer")).put("tokens",o.optInt("tokens")).put("speed",o.optDouble("speed")))};textOnlyHist.put(title,cleanArr)};json.put("history",textOnlyHist);json.put("history_times",runCatching{JSONObject(prefs.getString("history_times","{}"))}.getOrDefault(JSONObject()))};contentResolver.openOutputStream(uri)?.bufferedWriter()?.use{it.write(json.toString(2))}?:error("File could not be opened")}.onFailure{onPermissionIssue?.invoke("Settings export failed: ${it.message}")}}
-  val importBackup=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)runCatching{val json=contentResolver.openInputStream(uri)?.bufferedReader()?.use{JSONObject(it.readText())}?:error("File could not be opened");val prefs=getSharedPreferences("settings",0);val editor=prefs.edit();settingsBackupKeys.forEach{editor.remove(it)};json.keys().asSequence().filter{it in settingsBackupKeys}.forEach{key->val value=json.get(key);when(value){JSONObject.NULL->Unit;is Boolean->editor.putBoolean(key,value);is Int->editor.putInt(key,value);is Long->editor.putLong(key,value);is Double->editor.putFloat(key,value.toFloat());is String->editor.putString(key,value);is JSONArray->editor.putStringSet(key,(0 until value.length()).map{value.getString(it)}.toSet())}};json.optJSONObject("history")?.let{editor.putString("history",it.toString())};json.optJSONObject("history_times")?.let{editor.putString("history_times",it.toString())};editor.apply()}.onSuccess{announce("Settings restored successfully");recreate()}.onFailure{onPermissionIssue?.invoke("Settings restore failed: ${it.message}")}}
+  val exportBackup=registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->if(uri!=null)runCatching{val prefs=getSharedPreferences("settings",0);val all=prefs.all.filterKeys{it in settingsBackupKeys||it.startsWith("server_settings_")};val json=JSONObject();all.forEach{(k,v)->json.put(k,when(v){is Set<*>->JSONArray(v.toList());else->v})};if(includeHistoryInBackup){val rawHist=runCatching{JSONObject(prefs.getString("history","{}"))}.getOrDefault(JSONObject());val textOnlyHist=JSONObject();rawHist.keys().forEach{title->val turnsArr=historyArray(rawHist.opt(title));val cleanArr=JSONArray();for(i in 0 until turnsArr.length()){val o=turnsArr.optJSONObject(i)?:continue;cleanArr.put(JSONObject().put("user",o.optString("user")).put("answer",o.optString("answer")).put("tokens",o.optInt("tokens")).put("speed",o.optDouble("speed")))};textOnlyHist.put(title,cleanArr)};json.put("history",textOnlyHist);json.put("history_times",runCatching{JSONObject(prefs.getString("history_times","{}"))}.getOrDefault(JSONObject()))};contentResolver.openOutputStream(uri)?.bufferedWriter()?.use{it.write(json.toString(2))}?:error("File could not be opened")}.onFailure{onPermissionIssue?.invoke("Settings export failed: ${it.message}")}}
+  val importBackup=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)runCatching{val json=contentResolver.openInputStream(uri)?.bufferedReader()?.use{JSONObject(it.readText())}?:error("File could not be opened");val prefs=getSharedPreferences("settings",0);val editor=prefs.edit();settingsBackupKeys.forEach{editor.remove(it)};json.keys().asSequence().filter{it in settingsBackupKeys||it.startsWith("server_settings_")}.forEach{key->val value=json.get(key);when(value){JSONObject.NULL->Unit;is Boolean->editor.putBoolean(key,value);is Int->editor.putInt(key,value);is Long->editor.putLong(key,value);is Double->editor.putFloat(key,value.toFloat());is String->editor.putString(key,value);is JSONArray->editor.putStringSet(key,(0 until value.length()).map{value.getString(it)}.toSet())}};json.optJSONObject("history")?.let{editor.putString("history",it.toString())};json.optJSONObject("history_times")?.let{editor.putString("history_times",it.toString())};editor.apply()}.onSuccess{announce("Settings restored successfully");recreate()}.onFailure{onPermissionIssue?.invoke("Settings restore failed: ${it.message}")}}
   var onPromptImported:((String)->Unit)?=null
  private val cameraPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok)launchCamera()else onPermissionIssue?.invoke("Camera access is needed to capture a photo. You can grant it in Lantern app settings.")}
  private val microphonePermission=registerForActivityResult(ActivityResultContracts.RequestPermission()){ok->
@@ -437,6 +437,12 @@ private fun serverDedupeKey(raw:String):String{
 
 private fun detectBackendType(base:String):String="API server"
 
+private fun serverSettingsKey(base:String):String{
+ val identity=serverDedupeKey(base)
+ val encoded=Base64.encodeToString(identity.toByteArray(Charsets.UTF_8),Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+ return "server_settings_${encoded}"
+}
+
 
 
 private fun defaultServerName(base:String,backend:String=detectBackendType(base)):String{
@@ -510,6 +516,11 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   fun saveSettings(){prefs.edit().putString("url",base).putString("model",model).putString("key",key).putBoolean("auto_start",autoStart).putBoolean("auto_read",autoRead).putFloat("speech_rate",speechRate).putString("system_prompt",systemPrompt).putBoolean("trim_context",trimContext).putBoolean("omit_images",omitImages).putBoolean("ultra_low_ram",ultraLowRam).putBoolean("show_speed",showSpeed).putBoolean("speak_speed",speakSpeed).putBoolean("show_ocr",showOcr).putBoolean("keep_awake",keepAwake).putBoolean("audio_cues",audioCues).putInt("camera_countdown",cameraCountdown).putBoolean("camera_haptics",cameraHaptics).putBoolean("volume_shutter",volumeShutter).putBoolean("single_image_openai",singleImageOpenAi).putBoolean("guided_focus_cues",focusCues).putBoolean("focus_lock_haptic",focusHaptic).putBoolean("focus_lock_speech",focusSpeech).putBoolean("auto_torch_low_light",autoTorch).putBoolean("handsfree_loop",handsfreeLoop).putBoolean("quick_chat",quickChat).putBoolean("volume_down_voice",volumeDownVoice).putString("ollama_num_ctx",ollamaContext).putString("ollama_keep_alive",ollamaKeepAlive).putString("selected_prompt",selectedPrompt).putBoolean("strip_think_tts",stripThinkFromTts).putBoolean("no_think_mode",noThinkMode).putBoolean("stream_tts",streamTts).putBoolean("combine_tts_screens",combineTtsScreens).apply()}
   fun saveHistory(){if(turns.isEmpty())return;val title=turns.first().user.lineSequence().first().take(48).ifBlank{"New chat"};val arr=JSONArray();turns.forEach{t->val attached=t.images.ifEmpty{t.image?.let(::listOf).orEmpty()};val userLabel=buildString{append(t.user);if(omitImages&&attached.isNotEmpty())append(" [Photo attached]");if(t.audio!=null)append(" [Audio attached]")};val item=JSONObject().put("user",userLabel).put("answer",t.answer).put("tokens",t.tokenCount).put("speed",t.speedTps);if(!omitImages)item.put("images",JSONArray(attached));arr.put(item)};val history=runCatching{JSONObject(prefs.getString("history","{}"))}.getOrDefault(JSONObject());val times=runCatching{JSONObject(prefs.getString("history_times","{}"))}.getOrDefault(JSONObject());history.put(title,arr);times.put(title,System.currentTimeMillis());prefs.edit().putString("history",history.toString()).putString("history_times",times.toString()).putString("current_chat",arr.toString()).apply()}
  fun activeApiProtocol():String=savedServers.firstOrNull{serverDedupeKey(it.base)==serverDedupeKey(base)}?.apiProtocol.orEmpty()
+ fun saveActiveOllamaSettings(){
+  if(activeApiProtocol()!="ollama"||base.isBlank())return
+  val prefix=serverSettingsKey(base)
+  prefs.edit().putString("${prefix}_ollama_num_ctx",ollamaContext).putString("${prefix}_ollama_keep_alive",ollamaKeepAlive).apply()
+ }
  fun activeServerDisplayName():String{
   val dedupe=serverDedupeKey(base)
   return savedServers.firstOrNull{serverDedupeKey(it.base)==dedupe}?.name?:detectBackendType(base)
@@ -525,6 +536,15 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     testing=false
     result.onSuccess{fetched->
      models=fetched.models
+     val settingsPrefix=serverSettingsKey(norm)
+     if(fetched.apiProtocol=="ollama"){
+      val legacyContext=prefs.getString("ollama_num_ctx","Auto")?:"Auto"
+      val legacyKeepAlive=prefs.getString("ollama_keep_alive","2h")?:"2h"
+      val migrated=!prefs.contains("${settingsPrefix}_ollama_num_ctx")&&!prefs.contains("${settingsPrefix}_ollama_keep_alive")
+      ollamaContext=prefs.getString("${settingsPrefix}_ollama_num_ctx",if(migrated)legacyContext else "Auto")?:"Auto"
+      ollamaKeepAlive=prefs.getString("${settingsPrefix}_ollama_keep_alive",if(migrated)legacyKeepAlive else "2h")?:"2h"
+      if(migrated)prefs.edit().putString("${settingsPrefix}_ollama_num_ctx",ollamaContext).putString("${settingsPrefix}_ollama_keep_alive",ollamaKeepAlive).apply()
+     }
      val protocolLabel=if(fetched.apiProtocol=="ollama")"Ollama API" else "OpenAI-compatible API"
       val updatedSaved=upsertSavedServer(savedServers,norm,targetKey,protocolLabel,fetched.apiProtocol)
      savedServers=updatedSaved
@@ -873,7 +893,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      SettingsLink("Assistant & Audio","Hands-free voice, assistant launch, and audio cues"){screen=LanternScreen.ASSISTANT_SETTINGS}
      SettingsLink("Camera Settings","Countdown timer, capture haptics, and volume shutter"){screen=LanternScreen.CAMERA_SETTINGS}
      SettingsLink("Guided Focus & Vision Assistance","Focus cues, haptic lock feedback, and automatic low-light torch"){screen=LanternScreen.FOCUS_ASSIST}
-     SettingsLink("Ollama Model Memory","Context window, keep-alive, and loaded model RAM"){screen=LanternScreen.OLLAMA_SETTINGS}
+     if(base.isNotBlank()&&activeApiProtocol()=="ollama")SettingsLink("Ollama Model Memory","Context window, keep-alive, and loaded model RAM"){screen=LanternScreen.OLLAMA_SETTINGS}
      SettingsLink("RAM Saver & Performance","Image size, saved history, context, and photo cache"){screen=LanternScreen.RAM_SAVER}
      SettingsLink("TTS Engine & Voice","Choose an installed speech engine and voice"){ttsReturnScreen=LanternScreen.SETTINGS;screen=if(combineTtsScreens)LanternScreen.TTS else LanternScreen.TTS_ENGINE}
      SettingsLink("System Prompts","Create, select, edit, import, and export prompts"){screen=LanternScreen.PROMPTS}
@@ -902,9 +922,9 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     LanternScreen.OLLAMA_SETTINGS->{Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
      SettingsHeading("Ollama model memory")
      Text("Context window")
-     listOf("Auto","8192","16384","32768","65536").forEach{v->RadioButtonRow(v,ollamaContext==v){ollamaContext=v;saveSettings()}}
+     listOf("Auto","8192","16384","32768","65536").forEach{v->RadioButtonRow(v,ollamaContext==v){ollamaContext=v;saveSettings();saveActiveOllamaSettings()}}
      Text("Keep model loaded")
-     listOf("5m","30m","2h","Always").forEach{v->RadioButtonRow(v,ollamaKeepAlive==v){ollamaKeepAlive=v;saveSettings()}}
+     listOf("5m","30m","2h","Always").forEach{v->RadioButtonRow(v,ollamaKeepAlive==v){ollamaKeepAlive=v;saveSettings();saveActiveOllamaSettings()}}
      Button(onClick={if(ramBusy)return@Button;ramBusy=true;ramInfo="Checking loaded model…";a.lifecycleScope.launch(Dispatchers.IO){val result=runCatching{checkOllamaRam(base,activeApiProtocol())};withContext(Dispatchers.Main){ramBusy=false;ramInfo=result.getOrElse{"RAM info unavailable: ${it.message}"};announce(ramInfo)}}},enabled=!ramBusy,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Check loaded Ollama model RAM and VRAM usage"}){Text(if(ramBusy)"Checking…" else "Check Loaded Model RAM")}
      if(ramInfo.isNotBlank())Text(ramInfo,Modifier.semantics{liveRegion=LiveRegionMode.Polite})
     }}
