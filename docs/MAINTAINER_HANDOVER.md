@@ -880,3 +880,12 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - No production Kotlin source or SQLite schema behavior changed in this batch. No Android device/runtime test was performed.
 - Next local checkpoint: `git pull --ff-only`, then `.\gradlew.bat testDebugUnitTest assembleDebug`. Keep the existing session's x64 JDK 17 selection if running Robolectric on Windows ARM64.
 - Continue with the staged full ZIP backup design only after these schema tests pass. The current JSON export/import remains a settings backup with optional text-only conversation history, not a complete app-data backup.
+
+### Android CI first-run diagnosis and workflow correction — 2026-12-20
+
+- The first Actions run (`50673203318`, run number 3) successfully checked out the feature branch and installed JDK 17, then failed before Gradle started: Linux returned exit code 126 because the repository's `gradlew` file lacks the executable bit.
+- This was a workflow invocation failure, not a Kotlin compilation or test failure. The job's Gradle step never ran and the APK upload was skipped.
+- Corrected `.github/workflows/android.yml` in commit `ffe348e`: invoke the wrapper as `bash ./gradlew --no-daemon testDebugUnitTest assembleDebug`, which does not depend on the executable bit, and move checkout/setup-java/upload-artifact to their v5 action releases to avoid the Node 20 deprecation warnings seen in the first run.
+- The corrected workflow file was re-fetched and verified. A successful run of the corrected revision has not yet been observed; do not report CI as green. The next push-triggered run should confirm the fix.
+- The workflow's original failed run checked out commit `4024522`; it therefore did not include the later test-teardown cleanup commit `1d37004` or the corrected workflow. The new migration tests remain locally unverified until the maintainer's next `testDebugUnitTest assembleDebug` run.
+- Current work remains on `fix/server-discovery-protocol`; no merge or rebase onto `main` was performed.
