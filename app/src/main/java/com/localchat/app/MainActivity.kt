@@ -528,14 +528,14 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   val dedupe=serverDedupeKey(base)
   return savedServers.firstOrNull{serverDedupeKey(it.base)==dedupe}?.name?:detectBackendType(base)
  }
- fun connectAndLoadModels(targetUrl:String=base,targetKey:String=key,navigateOnSuccess:Boolean=false,fromScreen:LanternScreen=screen,knownProtocol:String=""){
+ fun connectAndLoadModels(targetUrl:String=base,targetKey:String=key,navigateOnSuccess:Boolean=false,fromScreen:LanternScreen=screen,knownProtocol:String="",knownServerType:String=""){
   val norm=normalizeServerUrl(targetUrl).ifBlank{targetUrl.trim().trimEnd('/')}
   base=norm;key=targetKey;saveSettings()
   testing=true
   a.lifecycleScope.launch(Dispatchers.IO){
    val savedServer=savedServers.firstOrNull{serverDedupeKey(it.base)==serverDedupeKey(norm)}
    val protocolHint=knownProtocol.ifBlank{savedServer?.apiProtocol.orEmpty()}
-   val result=runCatching{fetchModels(norm,targetKey,protocolHint,savedServer?.serverType.orEmpty())}
+   val result=runCatching{fetchModels(norm,targetKey,protocolHint,knownServerType.ifBlank{savedServer?.serverType.orEmpty()})}
    withContext(Dispatchers.Main){
     testing=false
     result.onSuccess{fetched->
@@ -597,15 +597,16 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   val oldDedupe=serverDedupeKey(base)
   val newDedupe=serverDedupeKey(norm)
   val protocolHint=detectedProtocol.ifBlank{savedServers.firstOrNull{serverDedupeKey(it.base)==newDedupe}?.apiProtocol?:savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}?.apiProtocol.orEmpty()}
-  val fetched=runCatching{fetchModels(norm,key,protocolHint)}.getOrNull()
+  val serverTypeHint=savedServers.firstOrNull{serverDedupeKey(it.base)==newDedupe}?.serverType?:savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}?.serverType.orEmpty()
+  val fetched=runCatching{fetchModels(norm,key,protocolHint,serverTypeHint)}.getOrNull()
   withContext(Dispatchers.Main){
    if(norm!=base&&oldDedupe!=newDedupe){
     val oldEntry=savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}
-    val backend=if(fetched?.apiProtocol=="ollama"||detectedProtocol=="ollama")"Ollama API" else "OpenAI-compatible API"
+    val backend=if(fetched?.serverType=="ollama"||detectedProtocol=="ollama")"Ollama API" else "OpenAI-compatible API"
     val migrated=if(oldEntry!=null){
      val updatedName=if(oldEntry.isCustomName&&oldEntry.name.isNotBlank())oldEntry.name else defaultServerName(norm,backend)
-     savedServers.filterNot{serverDedupeKey(it.base)==newDedupe}.map{if(serverDedupeKey(it.base)==oldDedupe)it.copy(base=norm,backend=backend,apiProtocol=fetched?.apiProtocol?:detectedProtocol.ifBlank{it.apiProtocol},name=updatedName) else it}
-    }else upsertSavedServer(savedServers,norm,key,backend,fetched?.apiProtocol?:detectedProtocol)
+     savedServers.filterNot{serverDedupeKey(it.base)==newDedupe}.map{if(serverDedupeKey(it.base)==oldDedupe)it.copy(base=norm,backend=backend,apiProtocol=fetched?.apiProtocol?:detectedProtocol.ifBlank{it.apiProtocol},serverType=fetched?.serverType?:it.serverType,name=updatedName) else it}
+    }else upsertSavedServer(savedServers,norm,key,backend,fetched?.apiProtocol?:detectedProtocol,fetched?.serverType.orEmpty())
     savedServers=migrated;saveSavedServers(prefs,migrated)
    }
    base=norm
@@ -643,7 +644,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      found.forEach{s->
       val dedupe=serverDedupeKey(s.base)
       if(updated.any{serverDedupeKey(it.base)==dedupe}){
-       updated=upsertSavedServer(updated,s.base,"",s.name,s.apiProtocol)
+       updated=upsertSavedServer(updated,s.base,"",s.name,s.apiProtocol,s.serverType)
       }
      }
      if(updated!=savedServers){savedServers=updated;saveSavedServers(prefs,updated)}
@@ -654,7 +655,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   }
  }
  fun useServer(server:Server){
-  connectAndLoadModels(server.base,key,navigateOnSuccess=true,fromScreen=LanternScreen.SERVER_SETUP,knownProtocol=server.apiProtocol)
+  connectAndLoadModels(server.base,key,navigateOnSuccess=true,fromScreen=LanternScreen.SERVER_SETUP,knownProtocol=server.apiProtocol,knownServerType=server.serverType)
  }
  fun send(){
    if(busy){livenessJob?.cancel();livenessJob=null;a.cancelHandsFreePending();a.stopSpeak();conn?.cancel();a.activeStreamingCall?.cancel();work?.cancel();busy=false;liveStatus="Generation stopped";LanternForegroundService.sync(a,false,false);return};if(imageBatchCount>0){announce("Please wait. Photos are still being prepared.");return};if(recordingAudio){a.stopWavRecording();return};Log.i("LanternPhotoFlow","send imageCount=${images.size} audioPresent=${attachedAudio!=null} textPresent=${input.isNotBlank()}");if(speaking)a.stopSpeak();if(input.isBlank()&&images.isEmpty()&&attachedAudio==null)return
@@ -1175,7 +1176,7 @@ private suspend fun fetchModels(base:String,key:String,knownProtocol:String="",k
    return@withContext FetchedModels(found,protocol,runtime.first,runtime.second,serverType)
   }
   if(discovered!=null&&discovered.models.isEmpty())return@withContext FetchedModels(emptyList(),protocol,serverType=serverType)
-  if(arr.length()==0&&discovered==null)return@withContext FetchedModels(emptyList(),protocol)
+  if(arr.length()==0&&discovered==null)return@withContext FetchedModels(emptyList(),protocol,serverType=serverType)
   val (hasLoadedEndpoint,loadedIds)=if(protocol=="openai")fetchLoadedModelIds(base,key) else false to emptySet()
   val objects=(0 until arr.length()).mapNotNull{arr.optJSONObject(it)}
   val hasExplicitCacheMetadata=objects.any{o->o.has("cached")||o.has("loaded")||o.has("downloaded")||o.has("is_loaded")||o.has("is_downloaded")}
