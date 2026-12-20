@@ -110,7 +110,34 @@ class MainActivity:ComponentActivity(){
   val exportPrompt=registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")){uri->if(uri!=null)runCatching{contentResolver.openOutputStream(uri)?.bufferedWriter()?.use{it.write(transferText)}}.onFailure{onPermissionIssue?.invoke("Prompt export failed: ${it.message}")}}
   val importPrompt=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)runCatching{contentResolver.openInputStream(uri)?.bufferedReader()?.use{it.readText()}?:error("File could not be opened")}.onSuccess{transferText=it;onPromptImported?.invoke(it)}.onFailure{onPermissionIssue?.invoke("Prompt import failed: ${it.message}")}}
   val exportBackup=registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->if(uri!=null)runCatching{val prefs=getSharedPreferences("settings",0);val all=prefs.all.filterKeys{it in settingsBackupKeys||it.startsWith("server_settings_")};val json=JSONObject();all.forEach{(k,v)->json.put(k,when(v){is Set<*>->JSONArray(v.toList());else->v})};if(includeHistoryInBackup){val rawHist=runCatching{JSONObject(prefs.getString("history","{}"))}.getOrDefault(JSONObject());val textOnlyHist=JSONObject();rawHist.keys().forEach{title->val turnsArr=historyArray(rawHist.opt(title));val cleanArr=JSONArray();for(i in 0 until turnsArr.length()){val o=turnsArr.optJSONObject(i)?:continue;cleanArr.put(JSONObject().put("user",o.optString("user")).put("answer",o.optString("answer")).put("tokens",o.optInt("tokens")).put("speed",o.optDouble("speed")))};textOnlyHist.put(title,cleanArr)};json.put("history",textOnlyHist);json.put("history_times",runCatching{JSONObject(prefs.getString("history_times","{}"))}.getOrDefault(JSONObject()))};contentResolver.openOutputStream(uri)?.bufferedWriter()?.use{it.write(json.toString(2))}?:error("File could not be opened")}.onFailure{onPermissionIssue?.invoke("Settings export failed: ${it.message}")}}
-  val importBackup=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)runCatching{val json=contentResolver.openInputStream(uri)?.bufferedReader()?.use{JSONObject(it.readText())}?:error("File could not be opened");val prefs=getSharedPreferences("settings",0);val editor=prefs.edit();settingsBackupKeys.forEach{editor.remove(it)};prefs.all.keys.filter{it.startsWith("server_settings_")}.forEach{editor.remove(it)};json.keys().asSequence().filter{it in settingsBackupKeys||it.startsWith("server_settings_")}.forEach{key->val value=json.get(key);when(value){JSONObject.NULL->Unit;is Boolean->editor.putBoolean(key,value);is Int->editor.putInt(key,value);is Long->editor.putLong(key,value);is Double->editor.putFloat(key,value.toFloat());is String->editor.putString(key,value);is JSONArray->editor.putStringSet(key,(0 until value.length()).map{value.getString(it)}.toSet())}};json.optJSONObject("history")?.let{editor.putString("history",it.toString())};json.optJSONObject("history_times")?.let{editor.putString("history_times",it.toString())};editor.apply()}.onSuccess{announce("Settings restored successfully");recreate()}.onFailure{onPermissionIssue?.invoke("Settings restore failed: ${it.message}")}}
+   val importBackup=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+    if(uri!=null)runCatching{
+     val json=contentResolver.openInputStream(uri)?.bufferedReader()?.use{JSONObject(it.readText())}?:error("File could not be opened")
+     validateSettingsBackup(json,settingsBackupKeys)
+     val prefs=getSharedPreferences("settings",0)
+     val editor=prefs.edit()
+     settingsBackupKeys.forEach{editor.remove(it)}
+     prefs.all.keys.filter{it.startsWith("server_settings_")}.forEach{editor.remove(it)}
+     json.keys().asSequence().filter{it in settingsBackupKeys||it.startsWith("server_settings_")}.forEach{key->
+      val value=json.get(key)
+      when(value){
+       JSONObject.NULL->Unit
+       is Boolean->editor.putBoolean(key,value)
+       is Int->editor.putInt(key,value)
+       is Long->editor.putLong(key,value)
+       is Double->editor.putFloat(key,value.toFloat())
+       is String->editor.putString(key,value)
+       is JSONArray->editor.putStringSet(key,(0 until value.length()).map{value.getString(it)}.toSet())
+      }
+     }
+     json.optJSONObject("history")?.let{editor.putString("history",it.toString())}
+     json.optJSONObject("history_times")?.let{editor.putString("history_times",it.toString())}
+     check(editor.commit()){"Settings could not be written to storage"}
+    }.onSuccess{
+     announce("Settings restored successfully")
+     recreate()
+    }.onFailure{onPermissionIssue?.invoke("Settings restore failed: ${it.message}")}
+   }
   var onPromptImported:((String)->Unit)?=null
  private val cameraPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok)launchCamera()else onPermissionIssue?.invoke("Camera access is needed to capture a photo. You can grant it in Lantern app settings.")}
  private val microphonePermission=registerForActivityResult(ActivityResultContracts.RequestPermission()){ok->
@@ -374,6 +401,24 @@ class MainActivity:ComponentActivity(){
   override fun onDestroy(){handsFreeJob?.cancel();voiceLaunchJob?.cancel();isRecordingAudioFlag=false;audioRecordJob?.cancel();activeStreamingCall?.cancel();activeStreamingCall=null;LanternForegroundService.sync(this,false,false);ttsGeneration++;if(::tts.isInitialized){tts.stop();tts.shutdown()};toneGenerator.release();if(::conversationDatabase.isInitialized)conversationDatabase.close();super.onDestroy()}
 }
 private enum class LanternScreen { CHAT, HISTORY, SERVER_SETUP, SAVED_SERVERS, SELECT_MODEL, SETTINGS, CAMERA_SETTINGS, TTS, TTS_ENGINE, TTS_VOICE, PROMPTS, BACKUP, FOCUS_ASSIST, VOICE_SETTINGS, ASSISTANT_SETTINGS, OLLAMA_SETTINGS, LM_STUDIO_SETTINGS, KOBOLDCPP_SETTINGS, RAM_SAVER }
+private fun validateSettingsBackup(json:JSONObject,allowedKeys:Set<String>){
+ val recognized=json.keys().asSequence().filter{it in allowedKeys||it.startsWith("server_settings_")||it=="history"||it=="history_times"}.toList()
+ require(recognized.isNotEmpty()){"This file does not contain Lantern backup data."}
+ require(json.opt("history")==null||json.opt("history") is JSONObject){"Backup history data is invalid."}
+ require(json.opt("history_times")==null||json.opt("history_times") is JSONObject){"Backup history timestamps are invalid."}
+ recognized.filter{it!="history"&&it!="history_times"}.forEach{key->
+  val value=json.get(key)
+  require(value===JSONObject.NULL||value is Boolean||value is Int||value is Long||value is Double||value is String||value is JSONArray){
+   "Backup setting '$key' has an unsupported value."
+  }
+  if(value is JSONArray){
+   for(index in 0 until value.length()){
+    require(value.opt(index) is String){"Backup setting '$key' contains a non-text list item."}
+   }
+  }
+ }
+}
+
 private data class PromptPreset(val title:String,val text:String,val isImported:Boolean=false)
 private fun loadPromptPresets(prefs:android.content.SharedPreferences):List<PromptPreset>{
  val stored=runCatching{JSONArray(prefs.getString("system_prompts","[]"))}.getOrNull()
