@@ -150,6 +150,7 @@ Known status:
 
 Still incomplete:
 - The latest history deletion changes need a fresh local `assembleDebug` checkpoint.
+- The first compile after the history-deletion UI change failed in `MainActivity.kt:1026` with a Compose context error. The compressed one-line HISTORY branch was rewritten into explicit multiline composable scopes in commit `7cf0a89`; this correction is source-reviewed but still requires a fresh local compile checkpoint.
 - There is not yet a dedicated automated test suite covering repository checkpoint idempotency, partial-response recovery, history open/delete transitions, and active-pointer consistency.
 - Legacy SharedPreferences history writes and compatibility paths remain. Do not remove them until SQLite live operation and migration have been exercised and verified.
 - Prompt presets remain in SharedPreferences; full database-plus-attachments-plus-settings ZIP backup/restore is not implemented.
