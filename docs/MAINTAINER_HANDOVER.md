@@ -918,3 +918,12 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - This makes the critical staging contract executable: callers must decrypt only to an isolated private staging file and discard it completely unless `BackupCrypto.decrypt` returns successfully. They must not parse the ZIP or move any files from that output before authentication completes.
 - The test source was re-fetched from the feature branch and its presence/assertions verified. It has **not** been run locally. The full `testDebugUnitTest assembleDebug` task is now required before implementing the ZIP layer.
 - No production code changed. No changes were made to the Python `lantern-kb` repository.
+
+
+### AES-GCM test portability correction — 2026-12-20
+
+- The maintainer's Windows/JDK test run executed 38 unit tests; 37 passed and `modifiedCiphertextMayWriteProvisionalPlaintextBeforeAuthenticationFails` failed at its assertion that the output stream must already contain plaintext.
+- The test incorrectly treated one JCA provider's buffering behavior as universal. AES-GCM implementations may emit unauthenticated plaintext during `Cipher.update()`, or buffer it until final tag verification. Both behaviors are valid; the security requirement is independent of provider behavior.
+- Removed that provider-specific assertion test. The existing `rejectsWrongPasswordAndModifiedCiphertext` test continues to verify that modified ciphertext is rejected with `SecurityException`.
+- The production contract remains unchanged and mandatory: decrypt only into isolated private staging, do not parse or install provisional output, and discard the entire staging output whenever decryption throws. This is necessary even if a particular provider happens to buffer all plaintext until authentication.
+- This correction changes tests/documentation only; no production crypto code changed. The maintainer must rerun `testDebugUnitTest assembleDebug` before ZIP implementation proceeds.
