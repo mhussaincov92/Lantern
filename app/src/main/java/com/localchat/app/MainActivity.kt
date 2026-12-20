@@ -78,7 +78,7 @@ import java.util.concurrent.TimeUnit
 
 private data class ModelOption(val id:String,val isDownloaded:Boolean=true)
 private data class SavedServer(val name:String,val base:String,val key:String="",val backend:String="",val isCustomName:Boolean=false,val apiProtocol:String="")
-private data class Server(val name:String,val base:String,val models:List<ModelOption>,val apiProtocol:String)
+private data class Server(val name:String,val base:String,val models:List<ModelOption>,val apiProtocol:String,val hasCacheMetadata:Boolean=false)
 private data class FetchedModels(val models:List<ModelOption>,val apiProtocol:String)
 private data class Turn(val user:String,val answer:String="",val image:String?=null,val tokenCount:Int=0,val speedTps:Double=0.0,val images:List<String> = image?.let(::listOf) ?: emptyList(),val audio:String?=null)
 data class TtsVoiceOption(val name:String,val label:String,val searchText:String=label)
@@ -1015,11 +1015,11 @@ private suspend fun discover(context:Context):List<Server> = withContext(Dispatc
 private suspend fun probe(base:String,key:String=""):Server?=withContext(Dispatchers.IO){
  val norm=normalizeServerUrl(base)
  val native=readModelEndpoint(norm,"/api/tags","models",key)
- if(native!=null)return@withContext Server("Ollama API",norm,native,"ollama")
+ if(native!=null)return@withContext Server("Ollama API",norm,native.first,"ollama",native.second)
  val openAi=readModelEndpoint(norm,"/v1/models","data",key)?:return@withContext null
- Server("OpenAI-compatible API",norm,openAi,"openai")
+ Server("OpenAI-compatible API",norm,openAi.first,"openai",openAi.second)
 }
-private fun readModelEndpoint(base:String,path:String,arrayKey:String,key:String=""):List<ModelOption>?{
+private fun readModelEndpoint(base:String,path:String,arrayKey:String,key:String=""):Pair<List<ModelOption>,Boolean>?{
  var c:HttpURLConnection?=null
  return try{
   c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection
@@ -1028,7 +1028,9 @@ private fun readModelEndpoint(base:String,path:String,arrayKey:String,key:String
   if(c.responseCode !in 200..299)return null
   val json=JSONObject(c.inputStream.bufferedReader().use{it.readText()})
   val arr=json.optJSONArray(arrayKey)?:return null
-  (0 until arr.length()).mapNotNull{i->arr.optJSONObject(i)?.let{o->(o.optString("name").takeIf{it.isNotBlank()}?:o.optString("id").takeIf{it.isNotBlank()})?.let{id->ModelOption(id,true)}}}
+  val hasMetadata=(0 until arr.length()).any{i->arr.optJSONObject(i)?.let{o->o.has("cached")||o.has("loaded")||o.has("downloaded")||o.has("is_loaded")||o.has("is_downloaded")}==true}
+  val models=(0 until arr.length()).mapNotNull{i->arr.optJSONObject(i)?.let{o->(o.optString("name").takeIf{it.isNotBlank()}?:o.optString("id").takeIf{it.isNotBlank()})?.let{id->val loaded=o.optBoolean("cached",false)||o.optBoolean("loaded",false)||o.optBoolean("downloaded",false)||o.optBoolean("is_loaded",false)||o.optBoolean("is_downloaded",false);ModelOption(id,loaded)}}}
+  models to hasMetadata
  }catch(_:Exception){null}finally{runCatching{c?.disconnect()}}
 }
 private fun fetchLoadedModelIds(base:String,key:String):Pair<Boolean,Set<String>>{
@@ -1091,10 +1093,10 @@ private suspend fun fetchModels(base:String,key:String,knownProtocol:String=""):
   }
   if(discovered!=null&&discovered.models.isEmpty())return@withContext FetchedModels(emptyList(),protocol)
   if(arr.length()==0&&discovered==null)return@withContext FetchedModels(emptyList(),protocol)
-  val (hasLoadedEndpoint,loadedIds)=if(discovered!=null)false to emptySet() else fetchLoadedModelIds(base,key)
+  val (hasLoadedEndpoint,loadedIds)=if(protocol=="openai")fetchLoadedModelIds(base,key) else false to emptySet()
   val objects=(0 until arr.length()).mapNotNull{arr.optJSONObject(it)}
   val hasExplicitCacheMetadata=objects.any{o->o.has("cached")||o.has("loaded")||o.has("downloaded")||o.has("is_loaded")||o.has("is_downloaded")}
-  val fetched=if(discovered!=null)discovered.models else objects.mapNotNull{o->
+  val fetched=if(discovered!=null)discovered.models.map{item->item.copy(isDownloaded=if(hasLoadedEndpoint)item.id in loadedIds||item.isDownloaded else if(discovered.hasCacheMetadata)item.isDownloaded else true)} else objects.mapNotNull{o->
    val id=o.optString("id").takeIf{it.isNotBlank()}?:o.optString("name").takeIf{it.isNotBlank()}?:return@mapNotNull null
    val itemFlag=o.optBoolean("cached",false)||o.optBoolean("loaded",false)||o.optBoolean("downloaded",false)||o.optBoolean("is_loaded",false)||o.optBoolean("is_downloaded",false)
    val isDownloaded=if(hasLoadedEndpoint)(id in loadedIds||itemFlag) else if(hasExplicitCacheMetadata)itemFlag else true
