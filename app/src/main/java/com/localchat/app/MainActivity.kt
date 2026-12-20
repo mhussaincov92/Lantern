@@ -649,7 +649,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   Log.i("LanternNetwork","reconnect attempt serverTypeHint=${serverTypeHint.ifBlank{"unknown"}} protocolHint=${protocolHint.ifBlank{"auto"}}")
   val fetchResult=runCatching{fetchModels(norm,key,protocolHint,serverTypeHint)}
   val fetched=fetchResult.getOrNull()
-  withContext(Dispatchers.Main){
+  return withContext(Dispatchers.Main){
    if(fetched==null){
     val message="Server is reachable, but model discovery failed: ${fetchResult.exceptionOrNull()?.message?:"unknown error"}"
     Log.w("LanternNetwork",message)
