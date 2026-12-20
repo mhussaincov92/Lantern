@@ -1183,17 +1183,17 @@ private suspend fun discoverSinglePort(context:Context,port:Int,checkLmStudio:Bo
  if(ip==0)return@withContext emptyList()
  val prefix="${ip and 255}.${ip shr 8 and 255}.${ip shr 16 and 255}."
  val semaphore=Semaphore(48)
- (1..254).map{host->async{semaphore.withPermit{probe("http://$prefix$host:$port",checkLmStudio=checkLmStudio||port==1234)}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}
+ (1..254).map{host->async{semaphore.withPermit{probe("http://$prefix$host:$port",checkLmStudio=checkLmStudio||port==1234,quickProbe=true)}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}
 }
-private suspend fun discover(context:Context):List<Server> = withContext(Dispatchers.IO){val wifi=context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager;val ip=runCatching{wifi.connectionInfo.ipAddress}.getOrDefault(0);if(ip==0)return@withContext emptyList();val prefix="${ip and 255}.${ip shr 8 and 255}.${ip shr 16 and 255}.";val semaphore=Semaphore(48);val ports=listOf(11434,5272,5001,8080,8000,5000,1234);(1..254).flatMap{host->ports.map{port->async{semaphore.withPermit{probe("http://$prefix$host:$port",checkLmStudio=port==1234)}}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}}
-private suspend fun probe(base:String,key:String="",checkLmStudio:Boolean=true):Server?=withContext(Dispatchers.IO){
+private suspend fun discover(context:Context):List<Server> = withContext(Dispatchers.IO){val wifi=context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager;val ip=runCatching{wifi.connectionInfo.ipAddress}.getOrDefault(0);if(ip==0)return@withContext emptyList();val prefix="${ip and 255}.${ip shr 8 and 255}.${ip shr 16 and 255}.";val semaphore=Semaphore(48);val ports=listOf(11434,5272,5001,8080,8000,5000,1234);(1..254).flatMap{host->ports.map{port->async{semaphore.withPermit{probe("http://$prefix$host:$port",checkLmStudio=port==1234,quickProbe=true)}}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}}
+private suspend fun probe(base:String,key:String="",checkLmStudio:Boolean=true,quickProbe:Boolean=false):Server?=withContext(Dispatchers.IO){
  val norm=normalizeServerUrl(base)
  val native=readModelEndpoint(norm,"/api/tags","models",key)
  if(native!=null){
   Log.i("LanternNetwork","probe success type=ollama endpoint=/api/tags models=${native.first.size}")
   return@withContext Server("Ollama API",norm,native.first,"ollama",native.second,"ollama")
  }
- val lmStudio=if(checkLmStudio)readLmStudioModels(norm,key)else null
+ val lmStudio=if(checkLmStudio)readLmStudioModels(norm,key,quickProbe)else null
  if(lmStudio!=null){
   Log.i("LanternNetwork","probe success type=lm_studio endpoint=/api/v1/models models=${lmStudio.size}")
   return@withContext Server("LM Studio",norm,lmStudio,"openai",true,"lm_studio")
@@ -1202,11 +1202,11 @@ private suspend fun probe(base:String,key:String="",checkLmStudio:Boolean=true):
  Log.i("LanternNetwork","probe success type=openai_compatible endpoint=/v1/models models=${openAi.first.size}")
  Server("OpenAI-compatible API",norm,openAi.first,"openai",openAi.second,"openai_compatible")
 }
-private fun readLmStudioModels(base:String,key:String=""):List<ModelOption>?{
+private fun readLmStudioModels(base:String,key:String="",quickProbe:Boolean=false):List<ModelOption>?{
  var c:HttpURLConnection?=null
  return try{
   c=URL(base.trimEnd('/')+"/api/v1/models").openConnection() as HttpURLConnection
-  c.connectTimeout=1000;c.readTimeout=1500
+  c.connectTimeout=if(quickProbe)1000 else 2500;c.readTimeout=if(quickProbe)1500 else 4000
   if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
   val code=c.responseCode
   if(code !in 200..299){
