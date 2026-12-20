@@ -206,8 +206,10 @@ internal class ConversationRepository(
         } finally {
             db.endTransaction()
             if (transactionCommitted) {
-                oldAttachmentPaths.filterNot { it in retainedAttachmentPaths }
-                    .forEach { path -> runCatching { attachmentStore.delete(path) } }
+                deleteUnreferencedAttachmentFiles(
+                    db,
+                    oldAttachmentPaths.filterNot { it in retainedAttachmentPaths }
+                )
             }
         }
     }
@@ -361,14 +363,24 @@ internal class ConversationRepository(
     }
 
     private fun deleteUnreferencedAttachmentFiles(db: SQLiteDatabase, paths: Collection<String>) {
-        paths.distinct().forEach { path ->
-            val stillReferenced = db.rawQuery(
-                "SELECT 1 FROM attachments WHERE relative_path = ? LIMIT 1",
-                arrayOf(path)
-            ).use { cursor -> cursor.moveToFirst() }
-            if (!stillReferenced) {
-                runCatching { attachmentStore.delete(path) }
+        if (paths.isEmpty()) return
+        // Keep the reference check and file deletion under a SQLite write
+        // transaction. Otherwise another conversation could attach the same
+        // path after the check but before the file is removed.
+        db.beginTransaction()
+        try {
+            paths.distinct().forEach { path ->
+                val stillReferenced = db.rawQuery(
+                    "SELECT 1 FROM attachments WHERE relative_path = ? LIMIT 1",
+                    arrayOf(path)
+                ).use { cursor -> cursor.moveToFirst() }
+                if (!stillReferenced) {
+                    runCatching { attachmentStore.delete(path) }
+                }
             }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
     }
 
