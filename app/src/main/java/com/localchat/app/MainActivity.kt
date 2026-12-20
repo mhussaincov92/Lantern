@@ -139,33 +139,66 @@ class MainActivity:ComponentActivity(){
       json.put("history",textOnlyHist)
       json.put("history_times",historyTimes)
      };contentResolver.openOutputStream(uri)?.bufferedWriter()?.use{it.write(json.toString(2))}?:error("File could not be opened")}.onFailure{onPermissionIssue?.invoke("Settings export failed: ${it.message}")}}
-   val importBackup=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->
-    if(uri!=null)runCatching{
-     val json=contentResolver.openInputStream(uri)?.let{JSONObject(BoundedTextImport.read(it,MAX_SETTINGS_IMPORT_BYTES))}?:error("File could not be opened")
-     validateSettingsBackup(json,settingsBackupKeys)
-     val prefs=getSharedPreferences("settings",0)
-     // Merge only values present in the backup. Older or partial backups must
-     // never erase newer settings that they do not know about.
-     val editor=prefs.edit()
-     json.keys().asSequence().filter{it in settingsBackupKeys||it.startsWith("server_settings_")}.forEach{key->
-      val value=json.get(key)
-      when(value){
-       JSONObject.NULL->editor.remove(key)
-       is Boolean->editor.putBoolean(key,value)
-       is Int->editor.putInt(key,value)
-       is Long->editor.putLong(key,value)
-       is Double->editor.putFloat(key,value.toFloat())
-       is String->editor.putString(key,value)
-       is JSONArray->editor.putStringSet(key,(0 until value.length()).map{value.getString(it)}.toSet())
+   val importBackup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    if (uri != null) lifecycleScope.launch(Dispatchers.IO) {
+     var restoredHistoryCount = 0
+     val result = runCatching {
+      val json = contentResolver.openInputStream(uri)?.use { stream ->
+       JSONObject(BoundedTextImport.read(stream, MAX_SETTINGS_IMPORT_BYTES))
+      } ?: error("File could not be opened")
+      validateSettingsBackup(json, settingsBackupKeys)
+      val prefs = getSharedPreferences("settings", 0)
+      // Merge only values present in the backup. Older or partial backups must
+      // never erase newer settings that they do not know about.
+      val editor = prefs.edit()
+      json.keys().asSequence()
+       .filter { it in settingsBackupKeys || it.startsWith("server_settings_") }
+       .forEach { key ->
+        val value = json.get(key)
+        when (value) {
+         JSONObject.NULL -> editor.remove(key)
+         is Boolean -> editor.putBoolean(key, value)
+         is Int -> editor.putInt(key, value)
+         is Long -> editor.putLong(key, value)
+         is Double -> editor.putFloat(key, value.toFloat())
+         is String -> editor.putString(key, value)
+         is JSONArray -> editor.putStringSet(
+          key,
+          (0 until value.length()).map { value.getString(it) }.toSet()
+         )
+        }
+       }
+
+      // SQLite is the canonical conversation store. Restoring only the legacy
+      // SharedPreferences mirror would appear to succeed but remain invisible
+      // after the one-time migration marker has been written.
+      val history = json.optJSONObject("history")
+      if (history != null) {
+       restoredHistoryCount = conversationRepository.restoreTextHistory(
+        history,
+        json.optJSONObject("history_times") ?: JSONObject()
+       )
+      }
+      check(editor.commit()) { "Settings could not be written to storage" }
+      restoredHistoryCount
+     }
+     withContext(Dispatchers.Main) {
+      result.onSuccess { count ->
+       announce(
+        if (count > 0) "Settings restored successfully. $count conversations imported or updated."
+        else "Settings restored successfully"
+       )
+       recreate()
+      }.onFailure { error ->
+       val detail = if (restoredHistoryCount > 0) {
+        "Chat history was imported ($restoredHistoryCount conversations), but the settings could not be fully restored. "
+       } else {
+        "Settings restore failed: "
+       }
+       onPermissionIssue?.invoke(detail + error.message)
       }
      }
-     json.optJSONObject("history")?.let{editor.putString("history",it.toString())}
-     json.optJSONObject("history_times")?.let{editor.putString("history_times",it.toString())}
-     check(editor.commit()){"Settings could not be written to storage"}
-    }.onSuccess{
-     announce("Settings restored successfully")
-     recreate()
-    }.onFailure{onPermissionIssue?.invoke("Settings restore failed: ${it.message}")}
+    }
    }
   var onPromptImported:((String)->Unit)?=null
  private val cameraPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok)launchCamera()else onPermissionIssue?.invoke("Camera access is needed to capture a photo. You can grant it in Lantern app settings.")}
