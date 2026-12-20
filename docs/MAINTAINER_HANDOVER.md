@@ -358,3 +358,52 @@ The maintainer supplied the following references for current and future Lantern 
 - Before a future API 37 target change, specifically audit LAN server connection/discovery permissions and user education, background TTS/audio lifecycle, Bluetooth read-loop termination if applicable, password-field behavior with external keyboards, and large-screen constraints.
 - Lantern's server architecture should remain backend-specific and capability-aware. Do not assume every OpenAI-compatible server supports the same routes, request fields, modalities, embeddings, tools or streaming semantics. Probe conservatively, handle unsupported endpoints explicitly, and preserve the existing backend-specific settings separation.
 - These references have been reviewed at a documentation level on 2026-12-20. No Android target-SDK migration, backend adapter implementation or device test was performed as part of adding them.
+
+## 14. Verification update and three security passes — 2026-12-20
+
+### Compile checkpoint reported by maintainer
+
+- The maintainer reported `BUILD SUCCESSFUL in 13s` after pulling the branch containing the stable prompt-ID migration and malformed-prompt-slot safeguard (source baseline through commit `2a60c8b`; the later `92950c5` commit only added documentation references).
+- This verifies Kotlin/Android compilation and debug APK packaging for that earlier source baseline. It does not verify the three source changes below, nor any runtime, migration, restore, network, or device behavior.
+- Current source changes after that build require a fresh local compile checkpoint.
+
+### Pass 1 — safer settings restore semantics
+
+- Settings restore now merges only keys explicitly present in the imported JSON.
+- It no longer clears every known setting or every server-specific setting before applying the backup. This prevents an older or partial backup from erasing settings introduced later or settings it never contained.
+- An explicit JSON null removes only that named key.
+- This remains the legacy JSON settings/history restore, not the full SQLite/database/attachment ZIP archive.
+
+### Pass 2 — fail-closed history export
+
+- Optional history export no longer silently substitutes an empty object when the stored history or timestamps JSON is malformed.
+- Invalid history entry shapes and malformed turn records now abort the export rather than skipping a turn and producing an apparently successful but incomplete backup.
+- The legacy JSON export deliberately exports text-only history; it does not preserve image/audio attachment payloads and must not be represented as a full conversation archive.
+
+### Pass 3 — inference-server URL validation
+
+- `normalizeServerUrl()` now accepts only HTTP or HTTPS URLs with a valid host and port.
+- URLs containing user-info credentials, query parameters, or fragments are rejected rather than normalized into a different-looking endpoint.
+- Manual connect now announces invalid URL input and stops before saving/connecting. Automatic reconnect rejects invalid URLs and logs the rejection.
+- This is input validation, not transport encryption. The manifest still has `usesCleartextTraffic="true"` because local Ollama/LM Studio/llama.cpp deployments commonly use plain HTTP. Treat HTTP as unencrypted: do not send API keys or prompts over an untrusted network. Prefer HTTPS where the selected server supports it.
+- OkHttp uses its default TLS configuration; no custom trust-all certificate verifier or permissive hostname verifier was found in the inspected MainActivity source. Re-check all networking classes before making a broader TLS-security claim.
+
+### Android 17 networking and audio compatibility work — planned, not implemented
+
+These are deliberate future work items, not completed features:
+
+1. **Local network permission (API 37 target behavior):** audit the Android 17 `ACCESS_LOCAL_NETWORK` runtime permission and its target-SDK gating. Map every Lantern LAN operation: manual connection, saved-server connection, subnet discovery, health checks, reconnect polling, and any network callbacks. Design an accessible permission explanation and denial/revocation recovery. Do not raise target SDK to 37 as part of this audit.
+2. **Background audio restrictions (API 37 target behavior):** map TTS playback, streamed TTS, WAV recording, hands-free voice activation, audio focus, foreground-service use, and lifecycle transitions. Confirm which Android 17 restrictions apply to each operation, and whether any service type/permission or user-visible start requirement changes. Preserve TalkBack and screen-reader operation; do not assume every audio path needs a foreground service.
+3. **Compatibility test matrix:** test permission grant/deny/revoke, LAN reconnect, app background/foreground, screen off, audio interruption, process recreation, and accessibility announcements on Android 16 and Android 17. Verify against current official Android documentation before implementation.
+4. **SDK policy remains unchanged:** `minSdk 26`, `targetSdk 35`, `compileSdk 36`. API 36/37 migration remains deferred until storage and backup work is stable and the platform/toolchain review is complete.
+
+### Current source head and next checkpoint
+
+- Source changes in this three-pass batch were committed in:
+  - `fab9bf0` — preserve settings absent from partial restores.
+  - `d89e802` — fail closed on incomplete history exports.
+  - `998bba3` — validate inference-server URLs before connecting.
+- The full branch head after these changes is `998bba3822b9858f052c2614796861beb711e2f2`.
+- Static refetch checks confirmed the three intended code paths are present. The compare from `92950c5` reports only `MainActivity.kt` changed (42 additions, 9 deletions).
+- **These three changes are not yet compiled or runtime-tested.** Ask the maintainer for a fresh `assembleDebug` checkpoint before proceeding with another source-edit batch.
+- No automated tests were added in this pass. Next, review the new URL validation against IPv4, IPv6, hostnames, optional paths and existing saved-server formats; then add automated tests for URL normalization and settings backup validation before expanding the network security changes.
