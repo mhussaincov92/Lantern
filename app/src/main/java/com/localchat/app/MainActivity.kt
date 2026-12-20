@@ -919,15 +919,29 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      SettingSwitch("Auto-start voice input","Start listening when Lantern opens as the digital assistant",autoStart,{autoStart=it;saveSettings()})
      SettingSwitch("Play subtle audio cues","Cue photo capture, generation start, and completion",audioCues,{audioCues=it;saveSettings()})
     }}
-    LanternScreen.OLLAMA_SETTINGS->{Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-     SettingsHeading("Ollama model memory")
-     Text("Context window")
-     listOf("Auto","8192","16384","32768","65536").forEach{v->RadioButtonRow(v,ollamaContext==v){ollamaContext=v;saveSettings();saveActiveOllamaSettings()}}
-     Text("Keep model loaded")
-     listOf("5m","30m","2h","Always").forEach{v->RadioButtonRow(v,ollamaKeepAlive==v){ollamaKeepAlive=v;saveSettings();saveActiveOllamaSettings()}}
-     Button(onClick={if(ramBusy)return@Button;ramBusy=true;ramInfo="Checking loaded model…";a.lifecycleScope.launch(Dispatchers.IO){val result=runCatching{checkOllamaRam(base,activeApiProtocol())};withContext(Dispatchers.Main){ramBusy=false;ramInfo=result.getOrElse{"RAM info unavailable: ${it.message}"};announce(ramInfo)}}},enabled=!ramBusy,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Check loaded Ollama model RAM and VRAM usage"}){Text(if(ramBusy)"Checking…" else "Check Loaded Model RAM")}
-     if(ramInfo.isNotBlank())Text(ramInfo,Modifier.semantics{liveRegion=LiveRegionMode.Polite})
-    }}
+    LanternScreen.OLLAMA_SETTINGS->OllamaSettingsScreen(
+     padding=padding,
+     contextWindow=ollamaContext,
+     keepAlive=ollamaKeepAlive,
+     ramInfo=ramInfo,
+     ramBusy=ramBusy,
+     onContextWindowChange={ollamaContext=it;saveSettings();saveActiveOllamaSettings()},
+     onKeepAliveChange={ollamaKeepAlive=it;saveSettings();saveActiveOllamaSettings()},
+     onCheckRam={
+      if(!ramBusy){
+       ramBusy=true
+       ramInfo="Checking loaded model…"
+       a.lifecycleScope.launch(Dispatchers.IO){
+        val result=runCatching{checkOllamaRam(base,activeApiProtocol())}
+        withContext(Dispatchers.Main){
+         ramBusy=false
+         ramInfo=result.getOrElse{"RAM info unavailable: "+it.message}
+         announce(ramInfo)
+        }
+       }
+      }
+     }
+    )
     LanternScreen.RAM_SAVER->{Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
      SettingsHeading("RAM Saver & performance")
      SettingSwitch("Ultra-Low-RAM image mode","Limit image dimensions to 512 px instead of 1024 px",ultraLowRam,{ultraLowRam=it;saveSettings()})
@@ -968,6 +982,27 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
  }
 }
 if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null},title={Text("Permission or service needed")},text={Text(permissionIssue!!)},confirmButton={TextButton(onClick={permissionIssue=null;a.openAppSettings()}){Text("Open App Settings")}},dismissButton={TextButton(onClick={permissionIssue=null}){Text("Close")}})
+}
+
+@Composable private fun OllamaSettingsScreen(
+ padding:PaddingValues,
+ contextWindow:String,
+ keepAlive:String,
+ ramInfo:String,
+ ramBusy:Boolean,
+ onContextWindowChange:(String)->Unit,
+ onKeepAliveChange:(String)->Unit,
+ onCheckRam:()->Unit
+){
+ Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+  SettingsHeading("Ollama model memory")
+  Text("Context window")
+  listOf("Auto","8192","16384","32768","65536").forEach{value->RadioButtonRow(value,contextWindow==value){onContextWindowChange(value)}}
+  Text("Keep model loaded")
+  listOf("5m","30m","2h","Always").forEach{value->RadioButtonRow(value,keepAlive==value){onKeepAliveChange(value)}}
+  Button(onClick=onCheckRam,enabled=!ramBusy,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Check loaded Ollama model RAM and VRAM usage"}){Text(if(ramBusy)"Checking…" else "Check Loaded Model RAM")}
+  if(ramInfo.isNotBlank())Text(ramInfo,Modifier.semantics{liveRegion=LiveRegionMode.Polite})
+ }
 }
 
 @Composable private fun SettingsHeading(text:String){Text(text,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(top=12.dp).semantics{contentDescription=text})}
