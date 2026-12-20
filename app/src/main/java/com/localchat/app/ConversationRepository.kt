@@ -42,6 +42,19 @@ internal class ConversationRepository(
         }
     }
 
+    /**
+     * Clear the active conversation only if it still points to the expected ID.
+     * This makes cleanup safe when a newer chat is selected concurrently.
+     */
+    fun clearActiveConversationIfMatches(conversationId: String): Boolean {
+        require(conversationId.isNotBlank()) { "Conversation ID must not be blank" }
+        return database.writableDatabase.delete(
+            "app_state",
+            "key = ? AND value = ?",
+            arrayOf("active_conversation_id", conversationId)
+        ) > 0
+    }
+
     fun saveConversation(conversation: StoredConversation) {
         require(conversation.id.isNotBlank()) { "Conversation ID must not be blank" }
         require(conversation.title.isNotBlank()) { "Conversation title must not be blank" }
