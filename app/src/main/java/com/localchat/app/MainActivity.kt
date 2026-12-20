@@ -941,6 +941,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    var latestTokenCount=0
    var lastCheckpointLength=0
    var finalSpeedTps=0.0
+   var requestFailure:String?=null
 
 
    work=a.lifecycleScope.launch(Dispatchers.IO){
@@ -1047,30 +1048,46 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     }catch(e:CancellationException){
      Log.i("LanternStorage","Generation cancelled; preserving the latest assistant checkpoint")
     }catch(e:IOException){
+     // Defer UI work until after the final SQLite checkpoint. An Activity can
+     // be destroyed while this coroutine is handling the network failure.
      ioDisconnected=true
-     withContext(Dispatchers.Main){if(useStreamingTts)a.stopSpeak();shareAutoRead=false;triggerDisconnect("Server disconnected")}
     }catch(e:Exception){
-     withContext(Dispatchers.Main){if(useStreamingTts)a.stopSpeak();requestError=e.message?:e.toString();shareAutoRead=false;liveStatus="Request failed";announce("Request failed. ${requestError}")}
+     // Do not suspend back to Main before the final checkpoint: lifecycle
+     // cancellation during that dispatch must not skip the durable save.
+     requestFailure=e.message?:e.toString()
     }
 
     val elapsedForSpeed=((System.currentTimeMillis()-(if(firstToken>0)firstToken else started)).coerceAtLeast(1))/1000.0
     finalSpeedTps=if(succeeded)latestTokenCount/elapsedForSpeed else 0.0
-    val finalCheckpoint=runCatching{
-     a.conversationRepository.checkpointAssistantResponse(newTurn.id,latestAssistantText,latestTokenCount,finalSpeedTps)
+    val finalCheckpoint=withContext(NonCancellable + Dispatchers.IO){
+     runCatching{
+      a.conversationRepository.checkpointAssistantResponse(newTurn.id,latestAssistantText,latestTokenCount,finalSpeedTps)
+     }
     }
     if(finalCheckpoint.isFailure){
-     val error=finalCheckpoint.exceptionOrNull()
-     Log.e("LanternStorage","Final assistant checkpoint failed for message ${newTurn.id}",error)
-     withContext(Dispatchers.Main){
-      requestError=requestError?: "The response could not be fully saved."
-      announce("Warning. The latest response could not be fully saved.")
-     }
+     Log.e("LanternStorage","Final assistant checkpoint failed for message ${newTurn.id}",finalCheckpoint.exceptionOrNull())
     }
 
     withContext(Dispatchers.Main){
-     livenessJob?.cancel()
-     livenessJob=null
+     if(ioDisconnected){
+      if(useStreamingTts)a.stopSpeak()
+      shareAutoRead=false
+      triggerDisconnect("Server disconnected")
+     }
      if(!ioDisconnected){
+      if(requestFailure!=null){
+       if(useStreamingTts)a.stopSpeak()
+       requestError=requestFailure
+       shareAutoRead=false
+       liveStatus="Request failed"
+       announce("Request failed. ${requestFailure}")
+      }
+      if(finalCheckpoint.isFailure){
+       requestError=requestError?: "The response could not be fully saved."
+       announce("Warning. The latest response could not be fully saved.")
+      }
+      livenessJob?.cancel()
+      livenessJob=null
       busy=false
       liveSpeed=""
       if(succeeded){
