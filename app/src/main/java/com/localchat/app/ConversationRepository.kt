@@ -499,13 +499,12 @@ internal class ConversationRepository(
         images: List<String>,
         audio: String?
     ) {
+        // Keep only the encoded strings in this list. Decode one attachment at a
+        // time below so a retry with several photos does not retain every decoded
+        // payload in memory while also reading the stored copies.
         val expected = buildList {
-            images.forEach { encoded ->
-                add("image" to android.util.Base64.decode(encoded, android.util.Base64.DEFAULT))
-            }
-            audio?.let { encoded ->
-                add("audio" to android.util.Base64.decode(encoded, android.util.Base64.DEFAULT))
-            }
+            images.forEach { encoded -> add("image" to encoded) }
+            audio?.let { encoded -> add("audio" to encoded) }
         }
 
         db.rawQuery(
@@ -523,7 +522,15 @@ internal class ConversationRepository(
                 check(index < expected.size) {
                     "Checkpoint retry contains unexpected stored attachments"
                 }
-                val (expectedType, expectedBytes) = expected[index]
+                val (expectedType, expectedEncoded) = expected[index]
+                val expectedBytes = try {
+                    android.util.Base64.decode(expectedEncoded, android.util.Base64.DEFAULT)
+                } catch (error: IllegalArgumentException) {
+                    throw IllegalArgumentException(
+                        "Checkpoint retry contains invalid attachment Base64 data",
+                        error
+                    )
+                }
                 val storedType = cursor.getString(0)
                 val storedPosition = cursor.getInt(1)
                 val relativePath = cursor.getString(2)
