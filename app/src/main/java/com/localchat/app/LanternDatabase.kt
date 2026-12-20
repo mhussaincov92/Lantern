@@ -62,7 +62,8 @@ internal class LanternDatabase(context: Context) : SQLiteOpenHelper(
                 message_id TEXT NOT NULL,
                 attachment_type TEXT NOT NULL
                     CHECK (attachment_type IN ('image', 'audio')),
-                relative_path TEXT NOT NULL,
+                relative_path TEXT,
+                legacy_data TEXT,
                 mime_type TEXT NOT NULL,
                 byte_size INTEGER NOT NULL DEFAULT 0,
                 sha256 TEXT,
