@@ -53,6 +53,18 @@ The manifest lists every payload entry except itself and includes its exact unco
 
 Do not store absolute paths, SAF URIs, device-specific paths, passwords, or derived keys. Preserve attachment relative paths only after validating them against the exact managed attachment directory convention.
 
+
+## Implemented ZIP writer boundary
+
+`BackupArchive.write` is the first ZIP layer. It writes a manifest first, followed by the database, settings, and optional attachment payloads. It accepts stream factories rather than byte arrays, so production callers can provide files without loading whole payloads into memory.
+
+- The writer requires exactly one database entry and one settings entry, rejects duplicate names and unknown paths, and accepts attachment paths only when they match the managed UUID filename/extension convention.
+- Payload sources are read once to calculate their exact sizes and SHA-256 digests, then streamed into the ZIP in a second pass. The second pass recomputes both values; if a source changes between passes, export fails and the caller must discard the incomplete output.
+- The manifest records format version, app version, database schema version, creation timestamp, and every payload's name, byte size, and SHA-256 digest. The manifest does not list itself.
+- Current writer limits are 1 MiB for the manifest, 2 GiB per payload entry, 4 GiB total uncompressed payload, and 1,024 attachment entries. These are format implementation limits and must also be enforced by the future reader.
+- The writer finishes and flushes the ZIP but does not close the caller-owned output stream, allowing it to be composed with the encrypted-envelope pipeline.
+- This is not yet a complete archive workflow. There is no ZIP reader, manifest parser/validator, extraction, SQLite snapshot, attachment enumeration, settings snapshot, SAF flow, or restore path. No live data is currently exported by this class.
+
 ## Export protocol
 
 1. Refuse to start while generation, attachment writes, or another restore/backup operation is active. The UI must announce why the action is unavailable.
@@ -77,8 +89,8 @@ Do not store absolute paths, SAF URIs, device-specific paths, passwords, or deri
 
 ## Implementation sequence
 
-1. Add and test the envelope/KDF/authenticated-encryption primitives independently of Android UI.
-2. Add a streaming ZIP writer/reader, strict entry policy, manifest, size limits, and digest verification with JVM tests.
+1. Add and test the envelope/KDF/authenticated-encryption primitives independently of Android UI. **Implemented and locally verified.**
+2. Add a streaming ZIP writer/reader, strict entry policy, manifest, size limits, and digest verification with JVM tests. **Writer and writer tests implemented; reader/restore validation still outstanding.**
 3. Implement a safe SQLite snapshot and isolated database validation, with Robolectric tests covering committed data and attachments.
 4. Implement a staged restore coordinator and crash-recovery journal; test injected failures at every commit boundary.
 5. Integrate SAF export/import, accessible password entry, progress/status announcements, cancellation, and operation guards in the backup screen.
