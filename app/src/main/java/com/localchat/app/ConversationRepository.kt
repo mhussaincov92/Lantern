@@ -1,0 +1,260 @@
+package com.localchat.app
+
+import android.content.ContentValues
+import android.database.sqlite.SQLiteDatabase
+import java.util.UUID
+
+/**
+ * Application-level access to saved conversations.
+ *
+ * This repository is deliberately not connected to the UI yet. Callers should
+ * perform database work off the main thread.
+ */
+internal class ConversationRepository(
+    private val database: LanternDatabase
+) {
+    fun saveConversation(conversation: StoredConversation) {
+        require(conversation.id.isNotBlank()) { "Conversation ID must not be blank" }
+        require(conversation.title.isNotBlank()) { "Conversation title must not be blank" }
+
+        val db = database.writableDatabase
+        db.beginTransaction()
+        try {
+            val existingCreatedAt = db.rawQuery(
+                "SELECT created_at FROM conversations WHERE id = ?",
+                arrayOf(conversation.id)
+            ).use { cursor ->
+                if (cursor.moveToFirst()) cursor.getLong(0) else null
+            }
+
+            val values = ContentValues().apply {
+                put("id", conversation.id)
+                put("title", conversation.title)
+                put("created_at", existingCreatedAt ?: conversation.createdAt)
+                put("updated_at", conversation.updatedAt)
+                put("system_prompt", conversation.systemPrompt)
+                if (conversation.promptPresetId == null) {
+                    putNull("prompt_preset_id")
+                } else {
+                    put("prompt_preset_id", conversation.promptPresetId)
+                }
+            }
+            db.insertWithOnConflict(
+                "conversations",
+                null,
+                values,
+                SQLiteDatabase.CONFLICT_REPLACE
+            )
+
+            // Replacing the message set is atomic with the conversation update.
+            // ON DELETE CASCADE also removes the previous attachment rows.
+            db.delete("messages", "conversation_id = ?", arrayOf(conversation.id))
+
+            conversation.turns.forEachIndexed { position, turn ->
+                val messageId = UUID.randomUUID().toString()
+                val messageValues = ContentValues().apply {
+                    put("id", messageId)
+                    put("conversation_id", conversation.id)
+                    put("position", position)
+                    put("user_text", turn.user)
+                    put("assistant_text", turn.answer)
+                    put("token_count", turn.tokenCount)
+                    put("speed_tps", turn.speedTps)
+                    put("created_at", turn.createdAt)
+                }
+                check(db.insertOrThrow("messages", null, messageValues) != -1L)
+
+                turn.images.forEach { image ->
+                    insertAttachment(
+                        db = db,
+                        messageId = messageId,
+                        type = "image",
+                        data = image,
+                        mimeType = "image/jpeg"
+                    )
+                }
+                turn.audio?.let { audio ->
+                    insertAttachment(
+                        db = db,
+                        messageId = messageId,
+                        type = "audio",
+                        data = audio,
+                        mimeType = "audio/wav"
+                    )
+                }
+            }
+
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun loadConversation(id: String): StoredConversation? {
+        val db = database.readableDatabase
+        val header = db.rawQuery(
+            """
+            SELECT id, title, created_at, updated_at, system_prompt, prompt_preset_id
+            FROM conversations
+            WHERE id = ?
+            """.trimIndent(),
+            arrayOf(id)
+        ).use { cursor ->
+            if (!cursor.moveToFirst()) return null
+            StoredConversationHeader(
+                id = cursor.getString(0),
+                title = cursor.getString(1),
+                createdAt = cursor.getLong(2),
+                updatedAt = cursor.getLong(3),
+                systemPrompt = cursor.getString(4),
+                promptPresetId = cursor.getString(5)
+            )
+        }
+
+        val turns = mutableListOf<StoredTurn>()
+        db.rawQuery(
+            """
+            SELECT id, user_text, assistant_text, token_count, speed_tps, created_at
+            FROM messages
+            WHERE conversation_id = ?
+            ORDER BY position ASC
+            """.trimIndent(),
+            arrayOf(id)
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val messageId = cursor.getString(0)
+                val images = mutableListOf<String>()
+                var audio: String? = null
+                db.rawQuery(
+                    """
+                    SELECT attachment_type, legacy_data
+                    FROM attachments
+                    WHERE message_id = ?
+                    ORDER BY rowid ASC
+                    """.trimIndent(),
+                    arrayOf(messageId)
+                ).use { attachmentCursor ->
+                    while (attachmentCursor.moveToNext()) {
+                        val data = attachmentCursor.getString(1) ?: continue
+                        when (attachmentCursor.getString(0)) {
+                            "image" -> images.add(data)
+                            "audio" -> audio = data
+                        }
+                    }
+                }
+                turns.add(
+                    StoredTurn(
+                        user = cursor.getString(1),
+                        answer = cursor.getString(2),
+                        tokenCount = cursor.getInt(3),
+                        speedTps = cursor.getDouble(4),
+                        images = images,
+                        audio = audio,
+                        createdAt = cursor.getLong(5)
+                    )
+                )
+            }
+        }
+
+        return StoredConversation(
+            id = header.id,
+            title = header.title,
+            createdAt = header.createdAt,
+            updatedAt = header.updatedAt,
+            systemPrompt = header.systemPrompt,
+            promptPresetId = header.promptPresetId,
+            turns = turns
+        )
+    }
+
+    fun listConversations(): List<StoredConversationSummary> {
+        val result = mutableListOf<StoredConversationSummary>()
+        database.readableDatabase.rawQuery(
+            """
+            SELECT c.id, c.title, c.created_at, c.updated_at, COUNT(m.id)
+            FROM conversations c
+            LEFT JOIN messages m ON m.conversation_id = c.id
+            GROUP BY c.id
+            ORDER BY c.updated_at DESC, c.created_at DESC, c.id ASC
+            """.trimIndent(),
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result.add(
+                    StoredConversationSummary(
+                        id = cursor.getString(0),
+                        title = cursor.getString(1),
+                        createdAt = cursor.getLong(2),
+                        updatedAt = cursor.getLong(3),
+                        turnCount = cursor.getInt(4)
+                    )
+                )
+            }
+        }
+        return result
+    }
+
+    fun deleteConversation(id: String): Boolean {
+        return database.writableDatabase.delete(
+            "conversations",
+            "id = ?",
+            arrayOf(id)
+        ) > 0
+    }
+
+    private fun insertAttachment(
+        db: SQLiteDatabase,
+        messageId: String,
+        type: String,
+        data: String,
+        mimeType: String
+    ) {
+        val values = ContentValues().apply {
+            put("id", UUID.randomUUID().toString())
+            put("message_id", messageId)
+            put("attachment_type", type)
+            putNull("relative_path")
+            put("legacy_data", data)
+            put("mime_type", mimeType)
+            put("byte_size", data.length.toLong())
+        }
+        check(db.insertOrThrow("attachments", null, values) != -1L)
+    }
+
+    private data class StoredConversationHeader(
+        val id: String,
+        val title: String,
+        val createdAt: Long,
+        val updatedAt: Long,
+        val systemPrompt: String,
+        val promptPresetId: String?
+    )
+}
+
+internal data class StoredConversation(
+    val id: String,
+    val title: String,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val systemPrompt: String = "",
+    val promptPresetId: String? = null,
+    val turns: List<StoredTurn>
+)
+
+internal data class StoredTurn(
+    val user: String,
+    val answer: String = "",
+    val tokenCount: Int = 0,
+    val speedTps: Double = 0.0,
+    val images: List<String> = emptyList(),
+    val audio: String? = null,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+internal data class StoredConversationSummary(
+    val id: String,
+    val title: String,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val turnCount: Int
+)
