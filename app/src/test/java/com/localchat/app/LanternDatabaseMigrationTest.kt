@@ -76,6 +76,22 @@ class LanternDatabaseMigrationTest {
             db.rawQuery("PRAGMA foreign_key_check", null).use { cursor -> cursor.count }
         )
 
+        // Version 1 had no table CHECK constraint; the v1→v2 migration must
+        // install triggers that preserve the exactly-one-storage-location rule.
+        val invalidStorage = ContentValues().apply {
+            put("id", "invalid-storage")
+            put("message_id", "message-1")
+            put("attachment_type", "image")
+            put("position", 2)
+            putNull("relative_path")
+            putNull("legacy_data")
+            put("mime_type", "image/jpeg")
+            put("byte_size", 0)
+        }
+        assertNotNull(runCatching {
+            db.insertOrThrow("attachments", null, invalidStorage)
+        }.exceptionOrNull())
+
         db.delete("messages", "id = ?", arrayOf("message-1"))
         assertEquals(
             0,
@@ -196,8 +212,6 @@ class LanternDatabaseMigrationTest {
                     mime_type TEXT NOT NULL,
                     byte_size INTEGER NOT NULL DEFAULT 0,
                     sha256 TEXT,
-                    CHECK ((relative_path IS NOT NULL AND legacy_data IS NULL) OR
-                           (relative_path IS NULL AND legacy_data IS NOT NULL)),
                     FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE
                 )
                 """.trimIndent()
