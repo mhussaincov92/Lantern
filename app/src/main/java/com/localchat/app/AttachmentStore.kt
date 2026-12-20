@@ -119,6 +119,37 @@ internal class AttachmentStore(context: Context) {
         return !file.exists() || file.delete()
     }
 
+    /**
+     * Remove only files created by this store that are not referenced by committed
+     * attachment rows. Call while holding a SQLite write transaction so an in-flight
+     * attachment write cannot be mistaken for an orphan.
+     */
+    fun cleanupUnreferencedFiles(referencedPaths: Set<String>): Int {
+        if (!root.exists()) return 0
+        val files = root.listFiles()
+            ?: throw IllegalStateException("Could not list the private attachment directory")
+        val canonicalRoot = root.canonicalFile
+        var deleted = 0
+        for (file in files) {
+            if (!file.isFile || file.canonicalFile.parentFile != canonicalRoot) continue
+            val isTemporary = file.name.endsWith(".tmp")
+            val storedName = if (isTemporary) file.name.removeSuffix(".tmp") else file.name
+            val extension = storedName.substringAfterLast('.', "")
+            if (extension !in setOf("jpg", "png", "webp", "wav", "mp3", "m4a", "img", "audio")) continue
+            val id = storedName.substringBeforeLast('.', "")
+            if (runCatching { UUID.fromString(id) }.isFailure) continue
+
+            val relativePath = "$ATTACHMENT_DIRECTORY/${file.name}"
+            if (isTemporary || relativePath !in referencedPaths) {
+                check(file.delete()) {
+                    "Could not remove orphaned attachment file: ${file.name}"
+                }
+                deleted++
+            }
+        }
+        return deleted
+    }
+
     private fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256")
             .digest(bytes)
