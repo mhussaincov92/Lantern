@@ -942,3 +942,11 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - No production conversation storage behavior or SQLite schema changed. No changes were made to the Python `lantern-kb` repository.
 
 - Follow-up review in commit `c86a60c` moved cumulative uncompressed-size enforcement into the first-pass hashing loop. Oversized multi-entry archives now fail as soon as the running total crosses 4 GiB instead of hashing every remaining source first.
+
+
+### Backup archive test runner correction — 2026-12-20
+
+- The maintainer's first local run of the ZIP writer tests reported four failures in `BackupArchiveTest`: manifest/payload creation, managed attachment inclusion, source-change detection, and caller-owned output-stream lifetime. The separate compileSdk 36 / AGP 8.7.3 message was a warning, not the test failure.
+- Inspection showed `BackupArchive.toJson()` uses Android's `org.json` framework classes. Unlike the existing Robolectric-backed persistence tests, `BackupArchiveTest` was a plain local JVM JUnit test, so Android's mockable framework methods were unavailable and raised runtime exceptions. The source-change assertion consequently observed the setup exception rather than its expected `IllegalStateException`.
+- Added `@RunWith(RobolectricTestRunner::class)` to `BackupArchiveTest` in commit `27cd44a5178788761b7250bdbc4ff9a5db49722b`, matching the existing project test convention. Production ZIP writer code was not changed and no assertions were weakened.
+- The fix is committed and the test file was re-fetched from the feature branch. **The corrected ZIP tests remain unverified until the maintainer reruns** `testDebugUnitTest assembleDebug`. Do not claim they pass until that run succeeds.
