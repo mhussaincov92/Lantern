@@ -561,7 +561,7 @@ internal class ConversationRepository(
     }
 
     /**
-     * Merge text-only conversations from a settings backup into the canonical SQLite store.
+     * Merge conversation history from a settings backup into the canonical SQLite store.
      * A stable backup key makes repeated restores update the same imported conversation.
      * Existing conversations not present in the backup are left untouched.
      */
