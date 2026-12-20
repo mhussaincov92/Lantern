@@ -729,6 +729,8 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    if(speaking)a.stopSpeak()
    if(input.isBlank()&&images.isEmpty()&&attachedAudio==null)return
    a.ensureNotificationPermissionIfNeeded()
+   // A user-initiated turn supersedes any startup/history restore still in flight.
+   activeConversationSelection++
 
    val prompt=input.trim()
    val attached=images.toList()
@@ -942,7 +944,12 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
        Log.i("LanternStorage","Restored active conversation id=${conversation.id} turns=${conversation.turns.size}")
       }else{
        Log.w("LanternStorage","Active conversation id was not found: $activeId")
-       if(activeConversationSelection==initialSelection)activeConversationId=null
+       if(activeConversationSelection==initialSelection){
+        activeConversationId=null
+        withContext(Dispatchers.IO){
+         a.conversationRepository.clearActiveConversationIfMatches(activeId)
+        }
+       }
       }
      }.onFailure{error->
       Log.e("LanternStorage","Could not restore active conversation; legacy in-memory state was retained",error)
