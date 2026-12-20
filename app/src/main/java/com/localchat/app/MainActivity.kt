@@ -86,7 +86,7 @@ private val settingsBackupKeys=setOf("url","model","key","saved_servers","auto_s
 
 class MainActivity:ComponentActivity(){
  var onImage:((String)->Unit)?=null;var onImages:((List<String>)->Unit)?=null;var onImageBatchState:((Boolean,Int)->Unit)?=null;var onQuickImage:((String)->Unit)?=null;var onQuickImages:((List<String>)->Unit)?=null;var quickPrompt:String?=null;var onSpeakingState:((Boolean)->Unit)?=null;var onTtsFinished:(()->Unit)?=null;var onTextFile:((String)->Unit)?=null;var onAudioClip:((String,Int)->Unit)?=null;var onAudioRecordingState:((Boolean)->Unit)?=null;var onHandsFreeVoice:((String)->Unit)?=null;var onTtsError:(()->Unit)?=null;var onPermissionIssue:((String)->Unit)?=null;var initialText:String?=null;var initialImage:Uri?=null;var initialImages:List<Uri> = emptyList();var isIncomingShare=false;var exportText=""
- private lateinit var tts:TextToSpeech;var isTtsReady=false;private var ttsGeneration=0;private var activeVoiceName:String?=null;private var queuedSpeech:String?=null;private val ttsQueue=ArrayDeque<String>();private var isQueueActive=false;private var streamSessionOpen=false;private var utteranceSequence=0L;private var speechRateValue=1f;private val toneGenerator by lazy{ToneGenerator(AudioManager.STREAM_NOTIFICATION,45)}
+ private lateinit var tts:TextToSpeech;var isTtsReady=false;private var ttsGeneration=0;private var activeVoiceName:String?=null;private var queuedSpeech:String?=null;private val ttsQueue=ArrayDeque<String>();private var isQueueActive=false;private var streamSessionOpen=false;private var utteranceSequence=0L;private var activeUtteranceId:String?=null;private var speechRateValue=1f;private val toneGenerator by lazy{ToneGenerator(AudioManager.STREAM_NOTIFICATION,45)}
  var includeHistoryInBackup=false
  private val imageDecodePermit=Semaphore(1)
  var activeStreamingCall:Call?=null
@@ -140,7 +140,7 @@ class MainActivity:ComponentActivity(){
     availableTtsEngines=runCatching{val engines=tts.engines.distinctBy{it.name};val labels=engines.groupingBy{it.label?.takeIf(String::isNotBlank)?:it.name}.eachCount();engines.map{engine->val label=engine.label?.takeIf(String::isNotBlank)?:engine.name;engine.name to if((labels[label]?:0)>1)"$label (${engine.name.substringAfterLast('.')})" else label}}.getOrDefault(emptyList())
     availableTtsVoices=runCatching{tts.voices.orEmpty().sortedWith(compareBy<Voice>{it.locale.displayName}.thenBy{it.name}).map{val extra=if(it.locale.country.equals("GB",ignoreCase=true))" UK" else "";TtsVoiceOption(it.name,"${it.locale.displayName} · ${it.name}","${it.locale.displayName} ${it.locale.toLanguageTag()}$extra ${it.name}")}}.getOrDefault(emptyList())
     isTtsReady=true;ttsInitializationError=false
-    tts.setOnUtteranceProgressListener(object:UtteranceProgressListener(){override fun onStart(id:String?){runOnUiThread{onSpeakingState?.invoke(true)}};override fun onDone(id:String?){runOnUiThread{isQueueActive=false;pumpTtsQueue()}};override fun onError(id:String?){runOnUiThread{ttsQueue.clear();isQueueActive=false;streamSessionOpen=false;onSpeakingState?.invoke(false);onTtsError?.invoke()}}})
+    tts.setOnUtteranceProgressListener(object:UtteranceProgressListener(){override fun onStart(id:String?){runOnUiThread{if(id==activeUtteranceId)onSpeakingState?.invoke(true)}};override fun onDone(id:String?){runOnUiThread{if(id==activeUtteranceId){activeUtteranceId=null;isQueueActive=false;pumpTtsQueue()}}};override fun onError(id:String?){runOnUiThread{if(id==activeUtteranceId){activeUtteranceId=null;ttsQueue.clear();isQueueActive=false;streamSessionOpen=false;onSpeakingState?.invoke(false);onTtsError?.invoke()}}};override fun onStop(id:String?,interrupted:Boolean){runOnUiThread{if(id==activeUtteranceId){activeUtteranceId=null;ttsQueue.clear();isQueueActive=false;streamSessionOpen=false;onSpeakingState?.invoke(false)}}}})
     runOnUiThread{onTtsCatalogChanged?.invoke();queuedSpeech?.also{queuedSpeech=null;speakReady(it)};if(ttsQueue.isNotEmpty()&&!isQueueActive)pumpTtsQueue()}
    }else{isTtsReady=false;ttsInitializationError=true;queuedSpeech=null;runOnUiThread{onSpeakingState?.invoke(false);onTtsError?.invoke();onTtsCatalogChanged?.invoke()}}
   }
@@ -341,10 +341,11 @@ class MainActivity:ComponentActivity(){
   isQueueActive=true
   onSpeakingState?.invoke(true)
   val id="lantern-tts-${++utteranceSequence}"
+  activeUtteranceId=id
   val result=tts.speak(next,TextToSpeech.QUEUE_FLUSH,Bundle(),id)
-  if(result==TextToSpeech.ERROR){ttsQueue.clear();isQueueActive=false;streamSessionOpen=false;onSpeakingState?.invoke(false);onTtsError?.invoke()}
+  if(result==TextToSpeech.ERROR){activeUtteranceId=null;ttsQueue.clear();isQueueActive=false;streamSessionOpen=false;onSpeakingState?.invoke(false);onTtsError?.invoke()}
  }
- fun stopSpeak(){queuedSpeech=null;ttsQueue.clear();isQueueActive=false;streamSessionOpen=false;if(::tts.isInitialized)tts.stop();onSpeakingState?.invoke(false)}
+ fun stopSpeak(){queuedSpeech=null;ttsQueue.clear();isQueueActive=false;streamSessionOpen=false;activeUtteranceId=null;if(::tts.isInitialized)tts.stop();onSpeakingState?.invoke(false)}
  fun speechRate(rate:Float){speechRateValue=rate;if(isTtsReady)tts.setSpeechRate(rate)}
   fun cancelHandsFreePending(){handsFreeJob?.cancel();handsFreeJob=null}
  fun announce(message:String){window.decorView.announceForAccessibility(message)}
