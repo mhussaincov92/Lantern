@@ -77,8 +77,9 @@ import okhttp3.MediaType.Companion.toMediaType
 import java.util.concurrent.TimeUnit
 
 private data class ModelOption(val id:String,val isDownloaded:Boolean=true)
-private data class SavedServer(val name:String,val base:String,val key:String="",val backend:String="",val isCustomName:Boolean=false)
-private data class Server(val name:String,val base:String,val models:List<ModelOption>)
+private data class SavedServer(val name:String,val base:String,val key:String="",val backend:String="",val isCustomName:Boolean=false,val apiProtocol:String="")
+private data class Server(val name:String,val base:String,val models:List<ModelOption>,val apiProtocol:String)
+private data class FetchedModels(val models:List<ModelOption>,val apiProtocol:String)
 private data class Turn(val user:String,val answer:String="",val image:String?=null,val tokenCount:Int=0,val speedTps:Double=0.0,val images:List<String> = image?.let(::listOf) ?: emptyList(),val audio:String?=null)
 data class TtsVoiceOption(val name:String,val label:String,val searchText:String=label)
 private val settingsBackupKeys=setOf("url","model","key","saved_servers","auto_start","auto_read","speech_rate","system_prompt","trim_context","omit_images","ultra_low_ram","show_speed","speak_speed","show_ocr","keep_awake","audio_cues","camera_countdown","camera_haptics","volume_shutter","single_image_openai","selected_prompt","system_prompts","tts_engine","tts_voice","guided_focus_cues","focus_lock_haptic","focus_lock_speech","auto_torch_low_light","handsfree_loop","quick_chat","volume_down_voice","ollama_num_ctx","ollama_keep_alive","strip_think_tts","no_think_mode","stream_tts","combine_tts_screens")
@@ -436,16 +437,7 @@ private fun serverDedupeKey(raw:String):String{
 
 private fun detectBackendType(base:String):String="API server"
 
-private fun isNativeOllamaApi(base:String,key:String=""):Boolean{
- var c:HttpURLConnection?=null
- return try{
-  c=URL(base.trimEnd('/')+"/api/tags").openConnection() as HttpURLConnection
-  c.connectTimeout=1500;c.readTimeout=1500
-  if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
-  if(c.responseCode !in 200..299)return false
-  runCatching{JSONObject(c.inputStream.bufferedReader().use{it.readText()}).optJSONArray("models")!=null}.getOrDefault(false)
- }catch(_:Exception){false}finally{runCatching{c?.disconnect()}}
-}
+
 
 private fun defaultServerName(base:String,backend:String=detectBackendType(base)):String{
  val norm=normalizeServerUrl(base)
@@ -466,7 +458,8 @@ private fun loadSavedServers(prefs:android.content.SharedPreferences):List<Saved
     val backend=o.optString("backend").ifBlank{detectBackendType(b)}
     val isCustom=o.optBoolean("custom",false)
     val name=o.optString("name").ifBlank{defaultServerName(b,backend)}
-    SavedServer(name=name,base=b,key=o.optString("key"),backend=backend,isCustomName=isCustom)
+    val legacyProtocol=when(backend.lowercase(Locale.ROOT)){"ollama api"->"ollama";"openai-compatible api"->"openai";else->""}
+    SavedServer(name=name,base=b,key=o.optString("key"),backend=backend,isCustomName=isCustom,apiProtocol=o.optString("api_protocol").ifBlank{legacyProtocol})
    }
   }
  }
@@ -477,12 +470,12 @@ private fun loadSavedServers(prefs:android.content.SharedPreferences):List<Saved
 private fun saveSavedServers(prefs:android.content.SharedPreferences,list:List<SavedServer>){
  val arr=JSONArray()
  list.forEach{s->
-  arr.put(JSONObject().put("name",s.name).put("base",s.base).put("key",s.key).put("backend",s.backend).put("custom",s.isCustomName))
+  arr.put(JSONObject().put("name",s.name).put("base",s.base).put("key",s.key).put("backend",s.backend).put("custom",s.isCustomName).put("api_protocol",s.apiProtocol))
  }
  prefs.edit().putString("saved_servers",arr.toString()).apply()
 }
 
-private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,backend:String=detectBackendType(base)):List<SavedServer>{
+private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,backend:String=detectBackendType(base),apiProtocol:String=""):List<SavedServer>{
  val norm=normalizeServerUrl(base)
  if(norm.isBlank())return list
  val dedupe=serverDedupeKey(norm)
@@ -493,11 +486,12 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    base=norm,
    key=key.ifBlank{existing.key},
    backend=backend,
+   apiProtocol=apiProtocol.ifBlank{existing.apiProtocol},
    name=if(existing.isCustomName&&existing.name.isNotBlank())existing.name else defaultServerName(norm,backend)
   )
   list.toMutableList().apply{set(existingIndex,updated)}
  }else{
-  listOf(SavedServer(name=defaultServerName(norm,backend),base=norm,key=key,backend=backend,isCustomName=false))+list
+  listOf(SavedServer(name=defaultServerName(norm,backend),base=norm,key=key,backend=backend,isCustomName=false,apiProtocol=apiProtocol))+list
  }
 }
 
@@ -515,22 +509,24 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
  fun announce(text:String){a.announce(text)}
   fun saveSettings(){prefs.edit().putString("url",base).putString("model",model).putString("key",key).putBoolean("auto_start",autoStart).putBoolean("auto_read",autoRead).putFloat("speech_rate",speechRate).putString("system_prompt",systemPrompt).putBoolean("trim_context",trimContext).putBoolean("omit_images",omitImages).putBoolean("ultra_low_ram",ultraLowRam).putBoolean("show_speed",showSpeed).putBoolean("speak_speed",speakSpeed).putBoolean("show_ocr",showOcr).putBoolean("keep_awake",keepAwake).putBoolean("audio_cues",audioCues).putInt("camera_countdown",cameraCountdown).putBoolean("camera_haptics",cameraHaptics).putBoolean("volume_shutter",volumeShutter).putBoolean("single_image_openai",singleImageOpenAi).putBoolean("guided_focus_cues",focusCues).putBoolean("focus_lock_haptic",focusHaptic).putBoolean("focus_lock_speech",focusSpeech).putBoolean("auto_torch_low_light",autoTorch).putBoolean("handsfree_loop",handsfreeLoop).putBoolean("quick_chat",quickChat).putBoolean("volume_down_voice",volumeDownVoice).putString("ollama_num_ctx",ollamaContext).putString("ollama_keep_alive",ollamaKeepAlive).putString("selected_prompt",selectedPrompt).putBoolean("strip_think_tts",stripThinkFromTts).putBoolean("no_think_mode",noThinkMode).putBoolean("stream_tts",streamTts).putBoolean("combine_tts_screens",combineTtsScreens).apply()}
   fun saveHistory(){if(turns.isEmpty())return;val title=turns.first().user.lineSequence().first().take(48).ifBlank{"New chat"};val arr=JSONArray();turns.forEach{t->val attached=t.images.ifEmpty{t.image?.let(::listOf).orEmpty()};val userLabel=buildString{append(t.user);if(omitImages&&attached.isNotEmpty())append(" [Photo attached]");if(t.audio!=null)append(" [Audio attached]")};val item=JSONObject().put("user",userLabel).put("answer",t.answer).put("tokens",t.tokenCount).put("speed",t.speedTps);if(!omitImages)item.put("images",JSONArray(attached));arr.put(item)};val history=runCatching{JSONObject(prefs.getString("history","{}"))}.getOrDefault(JSONObject());val times=runCatching{JSONObject(prefs.getString("history_times","{}"))}.getOrDefault(JSONObject());history.put(title,arr);times.put(title,System.currentTimeMillis());prefs.edit().putString("history",history.toString()).putString("history_times",times.toString()).putString("current_chat",arr.toString()).apply()}
+ fun activeApiProtocol():String=savedServers.firstOrNull{serverDedupeKey(it.base)==serverDedupeKey(base)}?.apiProtocol.orEmpty()
  fun activeServerDisplayName():String{
   val dedupe=serverDedupeKey(base)
   return savedServers.firstOrNull{serverDedupeKey(it.base)==dedupe}?.name?:detectBackendType(base)
  }
- fun connectAndLoadModels(targetUrl:String=base,targetKey:String=key,navigateOnSuccess:Boolean=false,fromScreen:LanternScreen=screen){
+ fun connectAndLoadModels(targetUrl:String=base,targetKey:String=key,navigateOnSuccess:Boolean=false,fromScreen:LanternScreen=screen,knownProtocol:String=""){
   val norm=normalizeServerUrl(targetUrl).ifBlank{targetUrl.trim().trimEnd('/')}
   base=norm;key=targetKey;saveSettings()
   testing=true
   a.lifecycleScope.launch(Dispatchers.IO){
-   val result=runCatching{fetchModels(norm,targetKey)}
+   val protocolHint=knownProtocol.ifBlank{savedServers.firstOrNull{serverDedupeKey(it.base)==serverDedupeKey(norm)}?.apiProtocol.orEmpty()}
+   val result=runCatching{fetchModels(norm,targetKey,protocolHint)}
    withContext(Dispatchers.Main){
     testing=false
     result.onSuccess{fetched->
-     models=fetched
-     val protocolLabel=if(isNativeOllamaApi(norm,targetKey))"Ollama API" else "OpenAI-compatible API"
-      val updatedSaved=upsertSavedServer(savedServers,norm,targetKey,protocolLabel)
+     models=fetched.models
+     val protocolLabel=if(fetched.apiProtocol=="ollama")"Ollama API" else "OpenAI-compatible API"
+      val updatedSaved=upsertSavedServer(savedServers,norm,targetKey,protocolLabel,fetched.apiProtocol)
      savedServers=updatedSaved
      saveSavedServers(prefs,updatedSaved)
      val ready=fetched.filter{it.isDownloaded}
@@ -566,25 +562,26 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   if(shouldAnnounce)announce(message)
   reconnectTrigger++
  }
- suspend fun handleReconnected(newBase:String){
+ suspend fun handleReconnected(newBase:String,detectedProtocol:String=""){
   val norm=normalizeServerUrl(newBase).ifBlank{newBase}
   val oldDedupe=serverDedupeKey(base)
   val newDedupe=serverDedupeKey(norm)
-  val fetched=runCatching{fetchModels(norm,key)}.getOrNull()
+  val protocolHint=detectedProtocol.ifBlank{savedServers.firstOrNull{serverDedupeKey(it.base)==newDedupe}?.apiProtocol?:savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}?.apiProtocol.orEmpty()}
+  val fetched=runCatching{fetchModels(norm,key,protocolHint)}.getOrNull()
   withContext(Dispatchers.Main){
    if(norm!=base&&oldDedupe!=newDedupe){
     val oldEntry=savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}
-    val backend=if(isNativeOllamaApi(norm,key))"Ollama API" else "OpenAI-compatible API"
+    val backend=if(fetched?.apiProtocol=="ollama"||detectedProtocol=="ollama")"Ollama API" else "OpenAI-compatible API"
     val migrated=if(oldEntry!=null){
      val updatedName=if(oldEntry.isCustomName&&oldEntry.name.isNotBlank())oldEntry.name else defaultServerName(norm,backend)
-     savedServers.filterNot{serverDedupeKey(it.base)==newDedupe}.map{if(serverDedupeKey(it.base)==oldDedupe)it.copy(base=norm,backend=backend,name=updatedName) else it}
-    }else upsertSavedServer(savedServers,norm,key,backend)
+     savedServers.filterNot{serverDedupeKey(it.base)==newDedupe}.map{if(serverDedupeKey(it.base)==oldDedupe)it.copy(base=norm,backend=backend,apiProtocol=fetched?.apiProtocol?:detectedProtocol.ifBlank{it.apiProtocol},name=updatedName) else it}
+    }else upsertSavedServer(savedServers,norm,key,backend,fetched?.apiProtocol?:detectedProtocol)
     savedServers=migrated;saveSavedServers(prefs,migrated)
    }
    base=norm
    if(fetched!=null){
-    models=fetched
-    val ready=fetched.filter{it.isDownloaded}
+    models=fetched.models
+    val ready=fetched.models.filter{it.isDownloaded}
     if(model.isBlank()||ready.none{it.id==model}){model=ready.firstOrNull()?.id?:""}
    }
    saveSettings()
@@ -616,7 +613,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      found.forEach{s->
       val dedupe=serverDedupeKey(s.base)
       if(updated.any{serverDedupeKey(it.base)==dedupe}){
-       updated=upsertSavedServer(updated,s.base,"",s.name)
+       updated=upsertSavedServer(updated,s.base,"",s.name,s.apiProtocol)
       }
      }
      if(updated!=savedServers){savedServers=updated;saveSavedServers(prefs,updated)}
@@ -627,7 +624,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   }
  }
  fun useServer(server:Server){
-  connectAndLoadModels(server.base,key,navigateOnSuccess=true,fromScreen=LanternScreen.SERVER_SETUP)
+  connectAndLoadModels(server.base,key,navigateOnSuccess=true,fromScreen=LanternScreen.SERVER_SETUP,knownProtocol=server.apiProtocol)
  }
  fun send(){
    if(busy){livenessJob?.cancel();livenessJob=null;a.cancelHandsFreePending();a.stopSpeak();conn?.cancel();a.activeStreamingCall?.cancel();work?.cancel();busy=false;liveStatus="Generation stopped";LanternForegroundService.sync(a,false,false);return};if(imageBatchCount>0){announce("Please wait. Photos are still being prepared.");return};if(recordingAudio){a.stopWavRecording();return};Log.i("LanternPhotoFlow","send imageCount=${images.size} audioPresent=${attachedAudio!=null} textPresent=${input.isNotBlank()}");if(speaking)a.stopSpeak();if(input.isBlank()&&images.isEmpty()&&attachedAudio==null)return
@@ -644,7 +641,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     while(isActive&&busy){
      delay(5000)
      if(!busy)break
-     val alive=checkServerLiveness(base,key)
+     val alive=checkServerLiveness(base,key,activeApiProtocol())
      if(alive){
       consecutiveFailures=0
       if(firstToken==0L&&System.currentTimeMillis()-started>=15_000L){
@@ -659,7 +656,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      }
     }
    }
-  work=a.lifecycleScope.launch(Dispatchers.IO){var succeeded=false;var ioDisconnected=false;try{chat(base,model,key,turns,systemPrompt,trimContext,noThinkMode,singleImageOpenAi,ollamaContext,ollamaKeepAlive,{call->conn=call;a.activeStreamingCall=call},{piece->withContext(Dispatchers.Main){if(firstToken==0L)firstToken=System.currentTimeMillis();val last=turns.last();val newAnswer=last.answer+piece;val count=estimateTokens(newAnswer);turns=turns.dropLast(1)+last.copy(answer=newAnswer,tokenCount=count);val parsed=parseThink(newAnswer);if(parsed.isThinking&&!announcedThinking){announcedThinking=true;liveStatus="Thinking…";announce("Thinking…")}else if(!parsed.isThinking&&parsed.visibleText.isNotBlank()){liveStatus="Generating…";if(useStreamingTts){while(true){val pending=parsed.visibleText.substring(spokenVisibleOffset.coerceAtMost(parsed.visibleText.length));val boundary=findSentenceBoundary(pending);if(boundary<0)break;val sentence=pending.substring(0,boundary+1).trim();spokenVisibleOffset+=boundary+1;if(sentence.isNotBlank())a.enqueueStreamingSentence(sentence)}}};val secs=((System.currentTimeMillis()-started).coerceAtLeast(1))/1000.0;liveSpeed=if(showSpeed)"${"%.1f".format(count/secs)} estimated tokens per second" else ""}});succeeded=true}catch(e:CancellationException){}catch(e:IOException){ioDisconnected=true;withContext(Dispatchers.Main){if(useStreamingTts)a.stopSpeak();shareAutoRead=false;triggerDisconnect("Server disconnected")}}catch(e:Exception){withContext(Dispatchers.Main){if(useStreamingTts)a.stopSpeak();requestError=e.message?:e.toString();shareAutoRead=false;liveStatus="Request failed";announce("Request failed. ${requestError}")}}
+  work=a.lifecycleScope.launch(Dispatchers.IO){var succeeded=false;var ioDisconnected=false;try{chat(base,model,key,activeApiProtocol(),turns,systemPrompt,trimContext,noThinkMode,singleImageOpenAi,ollamaContext,ollamaKeepAlive,{call->conn=call;a.activeStreamingCall=call},{piece->withContext(Dispatchers.Main){if(firstToken==0L)firstToken=System.currentTimeMillis();val last=turns.last();val newAnswer=last.answer+piece;val count=estimateTokens(newAnswer);turns=turns.dropLast(1)+last.copy(answer=newAnswer,tokenCount=count);val parsed=parseThink(newAnswer);if(parsed.isThinking&&!announcedThinking){announcedThinking=true;liveStatus="Thinking…";announce("Thinking…")}else if(!parsed.isThinking&&parsed.visibleText.isNotBlank()){liveStatus="Generating…";if(useStreamingTts){while(true){val pending=parsed.visibleText.substring(spokenVisibleOffset.coerceAtMost(parsed.visibleText.length));val boundary=findSentenceBoundary(pending);if(boundary<0)break;val sentence=pending.substring(0,boundary+1).trim();spokenVisibleOffset+=boundary+1;if(sentence.isNotBlank())a.enqueueStreamingSentence(sentence)}}};val secs=((System.currentTimeMillis()-started).coerceAtLeast(1))/1000.0;liveSpeed=if(showSpeed)"${"%.1f".format(count/secs)} estimated tokens per second" else ""}});succeeded=true}catch(e:CancellationException){}catch(e:IOException){ioDisconnected=true;withContext(Dispatchers.Main){if(useStreamingTts)a.stopSpeak();shareAutoRead=false;triggerDisconnect("Server disconnected")}}catch(e:Exception){withContext(Dispatchers.Main){if(useStreamingTts)a.stopSpeak();requestError=e.message?:e.toString();shareAutoRead=false;liveStatus="Request failed";announce("Request failed. ${requestError}")}}
    withContext(Dispatchers.Main){livenessJob?.cancel();livenessJob=null;if(!ioDisconnected){busy=false;liveSpeed="";if(succeeded){disconnected=false;connectionBanner="";val last=turns.lastOrNull();if(last!=null){val elapsed=((System.currentTimeMillis()-(if(firstToken>0)firstToken else started)).coerceAtLeast(1))/1000.0;turns=turns.dropLast(1)+last.copy(speedTps=last.tokenCount/elapsed)};liveStatus="Response complete";if(audioCues)a.playCue("done");saveHistory();val completed=turns.lastOrNull();if(useStreamingTts){shareAutoRead=false;if(completed!=null){val finalVisible=if(stripThinkFromTts)parseThink(completed.answer).visibleText else completed.answer;val tail=if(spokenVisibleOffset<finalVisible.length)finalVisible.substring(spokenVisibleOffset).trim() else "";if(tail.isNotBlank())a.enqueueStreamingSentence(tail);if(speakSpeed)a.enqueueStreamingSentence("${completed.tokenCount} estimated tokens, ${"%.1f".format(completed.speedTps)} tokens per second.")};a.finishStreamingSpeech()}else{announce("Response complete");if(autoRead||shareAutoRead){shareAutoRead=false;completed?.answer?.takeIf{it.isNotBlank()}?.let{a.speak(spokenReply(completed,speakSpeed,stripThinkFromTts))}}}}else if(useStreamingTts){a.stopSpeak()};LanternForegroundService.sync(a,false,speaking)}}
   }
  }
@@ -674,7 +671,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     var lastSubnetScanAt=0L
     val port=runCatching{URI(normalizeServerUrl(base)).port}.getOrDefault(-1).let{if(it>0)it else 11434}
     while(isActive&&disconnected&&wifiConnected){
-     if(checkServerLiveness(base,key)){
+     if(checkServerLiveness(base,key,activeApiProtocol())){
       handleReconnected(base)
       break
      }
@@ -684,7 +681,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
       val found=discoverSinglePort(ctx,port).firstOrNull()
       lastSubnetScanAt=System.currentTimeMillis()
       if(found!=null){
-       handleReconnected(found.base)
+       handleReconnected(found.base,found.apiProtocol)
        break
       }
      }
@@ -902,7 +899,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      listOf("Auto","8192","16384","32768","65536").forEach{v->RadioButtonRow(v,ollamaContext==v){ollamaContext=v;saveSettings()}}
      Text("Keep model loaded")
      listOf("5m","30m","2h","Always").forEach{v->RadioButtonRow(v,ollamaKeepAlive==v){ollamaKeepAlive=v;saveSettings()}}
-     Button(onClick={if(ramBusy)return@Button;ramBusy=true;ramInfo="Checking loaded model…";a.lifecycleScope.launch(Dispatchers.IO){val result=runCatching{checkOllamaRam(base)};withContext(Dispatchers.Main){ramBusy=false;ramInfo=result.getOrElse{"RAM info unavailable: ${it.message}"};announce(ramInfo)}}},enabled=!ramBusy,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Check loaded Ollama model RAM and VRAM usage"}){Text(if(ramBusy)"Checking…" else "Check Loaded Model RAM")}
+     Button(onClick={if(ramBusy)return@Button;ramBusy=true;ramInfo="Checking loaded model…";a.lifecycleScope.launch(Dispatchers.IO){val result=runCatching{checkOllamaRam(base,activeApiProtocol())};withContext(Dispatchers.Main){ramBusy=false;ramInfo=result.getOrElse{"RAM info unavailable: ${it.message}"};announce(ramInfo)}}},enabled=!ramBusy,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Check loaded Ollama model RAM and VRAM usage"}){Text(if(ramBusy)"Checking…" else "Check Loaded Model RAM")}
      if(ramInfo.isNotBlank())Text(ramInfo,Modifier.semantics{liveRegion=LiveRegionMode.Polite})
     }}
     LanternScreen.RAM_SAVER->{Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
@@ -991,10 +988,9 @@ private fun isWifiCurrentlyConnected(context:Context):Boolean{
  val caps=cm.getNetworkCapabilities(net)?:return false
  return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
 }
-private suspend fun checkServerLiveness(base:String,key:String):Boolean=withContext(Dispatchers.IO){
- if(base.isBlank())return@withContext false
- val ollama=isNativeOllamaApi(base,key)
- val endpoint=base.trimEnd('/')+if(ollama)"/api/tags" else "/v1/models"
+private suspend fun checkServerLiveness(base:String,key:String,apiProtocol:String):Boolean=withContext(Dispatchers.IO){
+ if(base.isBlank()||apiProtocol.isBlank())return@withContext false
+ val endpoint=base.trimEnd('/')+if(apiProtocol=="ollama")"/api/tags" else "/v1/models"
  var c:HttpURLConnection?=null
  try{
   c=URL(endpoint).openConnection() as HttpURLConnection
@@ -1016,20 +1012,19 @@ private suspend fun discoverSinglePort(context:Context,port:Int):List<Server> = 
  (1..254).map{host->async{semaphore.withPermit{probe("http://$prefix$host:$port")}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}
 }
 private suspend fun discover(context:Context):List<Server> = withContext(Dispatchers.IO){val wifi=context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager;val ip=runCatching{wifi.connectionInfo.ipAddress}.getOrDefault(0);if(ip==0)return@withContext emptyList();val prefix="${ip and 255}.${ip shr 8 and 255}.${ip shr 16 and 255}.";val semaphore=Semaphore(48);val ports=listOf(11434,5272,5001,8080,8000,5000,1234);(1..254).flatMap{host->ports.map{port->async{semaphore.withPermit{probe("http://$prefix$host:$port")}}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}}
-private suspend fun probe(base:String):Server?=withContext(Dispatchers.IO){
+private suspend fun probe(base:String,key:String=""):Server?=withContext(Dispatchers.IO){
  val norm=normalizeServerUrl(base)
- val native=readModelEndpoint(norm,"/api/tags","models")
- val openAi=readModelEndpoint(norm,"/v1/models","data")
- if(native==null&&openAi==null)return@withContext null
- val useNative=native!=null
- val models=native?:openAi!!
- Server(if(useNative)"Ollama API" else "OpenAI-compatible API",norm,models)
+ val native=readModelEndpoint(norm,"/api/tags","models",key)
+ if(native!=null)return@withContext Server("Ollama API",norm,native,"ollama")
+ val openAi=readModelEndpoint(norm,"/v1/models","data",key)?:return@withContext null
+ Server("OpenAI-compatible API",norm,openAi,"openai")
 }
-private fun readModelEndpoint(base:String,path:String,arrayKey:String):List<ModelOption>?{
+private fun readModelEndpoint(base:String,path:String,arrayKey:String,key:String=""):List<ModelOption>?{
  var c:HttpURLConnection?=null
  return try{
   c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection
   c.connectTimeout=700;c.readTimeout=700
+  if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
   if(c.responseCode !in 200..299)return null
   val json=JSONObject(c.inputStream.bufferedReader().use{it.readText()})
   val arr=json.optJSONArray(arrayKey)?:return null
@@ -1072,36 +1067,44 @@ private fun fetchLoadedModelIds(base:String,key:String):Pair<Boolean,Set<String>
   c.disconnect()
  }
 }
-private suspend fun fetchModels(base:String,key:String):List<ModelOption> = withContext(Dispatchers.IO){
- val ollama=isNativeOllamaApi(base,key)
- val endpoint=base.trimEnd('/')+if(ollama)"/api/tags" else "/v1/models"
- val c=URL(endpoint).openConnection() as HttpURLConnection
+private suspend fun fetchModels(base:String,key:String,knownProtocol:String=""):FetchedModels = withContext(Dispatchers.IO){
+ val known=knownProtocol.takeIf{it=="ollama"||it=="openai"}
+ val discovered=if(known==null)probe(base,key) else null
+ val protocol=known?:discovered?.apiProtocol?:throw IllegalStateException("Server did not expose a supported Ollama or OpenAI-compatible API.")
+ val endpoint=base.trimEnd('/')+if(protocol=="ollama")"/api/tags" else "/v1/models"
+ val c=if(discovered!=null)null else URL(endpoint).openConnection() as HttpURLConnection
  try{
-  c.connectTimeout=5000;c.readTimeout=5000
-  if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
-  val code=c.responseCode
-  val payload=(if(code in 200..299)c.inputStream else c.errorStream)?.bufferedReader()?.use{it.readText()}.orEmpty()
-  if(code !in 200..299)throw IllegalStateException("HTTP $code: ${serverMessage(payload)}")
-  val j=JSONObject(payload)
-  val arr=j.optJSONArray(if(ollama)"models" else "data")?:JSONArray()
-  if(ollama){
-   return@withContext (0 until arr.length()).mapNotNull{i->arr.optJSONObject(i)?.let{o->(o.optString("name").takeIf{it.isNotBlank()}?:o.optString("id").takeIf{it.isNotBlank()})?.let{ModelOption(it,true)}}}
+  val payload=if(discovered!=null)"" else {
+   c!!.connectTimeout=5000;c.readTimeout=5000
+   if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
+   val code=c.responseCode
+   val body=(if(code in 200..299)c.inputStream else c.errorStream)?.bufferedReader()?.use{it.readText()}.orEmpty()
+   if(code !in 200..299)throw IllegalStateException("HTTP $code: ${serverMessage(body)}")
+   body
   }
-  if(arr.length()==0)return@withContext emptyList()
-  val (hasLoadedEndpoint,loadedIds)=fetchLoadedModelIds(base,key)
+  val j=if(discovered==null)JSONObject(payload) else JSONObject()
+  val arr=if(discovered!=null)JSONArray() else j.optJSONArray(if(protocol=="ollama")"models" else "data")?:JSONArray()
+  if(protocol=="ollama"){
+   val found=discovered?.models?: (0 until arr.length()).mapNotNull{i->arr.optJSONObject(i)?.let{o->(o.optString("name").takeIf{it.isNotBlank()}?:o.optString("id").takeIf{it.isNotBlank()})?.let{ModelOption(it,true)}}}
+   return@withContext FetchedModels(found,protocol)
+  }
+  if(discovered!=null&&discovered.models.isEmpty())return@withContext FetchedModels(emptyList(),protocol)
+  if(arr.length()==0&&discovered==null)return@withContext FetchedModels(emptyList(),protocol)
+  val (hasLoadedEndpoint,loadedIds)=if(discovered!=null)false to emptySet() else fetchLoadedModelIds(base,key)
   val objects=(0 until arr.length()).mapNotNull{arr.optJSONObject(it)}
   val hasExplicitCacheMetadata=objects.any{o->o.has("cached")||o.has("loaded")||o.has("downloaded")||o.has("is_loaded")||o.has("is_downloaded")}
-  objects.mapNotNull{o->
+  val fetched=if(discovered!=null)discovered.models else objects.mapNotNull{o->
    val id=o.optString("id").takeIf{it.isNotBlank()}?:o.optString("name").takeIf{it.isNotBlank()}?:return@mapNotNull null
    val itemFlag=o.optBoolean("cached",false)||o.optBoolean("loaded",false)||o.optBoolean("downloaded",false)||o.optBoolean("is_loaded",false)||o.optBoolean("is_downloaded",false)
    val isDownloaded=if(hasLoadedEndpoint)(id in loadedIds||itemFlag) else if(hasExplicitCacheMetadata)itemFlag else true
    ModelOption(id,isDownloaded)
   }
- }finally{c.disconnect()}
+  FetchedModels(fetched,protocol)
+ }finally{c?.disconnect()}
 }
 private fun serverMessage(body:String):String=runCatching{val j=JSONObject(body);j.optJSONObject("error")?.optString("message")?.takeIf{it.isNotBlank()}?:j.optString("error").takeIf{it.isNotBlank()}?:body}.getOrDefault(body).ifBlank{"No error message returned by server."}
-private suspend fun checkOllamaRam(base:String):String=withContext(Dispatchers.IO){
- require(isNativeOllamaApi(base)){"This check is available for servers exposing the native Ollama API."}
+private suspend fun checkOllamaRam(base:String,apiProtocol:String):String=withContext(Dispatchers.IO){
+ require(apiProtocol=="ollama"){"This check is available for servers exposing the native Ollama API."}
  val c=URL(base.trimEnd('/')+"/api/ps").openConnection() as HttpURLConnection
  try {
   c.connectTimeout=5000;c.readTimeout=5000
@@ -1118,8 +1121,8 @@ private suspend fun checkOllamaRam(base:String):String=withContext(Dispatchers.I
   lines.joinToString("\n")
  } finally { c.disconnect() }
 }
-private suspend fun chat(base:String,model:String,key:String,history:List<Turn>,systemPrompt:String,trimContext:Boolean,noThinkMode:Boolean,singleImageOpenAi:Boolean,ollamaContext:String,ollamaKeepAlive:String,onConnect:(Call)->Unit,onToken:suspend(String)->Unit){
- val context=if(trimContext)history.takeLast(10)else history;val ollama=isNativeOllamaApi(base,key);val hasAudio=context.any{!it.audio.isNullOrBlank()};val useNativeOllama=ollama&&!hasAudio;val effectiveSystem=if(noThinkMode&&systemPrompt.isNotBlank())"$systemPrompt\n/no_think" else systemPrompt;val messages=JSONArray().put(JSONObject().put("role","system").put("content",effectiveSystem))
+private suspend fun chat(base:String,model:String,key:String,apiProtocol:String,history:List<Turn>,systemPrompt:String,trimContext:Boolean,noThinkMode:Boolean,singleImageOpenAi:Boolean,ollamaContext:String,ollamaKeepAlive:String,onConnect:(Call)->Unit,onToken:suspend(String)->Unit){
+ val context=if(trimContext)history.takeLast(10)else history;val ollama=apiProtocol=="ollama";val hasAudio=context.any{!it.audio.isNullOrBlank()};val useNativeOllama=ollama&&!hasAudio;val effectiveSystem=if(noThinkMode&&systemPrompt.isNotBlank())"$systemPrompt\n/no_think" else systemPrompt;val messages=JSONArray().put(JSONObject().put("role","system").put("content",effectiveSystem))
  var totalSentImages=0
  val lastImageTurnIdx=context.indexOfLast{it.images.isNotEmpty()||!it.image.isNullOrBlank()}
  context.forEachIndexed{idx,turn->
