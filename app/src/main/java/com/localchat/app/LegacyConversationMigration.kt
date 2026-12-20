@@ -248,16 +248,29 @@ internal object LegacyConversationMigration {
     }
 
     private fun legacyImages(turn: JSONObject): List<String> {
-        val images = turn.optJSONArray("images")
-        if (images != null) {
-            return (0 until images.length()).mapNotNull { index ->
-                images.optString(index).takeIf { it.isNotBlank() && it != "null" }
+        val imagesValue = turn.opt("images")
+        if (imagesValue != null && imagesValue !== JSONObject.NULL) {
+            require(imagesValue is JSONArray) {
+                "Legacy image attachments must be stored as an array"
+            }
+            return (0 until imagesValue.length()).map { index ->
+                val value = imagesValue.opt(index)
+                require(value is String && value.isNotBlank() && value != "null") {
+                    "Legacy image attachment $index is missing or invalid"
+                }
+                value
             }
         }
-        return turn.optString("image")
-            .takeIf { it.isNotBlank() && it != "null" }
-            ?.let(::listOf)
-            .orEmpty()
+
+        return when (val imageValue = turn.opt("image")) {
+            null, JSONObject.NULL -> emptyList()
+            is String -> if (imageValue.isBlank() || imageValue == "null") {
+                emptyList()
+            } else {
+                listOf(imageValue)
+            }
+            else -> throw IllegalStateException("Legacy image attachment is not text data")
+        }
     }
 
 
