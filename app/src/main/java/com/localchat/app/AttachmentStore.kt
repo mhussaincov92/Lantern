@@ -2,6 +2,8 @@ package com.localchat.app
 
 import android.content.Context
 import android.util.Base64
+import android.util.Base64InputStream
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
@@ -26,21 +28,6 @@ internal class AttachmentStore(context: Context) {
     fun storeBase64(type: String, encoded: String, mimeType: String): StoredAttachmentFile {
         require(type == "image" || type == "audio") { "Unsupported attachment type" }
         require(mimeType.isNotBlank()) { "Attachment MIME type must not be blank" }
-        val bytes = try {
-            Base64.decode(encoded, Base64.DEFAULT)
-        } catch (error: IllegalArgumentException) {
-            throw IllegalArgumentException("Attachment contains invalid Base64 data", error)
-        }
-        return storeBytes(type, bytes, mimeType)
-    }
-
-    fun storeBytes(type: String, bytes: ByteArray, mimeType: String): StoredAttachmentFile {
-        require(type == "image" || type == "audio") { "Unsupported attachment type" }
-        require(bytes.isNotEmpty()) { "Attachment payload must not be empty" }
-        require(mimeType.isNotBlank()) { "Attachment MIME type must not be blank" }
-        // Calculate integrity metadata before creating any filesystem state. If digest
-        // calculation fails, there is no newly-created file for the caller to recover.
-        val checksum = sha256(bytes)
         val extension = when (mimeType.lowercase()) {
             "image/jpeg" -> "jpg"
             "image/png" -> "png"
@@ -51,13 +38,21 @@ internal class AttachmentStore(context: Context) {
             else -> if (type == "image") "img" else "audio"
         }
         val name = "${UUID.randomUUID()}.$extension"
-        AttachmentFileWriter(root).write(name, bytes)
+        val encodedBytes = encoded.toByteArray(Charsets.US_ASCII)
+        val metadata = try {
+            AttachmentFileWriter(root).write(
+                name,
+                Base64InputStream(ByteArrayInputStream(encodedBytes), Base64.DEFAULT)
+            )
+        } catch (error: IllegalArgumentException) {
+            throw IllegalArgumentException("Attachment contains invalid or empty Base64 data", error)
+        }
 
         return StoredAttachmentFile(
             relativePath = "$ATTACHMENT_DIRECTORY/$name",
             mimeType = mimeType,
-            byteSize = bytes.size.toLong(),
-            sha256 = checksum
+            byteSize = metadata.byteSize,
+            sha256 = metadata.sha256
         )
     }
 
