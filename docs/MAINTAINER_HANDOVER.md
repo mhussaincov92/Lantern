@@ -472,3 +472,30 @@ git pull
 - This prevents a later settings/server selection change from causing an in-flight request to use a different endpoint or credentials from the endpoint being monitored, and avoids reading Compose-backed mutable state from the IO coroutine for these request arguments.
 - This change has only been source-reviewed/refetched; it has not been locally compiled or runtime-tested yet.
 - Commit: `895fb41` — snapshot server configuration for each chat turn.
+
+
+## 16. Unit-test/build checkpoint and prompt metadata snapshot correction — 2026-12-20
+
+### Maintainer verification
+
+- The maintainer ran the combined `testDebugUnitTest assembleDebug` checkpoint and reported:
+  - `BUILD SUCCESSFUL in 20s`
+  - `43 actionable tasks: 10 executed`
+- Treat the current seven `ServerUrlValidatorTest` JVM tests and debug APK build as passing for the source baseline that existed immediately before the prompt-metadata snapshot correction below.
+- This is a local unit-test/build checkpoint only. It does not establish device/runtime/network/migration/restore behavior.
+
+### Follow-up correction to the immutable request snapshot
+
+- Review of the send coroutine found that the server/model/key/protocol/backend/system-prompt/generation options were captured before background work, but the persistence path still read the live Compose-backed `systemPrompt` and `selectedPrompt` values later.
+- Added a main-thread `requestPromptPresetId` snapshot alongside `requestSystemPrompt`.
+- Both the legacy-turn preservation save and the new user-turn SQLite checkpoint now persist `requestSystemPrompt` and `requestPromptPresetId`, matching the configuration captured for the in-flight request.
+- This avoids a prompt or preset selection changed after Send from being written as the metadata for the already-started turn.
+- Commit: `ae81c9c` — use immutable prompt metadata for chat persistence.
+- This correction has been statically checked against the exact source after editing, but it has **not** yet been included in the maintainer's successful build/test run. Request a fresh `testDebugUnitTest assembleDebug` checkpoint after the next source batch.
+
+### Current continuation priorities
+
+1. Review cancellation/liveness interactions around the initial SQLite checkpoint and ensure a cancelled or failed checkpoint cannot start an HTTP request.
+2. Review idempotent retry behavior in `checkpointNewTurn`, especially whether a pre-existing message ID is validated against its attachment metadata as well as conversation, position and user text.
+3. Continue auditing settings-backup validation against the exact SharedPreferences key/type schema; keep it separate from full ZIP archive implementation.
+4. Keep attachment cleanup conservative: remove only files proven unreferenced by committed database state.
