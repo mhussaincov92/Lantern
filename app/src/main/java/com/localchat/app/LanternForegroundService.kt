@@ -115,7 +115,7 @@ class LanternForegroundService : Service() {
                 }
             }
             if (wakeLock?.isHeld != true) {
-                wakeLock?.acquire(30 * 60 * 1000L)
+                wakeLock?.acquire()
             }
         }
         runCatching {
