@@ -662,3 +662,13 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - Writer tests now cover multi-chunk payload persistence plus computed byte size/checksum, empty-stream rejection, write failure cleanup, rename failure cleanup, and cleanup-failure recovery behavior.
 - Commits: `ac62b9f` (stream writer), `5854916` (stream Base64 decoding), `e2d04a8` (stream-writer tests).
 - Exact committed source was refetched and checked for the stream path, fsync, metadata, and test cases. Local JVM tests/debug APK build are still required. No device-level memory profiling or Android Base64 runtime test has been performed.
+
+
+### Streaming attachment storage build checkpoint — 2026-12-20
+
+- Maintainer pulled the streaming attachment-storage changes and ran the agreed local build workflow.
+- Reported result: `BUILD SUCCESSFUL in 10s`; `43 actionable tasks: 8 executed`.
+- This verifies the combined `testDebugUnitTest assembleDebug` run for the streaming writer, Base64InputStream integration, and writer tests on the current branch baseline.
+- The test suite/build passed locally. No APK installation, Android device/runtime Base64 decoding test, or memory profiling was performed.
+- Android's actual `Base64InputStream` behavior with the app's real payloads (including whitespace and malformed input) remains a runtime/instrumentation verification item.
+- No arbitrary attachment-size cap was added. The stream path removes the extra full decoded-payload byte array, while the original Base64 string and ASCII input representation still exist during decoding.
