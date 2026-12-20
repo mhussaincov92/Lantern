@@ -1,11 +1,11 @@
 package com.localchat.app
 
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
 import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
