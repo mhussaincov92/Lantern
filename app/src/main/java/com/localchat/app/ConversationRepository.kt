@@ -2,6 +2,7 @@ package com.localchat.app
 
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
+import android.util.Log
 import java.util.UUID
 
 /**
@@ -529,22 +530,9 @@ internal class ConversationRepository(
 
     fun deleteConversation(id: String): Boolean {
         val db = database.writableDatabase
-        val paths = mutableListOf<String>()
         var deleted = false
         db.beginTransaction()
         try {
-            db.rawQuery(
-                """
-                SELECT a.relative_path
-                FROM attachments a
-                INNER JOIN messages m ON m.id = a.message_id
-                WHERE m.conversation_id = ? AND a.relative_path IS NOT NULL
-                """.trimIndent(),
-                arrayOf(id)
-            ).use { cursor ->
-                while (cursor.moveToNext()) paths.add(cursor.getString(0))
-            }
-
             deleted = db.delete("conversations", "id = ?", arrayOf(id)) > 0
             if (deleted) {
                 // Clear only a pointer to this conversation; never disturb a newer selection.
@@ -559,8 +547,15 @@ internal class ConversationRepository(
             db.endTransaction()
         }
 
-        // Files are removed only after the database transaction commits.
-        if (deleted) paths.forEach { path -> runCatching { attachmentStore.delete(path) } }
+        // Reconcile against every remaining attachment row before deleting files.
+        // A payload path may be shared by another conversation, so deleting the
+        // paths formerly owned by this conversation directly could break that one.
+        if (deleted) {
+            runCatching { cleanupUnreferencedAttachments() }
+                .onFailure {
+                    Log.e("LanternStorage", "Could not clean up attachments after conversation deletion", it)
+                }
+        }
         return deleted
     }
 
