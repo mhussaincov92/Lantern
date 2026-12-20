@@ -644,6 +644,9 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     }else upsertSavedServer(savedServers,norm,key,backend,fetched.apiProtocol,fetched.serverType)
     savedServers=migrated;saveSavedServers(prefs,migrated)
    }
+   val refreshedBackend=when(fetched.serverType){"ollama"->"Ollama API";"lm_studio"->"LM Studio";else->"OpenAI-compatible API"}
+   savedServers=upsertSavedServer(savedServers,norm,key,refreshedBackend,fetched.apiProtocol,fetched.serverType)
+   saveSavedServers(prefs,savedServers)
    base=norm
    models=fetched.models
    val ready=fetched.models.filter{it.isDownloaded}
