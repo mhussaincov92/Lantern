@@ -106,7 +106,7 @@ internal object BackupCrypto {
             DataInputStream(encryptedInput).readFully(header)
 
             val parsed = ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN)
-            val magic = ByteArray(MAGIC.size).also(parsed::get)
+            val magic = ByteArray(MAGIC.size).also { parsed.get(it) }
             if (!magic.contentEquals(MAGIC)) {
                 throw IllegalArgumentException("This is not a Lantern encrypted backup")
             }
@@ -118,8 +118,8 @@ internal object BackupCrypto {
             if (iterations !in MIN_ITERATIONS..MAX_ITERATIONS) {
                 throw IllegalArgumentException("Lantern backup uses an unsupported key-derivation work factor")
             }
-            val salt = ByteArray(SALT_BYTES).also(parsed::get)
-            val nonce = ByteArray(NONCE_BYTES).also(parsed::get)
+            val salt = ByteArray(SALT_BYTES).also { parsed.get(it) }
+            val nonce = ByteArray(NONCE_BYTES).also { parsed.get(it) }
 
             val cipher = newCipher(Cipher.DECRYPT_MODE, password, salt, nonce, iterations)
             cipher.updateAAD(header)
