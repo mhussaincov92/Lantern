@@ -1,0 +1,92 @@
+# Lantern full backup and restore design
+
+> Status: design baseline; implementation has not started.
+> Scope: Android repository `mhussaincov92/Lantern`, branch `fix/server-discovery-protocol`.
+> This document describes the full encrypted archive. It does not change or replace the existing JSON settings import/export format.
+
+## Goals and invariants
+
+A full backup must be a portable, password-protected snapshot of Lantern's durable user data. A restore must not damage the currently installed data unless the complete incoming backup has been authenticated, validated, and is ready to commit.
+
+The archive covers:
+
+- The canonical SQLite conversation database (`lantern.db`), including conversation/message rows, prompt snapshots/references, attachment metadata, and durable app state.
+- Every app-private attachment payload referenced by the database, preserving its relative path.
+- The recognized Lantern SharedPreferences settings, including saved servers, API keys, server-specific settings, TTS/accessibility preferences, and prompt preset data.
+- A versioned manifest describing the archive format, app/schema compatibility, entry names, byte lengths, and SHA-256 digests.
+
+It does not include cache files, transient camera images, generated APKs, model weights, the Python LanternKB database, or unrelated app-private files.
+
+## Existing compatibility
+
+- Keep the existing JSON settings export/import working. It remains a separate, human-readable settings-transfer format with its existing 10 MiB limit and optional text-only conversation history.
+- The JSON format does not become the full backup format and must not be silently reinterpreted as one.
+- Current prompt presets are stored in SharedPreferences as JSON objects with stable UUID IDs, titles, text, and imported/read-only state. The selected preset is stored by ID; `loadSelectedPromptId` also migrates legacy positional selections. Preserve this representation in the first full-backup version rather than combining backup work with a prompt-storage migration.
+- SQLite is the canonical conversation store. Attachment files are app-private under `filesDir/attachments`; database rows carry relative paths, MIME types, sizes, and SHA-256 values. Older rows may contain legacy inline Base64 payloads; those remain inside the database snapshot and must continue to load.
+- Settings and SQLite are currently separate persistence resources. Existing JSON restore can report a partial restore if SQLite history import succeeds and the subsequent preferences commit fails. The full archive restore must provide a stronger staged/recovery protocol.
+
+## Container format and cryptography
+
+Use a versioned encrypted envelope around a ZIP payload:
+
+1. The envelope begins with a fixed magic value and explicit format version.
+2. It records the KDF identifier, KDF work parameters, a fresh random salt, and a fresh random AES-GCM nonce.
+3. The ZIP bytes are encrypted with AES-256-GCM. The header (including version and KDF parameters) is authenticated as associated data.
+4. Derive the key from the user-supplied backup password using PBKDF2-HMAC-SHA256 with a versioned, security-reviewed work factor. Never store the password or derived key in preferences, logs, filenames, or the archive.
+5. Use a cryptographically secure random generator for every salt and nonce. Never reuse a nonce with a key.
+6. Authentication failure, including a wrong password or modified ciphertext/header, must fail closed before restore is attempted.
+
+SHA-256 entry digests and byte counts in the manifest detect missing, truncated, substituted, or corrupted ZIP entries. AES-GCM provides archive authenticity; a plain checksum alone is not an authenticity mechanism.
+
+The KDF work factor and envelope constants must be centralized and versioned, not duplicated as unexplained literals. Password UX must explain that a forgotten password cannot be recovered. Do not silently fall back to an unencrypted archive.
+
+## ZIP contents
+
+Use fixed, allow-listed entry names. The initial layout is:
+
+- `manifest.json`
+- `database/lantern.db`
+- `attachments/<managed-relative-path>`
+- `settings/settings.json`
+
+The manifest lists every payload entry except itself and includes its exact uncompressed byte count and SHA-256 digest. It also identifies the backup format version, database schema version, app version, and creation timestamp.
+
+Do not store absolute paths, SAF URIs, device-specific paths, passwords, or derived keys. Preserve attachment relative paths only after validating them against the exact managed attachment directory convention.
+
+## Export protocol
+
+1. Refuse to start while generation, attachment writes, or another restore/backup operation is active. The UI must announce why the action is unavailable.
+2. Coordinate a quiescent SQLite snapshot. Do not copy a live database blindly: first establish the actual journal/WAL behavior and a safe snapshot mechanism for the supported Android SQLite versions. Preserve all committed rows.
+3. Read the settings and prompt-preset values as one consistent preferences snapshot. Include only recognized Lantern settings and valid server-specific keys; do not dump arbitrary preferences.
+4. Enumerate attachment rows from the same database snapshot. For every file-backed attachment, require that the file exists and matches its recorded size and SHA-256 before adding it. Never silently skip missing/corrupt payloads. Legacy inline payloads remain in the database.
+5. Stream ZIP entries and their hashes/sizes without loading the entire archive or all attachments into memory.
+6. Encrypt the completed ZIP stream using the versioned authenticated envelope and write to the user-selected SAF output stream.
+7. Report success only after all output writes and close/finalization succeed. On cancellation or failure, report failure and do not claim a usable backup.
+
+## Restore protocol
+
+1. Refuse to start while generation or another backup/restore operation is active. Explain that the backup password is required.
+2. Decrypt and authenticate into a private staging location. A failed GCM authentication must never reach the live-data replacement stage.
+3. Enforce strict limits before and during extraction: maximum encrypted input size, entry count, per-entry expanded size, total expanded size, path depth/length, and compression ratio. Reject duplicate names, unknown entries, absolute paths, traversal segments, backslashes where disallowed, symlinks, and entries outside the allow-list. Defend against ZIP bombs and zip-slip.
+4. Verify every manifest-listed entry's exact byte count and SHA-256 digest. Reject missing, extra, duplicate, or mismatched entries.
+5. Open the staged database independently. Require the expected schema/version or a supported explicit migration path; run `PRAGMA integrity_check` and `PRAGMA foreign_key_check`. Validate attachment metadata paths and verify every referenced file against its recorded size and digest. Reject dangling or unsafe references.
+6. Validate the staged settings JSON against the recognized key/type schema before touching live preferences. Ensure prompt preset JSON and selected preset ID are internally consistent; retain stable preset IDs and imported/read-only flags.
+7. Prepare a recoverable commit: retain the current database, attachment directory, and preferences snapshot until all replacement steps have succeeded. Use an app-private restore journal/marker so process death between filesystem and preferences operations can be detected and rolled back or safely resumed on next startup.
+8. Only after staging and validation succeed, quiesce storage access and commit the database, attachment payloads, and settings as one recoverable operation. Never delete the previous data until the new state is verified and the recovery marker is safely cleared.
+9. Reopen storage, reload settings/UI state, and report the exact result. Any failure must restore the previous state or leave a clearly detectable recovery state; never report a successful full restore after a partial commit.
+
+## Implementation sequence
+
+1. Add and test the envelope/KDF/authenticated-encryption primitives independently of Android UI.
+2. Add a streaming ZIP writer/reader, strict entry policy, manifest, size limits, and digest verification with JVM tests.
+3. Implement a safe SQLite snapshot and isolated database validation, with Robolectric tests covering committed data and attachments.
+4. Implement a staged restore coordinator and crash-recovery journal; test injected failures at every commit boundary.
+5. Integrate SAF export/import, accessible password entry, progress/status announcements, cancellation, and operation guards in the backup screen.
+6. Preserve and regression-test the existing JSON settings/history import/export paths.
+
+## Explicit non-goals
+
+- Do not modify the Python `lantern-kb` repository from this workstream.
+- Do not add inbound proxy authentication or change Lantern's server API-key behavior here.
+- Do not merge draft PR #1.
+- Do not change the existing SQLite schema or migrate prompt presets to SQLite merely to implement the first full backup.
