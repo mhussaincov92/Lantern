@@ -119,11 +119,12 @@ A process death between file creation and SQLite commit can leave an orphan file
 - `checkpointAssistantResponse(...)` updates the assistant text, token count, speed and conversation timestamp without replacing the message or attachments.
 - `getAppState(...)` / `setAppState(...)` persist small state values.
 
-The targeted checkpoint methods are now integrated into the live `MainActivity.send()` path in commit `6a4b637` (compile checkpoint pending):
+The targeted checkpoint methods are now integrated into the live `MainActivity.send()` path in commits `a5168bc`, `6a4b637`, and `00b493b` (compile checkpoint pending):
 - The send path snapshots the existing turns and stable new-turn ID before launching background work.
 - If an active SQLite ID is missing but legacy in-memory turns exist, those earlier turns are first seeded into a new SQLite conversation rather than discarded.
 - The user message and attachments are checkpointed before the HTTP request starts.
 - The checkpoint transaction writes `active_conversation_id` in the same SQLite transaction as the user message, preventing a committed turn from being left without its active-chat pointer.
+- The send path waits for any pending asynchronous New Chat pointer reset before committing the next message, preventing a late reset from erasing the new active pointer.
 - Streaming assistant text is checkpointed after each additional 1,024 characters, and a final checkpoint is attempted after success, cancellation, or request failure.
 - SQLite/file work runs from the IO coroutine; Compose state updates remain on Main.
 - Legacy preference history writes are deliberately retained until the new live path has been compiled and verified.
