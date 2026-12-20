@@ -722,14 +722,44 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
  fun send(){
    if(!busy&&activeServerType()=="lm_studio"&&models.none{it.id==model&&it.isDownloaded}){announce("The selected LM Studio model is not loaded. Open LM Studio Model Settings and load it before chatting.");return}
    if(!busy&&models.none{it.id==model&&it.isDownloaded}){announce("No available model is selected. Connect to a server and select an available model before chatting.");return}
-   if(busy){livenessJob?.cancel();livenessJob=null;a.cancelHandsFreePending();a.stopSpeak();conn?.cancel();a.activeStreamingCall?.cancel();work?.cancel();busy=false;liveStatus="Generation stopped";LanternForegroundService.sync(a,false,false);return};if(imageBatchCount>0){announce("Please wait. Photos are still being prepared.");return};if(recordingAudio){a.stopWavRecording();return};Log.i("LanternPhotoFlow","send imageCount=${images.size} audioPresent=${attachedAudio!=null} textPresent=${input.isNotBlank()}");if(speaking)a.stopSpeak();if(input.isBlank()&&images.isEmpty()&&attachedAudio==null)return
+   if(busy){livenessJob?.cancel();livenessJob=null;a.cancelHandsFreePending();a.stopSpeak();conn?.cancel();a.activeStreamingCall?.cancel();work?.cancel();busy=false;liveStatus="Generation stopped";LanternForegroundService.sync(a,false,false);return}
+   if(imageBatchCount>0){announce("Please wait. Photos are still being prepared.");return}
+   if(recordingAudio){a.stopWavRecording();return}
+   Log.i("LanternPhotoFlow","send imageCount=${images.size} audioPresent=${attachedAudio!=null} textPresent=${input.isNotBlank()}")
+   if(speaking)a.stopSpeak()
+   if(input.isBlank()&&images.isEmpty()&&attachedAudio==null)return
    a.ensureNotificationPermissionIfNeeded()
-   val prompt=input.trim();val attached=images.toList();val audioData=attachedAudio;input="";images=emptyList();attachedAudio=null;attachedAudioSecs=0;requestError=null;turns=turns+Turn(prompt,"",attached.firstOrNull(),images=attached,audio=audioData);busy=true;liveStatus=if(attached.isNotEmpty())"Analyzing image…" else if(audioData!=null)"Analyzing audio…" else "Working…";liveSpeed="";val started=System.currentTimeMillis();var firstToken=0L;if(audioCues)a.playCue("start")
+
+   val prompt=input.trim()
+   val attached=images.toList()
+   val audioData=attachedAudio
+   val previousTurns=turns.toList()
+   val newTurn=Turn(prompt,"",attached.firstOrNull(),images=attached,audio=audioData)
+   val requestTurns=previousTurns+newTurn
+   val conversationIdAtSend=activeConversationId
+   input=""
+   images=emptyList()
+   attachedAudio=null
+   attachedAudioSecs=0
+   requestError=null
+   turns=requestTurns
+   busy=true
+   liveStatus=if(attached.isNotEmpty())"Analyzing image…" else if(audioData!=null)"Analyzing audio…" else "Working…"
+   liveSpeed=""
+   val started=System.currentTimeMillis()
+   var firstToken=0L
+   if(audioCues)a.playCue("start")
    LanternForegroundService.sync(a,true,speaking)
+
    val useStreamingTts=(autoRead||shareAutoRead)&&streamTts
    if(useStreamingTts)a.startStreamingSpeech()
    var announcedThinking=false
    var spokenVisibleOffset=0
+   var latestAssistantText=""
+   var latestTokenCount=0
+   var lastCheckpointLength=0
+   var finalSpeedTps=0.0
+
    livenessJob?.cancel()
    livenessJob=a.lifecycleScope.launch(Dispatchers.IO){
     var consecutiveFailures=0
@@ -751,10 +781,139 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      }
     }
    }
-  work=a.lifecycleScope.launch(Dispatchers.IO){var succeeded=false;var ioDisconnected=false;try{chat(base,model,key,activeApiProtocol(),turns,systemPrompt,trimContext,noThinkMode,singleImageOpenAi,ollamaContext,ollamaKeepAlive,{call->conn=call;a.activeStreamingCall=call},{piece->withContext(Dispatchers.Main){if(firstToken==0L)firstToken=System.currentTimeMillis();val last=turns.last();val newAnswer=last.answer+piece;val count=estimateTokens(newAnswer);turns=turns.dropLast(1)+last.copy(answer=newAnswer,tokenCount=count);val parsed=parseThink(newAnswer);if(parsed.isThinking&&!announcedThinking){announcedThinking=true;liveStatus="Thinking…";announce("Thinking…")}else if(!parsed.isThinking&&parsed.visibleText.isNotBlank()){liveStatus="Generating…";if(useStreamingTts){while(true){val pending=parsed.visibleText.substring(spokenVisibleOffset.coerceAtMost(parsed.visibleText.length));val boundary=findSentenceBoundary(pending);if(boundary<0)break;val sentence=pending.substring(0,boundary+1).trim();spokenVisibleOffset+=boundary+1;if(sentence.isNotBlank())a.enqueueStreamingSentence(sentence)}}};val secs=((System.currentTimeMillis()-started).coerceAtLeast(1))/1000.0;liveSpeed=if(showSpeed)"${"%.1f".format(count/secs)} estimated tokens per second" else ""}});succeeded=true}catch(e:CancellationException){}catch(e:IOException){ioDisconnected=true;withContext(Dispatchers.Main){if(useStreamingTts)a.stopSpeak();shareAutoRead=false;triggerDisconnect("Server disconnected")}}catch(e:Exception){withContext(Dispatchers.Main){if(useStreamingTts)a.stopSpeak();requestError=e.message?:e.toString();shareAutoRead=false;liveStatus="Request failed";announce("Request failed. ${requestError}")}}
-   withContext(Dispatchers.Main){livenessJob?.cancel();livenessJob=null;if(!ioDisconnected){busy=false;liveSpeed="";if(succeeded){disconnected=false;connectionBanner="";val last=turns.lastOrNull();if(last!=null){val elapsed=((System.currentTimeMillis()-(if(firstToken>0)firstToken else started)).coerceAtLeast(1))/1000.0;turns=turns.dropLast(1)+last.copy(speedTps=last.tokenCount/elapsed)};liveStatus="Response complete";if(audioCues)a.playCue("done");saveHistory();val completed=turns.lastOrNull();if(useStreamingTts){shareAutoRead=false;if(completed!=null){val finalVisible=if(stripThinkFromTts)parseThink(completed.answer).visibleText else completed.answer;val tail=if(spokenVisibleOffset<finalVisible.length)finalVisible.substring(spokenVisibleOffset).trim() else "";if(tail.isNotBlank())a.enqueueStreamingSentence(tail);if(speakSpeed)a.enqueueStreamingSentence("${completed.tokenCount} estimated tokens, ${"%.1f".format(completed.speedTps)} tokens per second.")};a.finishStreamingSpeech()}else{announce("Response complete");if(autoRead||shareAutoRead){shareAutoRead=false;completed?.answer?.takeIf{it.isNotBlank()}?.let{a.speak(spokenReply(completed,speakSpeed,stripThinkFromTts))}}}}else if(useStreamingTts){a.stopSpeak()};LanternForegroundService.sync(a,false,speaking)}}
+
+   work=a.lifecycleScope.launch(Dispatchers.IO){
+    var succeeded=false
+    var ioDisconnected=false
+    try{
+     // Preserve any in-memory legacy turns before starting a new SQLite-backed chat.
+     // Normally startup migration or history-open has already supplied this ID.
+     val conversationId=conversationIdAtSend?:java.util.UUID.randomUUID().toString()
+     val titleSource=requestTurns.firstOrNull()?.user?:newTurn.user
+     val conversationTitle=titleSource.lineSequence().firstOrNull().orEmpty().take(48).ifBlank{"New chat"}
+     if(conversationIdAtSend==null&&previousTurns.isNotEmpty()){
+      a.conversationRepository.saveConversation(
+       StoredConversation(
+        id=conversationId,
+        title=conversationTitle,
+        createdAt=previousTurns.first().createdAt,
+        updatedAt=System.currentTimeMillis(),
+        systemPrompt=systemPrompt,
+        promptPresetId=selectedPrompt,
+        turns=previousTurns.map{turn->
+         StoredTurn(turn.user,turn.answer,turn.tokenCount,turn.speedTps,turn.images,turn.audio,turn.createdAt,turn.id)
+        }
+       )
+      )
+     }
+     // This transaction inserts the user turn and atomically selects its conversation.
+     a.conversationRepository.checkpointNewTurn(
+      conversationId=conversationId,
+      title=conversationTitle,
+      createdAt=newTurn.createdAt,
+      systemPrompt=systemPrompt,
+      promptPresetId=selectedPrompt,
+      position=previousTurns.size,
+      messageId=newTurn.id,
+      userText=newTurn.user,
+      images=newTurn.images,
+      audio=newTurn.audio
+     )
+     withContext(Dispatchers.Main){activeConversationId=conversationId}
+
+     chat(base,model,key,activeApiProtocol(),requestTurns,systemPrompt,trimContext,noThinkMode,singleImageOpenAi,ollamaContext,ollamaKeepAlive,{call->conn=call;a.activeStreamingCall=call},{piece->
+      val checkpoint=withContext(Dispatchers.Main){
+       if(firstToken==0L)firstToken=System.currentTimeMillis()
+       val last=turns.lastOrNull()?.takeIf{it.id==newTurn.id}?:newTurn.copy(answer=latestAssistantText,tokenCount=latestTokenCount)
+       val newAnswer=last.answer+piece
+       val count=estimateTokens(newAnswer)
+       if(turns.lastOrNull()?.id==newTurn.id)turns=turns.dropLast(1)+last.copy(answer=newAnswer,tokenCount=count)
+       val parsed=parseThink(newAnswer)
+       if(parsed.isThinking&&!announcedThinking){announcedThinking=true;liveStatus="Thinking…";announce("Thinking…")}
+       else if(!parsed.isThinking&&parsed.visibleText.isNotBlank()){
+        liveStatus="Generating…"
+        if(useStreamingTts){
+         while(true){
+          val pending=parsed.visibleText.substring(spokenVisibleOffset.coerceAtMost(parsed.visibleText.length))
+          val boundary=findSentenceBoundary(pending)
+          if(boundary<0)break
+          val sentence=pending.substring(0,boundary+1).trim()
+          spokenVisibleOffset+=boundary+1
+          if(sentence.isNotBlank())a.enqueueStreamingSentence(sentence)
+         }
+        }
+       }
+       val secs=((System.currentTimeMillis()-started).coerceAtLeast(1))/1000.0
+       liveSpeed=if(showSpeed)"${"%.1f".format(count/secs)} estimated tokens per second" else ""
+       newAnswer to count
+      }
+      latestAssistantText=checkpoint.first
+      latestTokenCount=checkpoint.second
+      // Bound write frequency while ensuring a long response is regularly durable.
+      if(latestAssistantText.length-lastCheckpointLength>=1024){
+       a.conversationRepository.checkpointAssistantResponse(newTurn.id,latestAssistantText,latestTokenCount,0.0)
+       lastCheckpointLength=latestAssistantText.length
+      }
+     })
+     succeeded=true
+    }catch(e:CancellationException){
+     Log.i("LanternStorage","Generation cancelled; preserving the latest assistant checkpoint")
+    }catch(e:IOException){
+     ioDisconnected=true
+     withContext(Dispatchers.Main){if(useStreamingTts)a.stopSpeak();shareAutoRead=false;triggerDisconnect("Server disconnected")}
+    }catch(e:Exception){
+     withContext(Dispatchers.Main){if(useStreamingTts)a.stopSpeak();requestError=e.message?:e.toString();shareAutoRead=false;liveStatus="Request failed";announce("Request failed. ${requestError}")}
+    }
+
+    val elapsedForSpeed=((System.currentTimeMillis()-(if(firstToken>0)firstToken else started)).coerceAtLeast(1))/1000.0
+    finalSpeedTps=if(succeeded)latestTokenCount/elapsedForSpeed else 0.0
+    runCatching{
+     a.conversationRepository.checkpointAssistantResponse(newTurn.id,latestAssistantText,latestTokenCount,finalSpeedTps)
+    }.onFailure{error->
+     Log.e("LanternStorage","Final assistant checkpoint failed for message ${newTurn.id}",error)
+     withContext(Dispatchers.Main){
+      requestError=requestError?: "The response could not be fully saved."
+      announce("Warning. The latest response could not be fully saved.")
+     }
+    }
+
+    withContext(Dispatchers.Main){
+     livenessJob?.cancel()
+     livenessJob=null
+     if(!ioDisconnected){
+      busy=false
+      liveSpeed=""
+      if(succeeded){
+       disconnected=false
+       connectionBanner=""
+       val last=turns.lastOrNull()?.takeIf{it.id==newTurn.id}
+       if(last!=null)turns=turns.dropLast(1)+last.copy(speedTps=finalSpeedTps)
+       liveStatus="Response complete"
+       if(audioCues)a.playCue("done")
+       saveHistory()
+       val completed=turns.lastOrNull()?.takeIf{it.id==newTurn.id}
+       if(useStreamingTts){
+        shareAutoRead=false
+        if(completed!=null){
+         val finalVisible=if(stripThinkFromTts)parseThink(completed.answer).visibleText else completed.answer
+         val tail=if(spokenVisibleOffset<finalVisible.length)finalVisible.substring(spokenVisibleOffset).trim() else ""
+         if(tail.isNotBlank())a.enqueueStreamingSentence(tail)
+         if(speakSpeed)a.enqueueStreamingSentence("${completed.tokenCount} estimated tokens, ${"%.1f".format(completed.speedTps)} tokens per second.")
+        }
+        a.finishStreamingSpeech()
+       }else{
+        announce("Response complete")
+        if(autoRead||shareAutoRead){
+         shareAutoRead=false
+         completed?.answer?.takeIf{it.isNotBlank()}?.let{a.speak(spokenReply(completed,speakSpeed,stripThinkFromTts))}
+        }
+       }
+      }else if(useStreamingTts){a.stopSpeak()}
+      LanternForegroundService.sync(a,false,speaking)
+     }
+    }
+   }
   }
- }
  fun scanWithPermission(){a.requestNetworkScan{scan()}}
  fun openChat(){screen=LanternScreen.CHAT}
    LaunchedEffect(screen){
