@@ -530,9 +530,16 @@ internal class ConversationRepository(
                     ?: error("Conversation '${summary.title}' disappeared during backup export")
                 val turns = JSONArray()
                 conversation.turns.forEach { turn ->
+                    val hasImages = turn.images.isNotEmpty() || turn.imageReferences.isNotEmpty()
+                    val hasAudio = turn.audio != null || turn.audioReference != null
+                    val userLabel = buildString {
+                        append(turn.user)
+                        if (hasImages) append(" [Photo attached]")
+                        if (hasAudio) append(" [Audio attached]")
+                    }
                     turns.put(
                         JSONObject()
-                            .put("user", turn.user)
+                            .put("user", userLabel)
                             .put("answer", turn.answer)
                             .put("tokens", turn.tokenCount)
                             .put("speed", turn.speedTps)
