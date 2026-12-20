@@ -431,7 +431,8 @@ private fun serverDedupeKey(raw:String):String{
   val scheme=(u.scheme?:"http").lowercase(Locale.ROOT)
   val host=(u.host?:norm).lowercase(Locale.ROOT)
   val port=if(u.port!=-1)u.port else if(scheme=="https")443 else 80
-  "$scheme://$host:$port"
+  val path=u.rawPath?.trimEnd('/').orEmpty()
+  "$scheme://$host:$port$path"
  }.getOrDefault(norm.lowercase(Locale.ROOT))
 }
 
