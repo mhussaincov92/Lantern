@@ -516,6 +516,44 @@ internal class ConversationRepository(
     }
 
     /**
+     * Build a consistent text-only history snapshot while SQLite writers are excluded.
+     * Attachment payloads are intentionally omitted from this settings backup format.
+     */
+    fun exportTextHistory(): Pair<JSONObject, JSONObject> {
+        val db = database.writableDatabase
+        val history = JSONObject()
+        val historyTimes = JSONObject()
+        db.beginTransaction()
+        try {
+            listConversations().forEach { summary ->
+                val conversation = loadConversation(summary.id)
+                    ?: error("Conversation '${summary.title}' disappeared during backup export")
+                val turns = JSONArray()
+                conversation.turns.forEach { turn ->
+                    turns.put(
+                        JSONObject()
+                            .put("user", turn.user)
+                            .put("answer", turn.answer)
+                            .put("tokens", turn.tokenCount)
+                            .put("speed", turn.speedTps)
+                    )
+                }
+                history.put(
+                    conversation.id,
+                    JSONObject()
+                        .put("title", conversation.title)
+                        .put("turns", turns)
+                )
+                historyTimes.put(conversation.id, conversation.updatedAt)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return history to historyTimes
+    }
+
+    /**
      * Merge text-only conversations from a settings backup into the canonical SQLite store.
      * A stable backup key makes repeated restores update the same imported conversation.
      * Existing conversations not present in the backup are left untouched.
