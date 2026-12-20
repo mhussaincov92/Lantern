@@ -7,9 +7,8 @@ import android.database.sqlite.SQLiteOpenHelper
 /**
  * Durable storage for Lantern conversations and their attachment metadata.
  *
- * This database is introduced separately from the legacy SharedPreferences store.
- * It is not wired into the UI yet; migration and read/write integration follow in
- * separate, verifiable changes.
+ * The legacy import runs during startup. Live chat reads and writes remain on the
+ * old preference path until their repository integration is separately verified.
  */
 internal class LanternDatabase(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
