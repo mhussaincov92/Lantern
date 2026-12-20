@@ -352,7 +352,7 @@ class MainActivity:ComponentActivity(){
  fun openAppSettings(){startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName")))}
   override fun onDestroy(){handsFreeJob?.cancel();voiceLaunchJob?.cancel();isRecordingAudioFlag=false;audioRecordJob?.cancel();activeStreamingCall?.cancel();activeStreamingCall=null;LanternForegroundService.sync(this,false,false);ttsGeneration++;if(::tts.isInitialized){tts.stop();tts.shutdown()};toneGenerator.release();super.onDestroy()}
 }
-private enum class LanternScreen { CHAT, HISTORY, SERVER_SETUP, SAVED_SERVERS, SELECT_MODEL, SETTINGS, CAMERA_SETTINGS, TTS, TTS_ENGINE, TTS_VOICE, PROMPTS, BACKUP, FOCUS_ASSIST, VOICE_SETTINGS, ASSISTANT_SETTINGS, OLLAMA_SETTINGS, RAM_SAVER }
+private enum class LanternScreen { CHAT, HISTORY, SERVER_SETUP, SAVED_SERVERS, SELECT_MODEL, SETTINGS, CAMERA_SETTINGS, TTS, TTS_ENGINE, TTS_VOICE, PROMPTS, BACKUP, FOCUS_ASSIST, VOICE_SETTINGS, ASSISTANT_SETTINGS, OLLAMA_SETTINGS, LM_STUDIO_SETTINGS, RAM_SAVER }
 private data class PromptPreset(val title:String,val text:String,val isImported:Boolean=false)
 private fun loadPromptPresets(prefs:android.content.SharedPreferences):List<PromptPreset>{
  val stored=runCatching{JSONArray(prefs.getString("system_prompts","[]"))}.getOrNull()
@@ -449,6 +449,11 @@ private fun migrateServerSettings(prefs:android.content.SharedPreferences,oldBas
  }
  editor.apply()
 }
+private fun lmStudioContextKey(base:String,model:String):String{
+ val identity="${serverDedupeKey(base)}|${model}"
+ val encoded=Base64.encodeToString(identity.toByteArray(Charsets.UTF_8),Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+ return "${serverSettingsKey(base)}_lmstudio_${encoded}"
+}
 private fun serverSettingsKey(base:String):String{
  val identity=serverDedupeKey(base)
  val encoded=Base64.encodeToString(identity.toByteArray(Charsets.UTF_8),Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
@@ -521,7 +526,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
  var screen by remember{mutableStateOf(LanternScreen.CHAT)}
  var base by remember{mutableStateOf(prefs.getString("url","http://192.168.1.1:11434")!!)};var model by remember{mutableStateOf(prefs.getString("model","")!!)};var key by remember{mutableStateOf(prefs.getString("key","")!!)}
  var autoStart by remember{mutableStateOf(prefs.getBoolean("auto_start",false))};var autoRead by remember{mutableStateOf(prefs.getBoolean("auto_read",false))};var speechRate by remember{mutableFloatStateOf(prefs.getFloat("speech_rate",1f))};var systemPrompt by remember{mutableStateOf(prefs.getString("system_prompt","Answer clearly and concisely in natural spoken language. Avoid heavy markdown and symbols.")!!)}
- var cameraCountdown by remember{mutableIntStateOf(prefs.getInt("camera_countdown",0))};var cameraHaptics by remember{mutableStateOf(prefs.getBoolean("camera_haptics",true))};var volumeShutter by remember{mutableStateOf(prefs.getBoolean("volume_shutter",true))};var focusCues by remember{mutableStateOf(prefs.getBoolean("guided_focus_cues",true))};var focusHaptic by remember{mutableStateOf(prefs.getBoolean("focus_lock_haptic",true))};var focusSpeech by remember{mutableStateOf(prefs.getBoolean("focus_lock_speech",true))};var autoTorch by remember{mutableStateOf(prefs.getBoolean("auto_torch_low_light",false))};var handsfreeLoop by remember{mutableStateOf(prefs.getBoolean("handsfree_loop",false))};var quickChat by remember{mutableStateOf(prefs.getBoolean("quick_chat",false))};var volumeDownVoice by remember{mutableStateOf(prefs.getBoolean("volume_down_voice",true))};var ollamaContext by remember{mutableStateOf(prefs.getString("ollama_num_ctx","Auto")?:"Auto")};var ollamaKeepAlive by remember{mutableStateOf(prefs.getString("ollama_keep_alive","2h")?:"2h")};var ramInfo by remember{mutableStateOf("")};var ramBusy by remember{mutableStateOf(false)}
+ var cameraCountdown by remember{mutableIntStateOf(prefs.getInt("camera_countdown",0))};var cameraHaptics by remember{mutableStateOf(prefs.getBoolean("camera_haptics",true))};var volumeShutter by remember{mutableStateOf(prefs.getBoolean("volume_shutter",true))};var focusCues by remember{mutableStateOf(prefs.getBoolean("guided_focus_cues",true))};var focusHaptic by remember{mutableStateOf(prefs.getBoolean("focus_lock_haptic",true))};var focusSpeech by remember{mutableStateOf(prefs.getBoolean("focus_lock_speech",true))};var autoTorch by remember{mutableStateOf(prefs.getBoolean("auto_torch_low_light",false))};var handsfreeLoop by remember{mutableStateOf(prefs.getBoolean("handsfree_loop",false))};var quickChat by remember{mutableStateOf(prefs.getBoolean("quick_chat",false))};var volumeDownVoice by remember{mutableStateOf(prefs.getBoolean("volume_down_voice",true))};var ollamaContext by remember{mutableStateOf(prefs.getString("ollama_num_ctx","Auto")?:"Auto")};var ollamaKeepAlive by remember{mutableStateOf(prefs.getString("ollama_keep_alive","2h")?:"2h")};var lmStudioContext by remember{mutableStateOf("")};var lmStudioStatus by remember{mutableStateOf("")};var lmStudioBusy by remember{mutableStateOf(false)};var ramInfo by remember{mutableStateOf("")};var ramBusy by remember{mutableStateOf(false)}
  var prompts by remember{mutableStateOf(loadPromptPresets(prefs))};var promptTitle by remember{mutableStateOf("")};var promptDraft by remember{mutableStateOf("")};var promptImported by remember{mutableStateOf(false)};var selectedPrompt by remember{mutableStateOf(prefs.getString("selected_prompt","general")?:"general")};var ttsRefresh by remember{mutableIntStateOf(0)};var ttsReturnScreen by remember{mutableStateOf(LanternScreen.VOICE_SETTINGS)}
  var trimContext by remember{mutableStateOf(prefs.getBoolean("trim_context",true))};var omitImages by remember{mutableStateOf(prefs.getBoolean("omit_images",true))};var ultraLowRam by remember{mutableStateOf(prefs.getBoolean("ultra_low_ram",false))};var showSpeed by remember{mutableStateOf(prefs.getBoolean("show_speed",true))};var speakSpeed by remember{mutableStateOf(prefs.getBoolean("speak_speed",false))};var showOcr by remember{mutableStateOf(prefs.getBoolean("show_ocr",true))};var keepAwake by remember{mutableStateOf(prefs.getBoolean("keep_awake",true))};var audioCues by remember{mutableStateOf(prefs.getBoolean("audio_cues",true))};var singleImageOpenAi by remember{mutableStateOf(prefs.getBoolean("single_image_openai",false))}
  var stripThinkFromTts by remember{mutableStateOf(prefs.getBoolean("strip_think_tts",true))};var noThinkMode by remember{mutableStateOf(prefs.getBoolean("no_think_mode",false))};var streamTts by remember{mutableStateOf(prefs.getBoolean("stream_tts",true))};var combineTtsScreens by remember{mutableStateOf(prefs.getBoolean("combine_tts_screens",false))};var includeChatHistoryBackup by remember{mutableStateOf(false)}
@@ -535,6 +540,10 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   if(activeServerType()!="ollama"||base.isBlank())return
   val prefix=serverSettingsKey(base)
   prefs.edit().putString("${prefix}_ollama_num_ctx",ollamaContext).putString("${prefix}_ollama_keep_alive",ollamaKeepAlive).apply()
+ }
+ fun saveActiveLmStudioSettings(){
+  if(activeServerType()!="lm_studio"||base.isBlank()||model.isBlank())return
+  prefs.edit().putString(lmStudioContextKey(base,model),lmStudioContext).apply()
  }
  fun activeServerDisplayName():String{
   val dedupe=serverDedupeKey(base)
@@ -573,6 +582,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
       serverStatus="Server found, but no models are currently loaded."
      }else{
       if(model.isBlank()||ready.none{it.id==model}){model=ready.firstOrNull()?.id?:""}
+      if(fetched.serverType=="lm_studio")lmStudioContext=prefs.getString(lmStudioContextKey(norm,model),"")?:""
       val runtimeSummary=if(fetched.apiProtocol=="ollama"){
        buildString{
         if(fetched.serverVersion.isNotBlank())append(", Ollama ").append(fetched.serverVersion)
@@ -770,14 +780,14 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    onDispose{}
   }
  DisposableEffect(busy,keepAwake){if(busy&&keepAwake)a.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)else a.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);onDispose{a.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)}}
-  val title=when(screen){LanternScreen.CHAT->"Lantern";LanternScreen.HISTORY->"Chat History";LanternScreen.SERVER_SETUP->"Server Setup";LanternScreen.SAVED_SERVERS->"Saved Servers";LanternScreen.SELECT_MODEL->"Select Model";LanternScreen.SETTINGS->"Settings";LanternScreen.CAMERA_SETTINGS->"Camera Settings";LanternScreen.TTS->"TTS Engine & Voice";LanternScreen.TTS_ENGINE->"TTS Engine";LanternScreen.TTS_VOICE->"Voice Selection";LanternScreen.PROMPTS->"System Prompts";LanternScreen.BACKUP->"Backup & Restore";LanternScreen.FOCUS_ASSIST->"Guided Focus & Vision Assistance";LanternScreen.VOICE_SETTINGS->"Speech & Accessibility";LanternScreen.ASSISTANT_SETTINGS->"Assistant & Audio";LanternScreen.OLLAMA_SETTINGS->"Ollama Model Memory";LanternScreen.RAM_SAVER->"RAM Saver & Performance"}
+  val title=when(screen){LanternScreen.CHAT->"Lantern";LanternScreen.HISTORY->"Chat History";LanternScreen.SERVER_SETUP->"Server Setup";LanternScreen.SAVED_SERVERS->"Saved Servers";LanternScreen.SELECT_MODEL->"Select Model";LanternScreen.SETTINGS->"Settings";LanternScreen.CAMERA_SETTINGS->"Camera Settings";LanternScreen.TTS->"TTS Engine & Voice";LanternScreen.TTS_ENGINE->"TTS Engine";LanternScreen.TTS_VOICE->"Voice Selection";LanternScreen.PROMPTS->"System Prompts";LanternScreen.BACKUP->"Backup & Restore";LanternScreen.FOCUS_ASSIST->"Guided Focus & Vision Assistance";LanternScreen.VOICE_SETTINGS->"Speech & Accessibility";LanternScreen.ASSISTANT_SETTINGS->"Assistant & Audio";LanternScreen.OLLAMA_SETTINGS->"Ollama Model Memory";LanternScreen.LM_STUDIO_SETTINGS->"LM Studio Model Settings";LanternScreen.RAM_SAVER->"RAM Saver & Performance"}
  fun navigateBack(){
   screen=when(screen){
    LanternScreen.SAVED_SERVERS->LanternScreen.SERVER_SETUP
    LanternScreen.SELECT_MODEL->modelReturnScreen
    LanternScreen.TTS_VOICE->LanternScreen.TTS_ENGINE
    LanternScreen.TTS_ENGINE,LanternScreen.TTS->ttsReturnScreen
-   LanternScreen.CAMERA_SETTINGS,LanternScreen.PROMPTS,LanternScreen.BACKUP,LanternScreen.FOCUS_ASSIST,LanternScreen.VOICE_SETTINGS,LanternScreen.ASSISTANT_SETTINGS,LanternScreen.OLLAMA_SETTINGS,LanternScreen.RAM_SAVER->LanternScreen.SETTINGS
+   LanternScreen.CAMERA_SETTINGS,LanternScreen.PROMPTS,LanternScreen.BACKUP,LanternScreen.FOCUS_ASSIST,LanternScreen.VOICE_SETTINGS,LanternScreen.ASSISTANT_SETTINGS,LanternScreen.OLLAMA_SETTINGS,LanternScreen.LM_STUDIO_SETTINGS,LanternScreen.RAM_SAVER->LanternScreen.SETTINGS
    LanternScreen.HISTORY,LanternScreen.SERVER_SETUP,LanternScreen.SETTINGS->LanternScreen.CHAT
    LanternScreen.CHAT->LanternScreen.CHAT
   }
@@ -878,7 +888,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
          if(!m.isDownloaded){
           announce(m.unavailableMessage?:"This model is not downloaded on the server. Download or load it on your PC first.")
          }else{
-          model=m.id;saveSettings();announce("Selected model ${m.id}");screen=LanternScreen.CHAT
+          model=m.id;if(activeServerType()=="lm_studio")lmStudioContext=prefs.getString(lmStudioContextKey(base,m.id),"")?:"";saveSettings();announce("Selected model ${m.id}");screen=LanternScreen.CHAT
          }
         }.padding(vertical=6.dp,horizontal=4.dp).semantics{
          contentDescription="${m.id}, $badge${if(selected)", Selected" else ""}"
@@ -916,6 +926,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      SettingsLink("Camera Settings","Countdown timer, capture haptics, and volume shutter"){screen=LanternScreen.CAMERA_SETTINGS}
      SettingsLink("Guided Focus & Vision Assistance","Focus cues, haptic lock feedback, and automatic low-light torch"){screen=LanternScreen.FOCUS_ASSIST}
      if(base.isNotBlank()&&activeServerType()=="ollama")SettingsLink("Ollama Model Memory","Context window, keep-alive, and loaded model RAM"){screen=LanternScreen.OLLAMA_SETTINGS}
+     if(base.isNotBlank()&&activeServerType()=="lm_studio")SettingsLink("LM Studio Model Settings","Choose a model, set context length, and load it on the server"){screen=LanternScreen.LM_STUDIO_SETTINGS}
      SettingsLink("RAM Saver & Performance","Image size, saved history, context, and photo cache"){screen=LanternScreen.RAM_SAVER}
      SettingsLink("TTS Engine & Voice","Choose an installed speech engine and voice"){ttsReturnScreen=LanternScreen.SETTINGS;screen=if(combineTtsScreens)LanternScreen.TTS else LanternScreen.TTS_ENGINE}
      SettingsLink("System Prompts","Create, select, edit, import, and export prompts"){screen=LanternScreen.PROMPTS}
@@ -941,6 +952,30 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      SettingSwitch("Auto-start voice input","Start listening when Lantern opens as the digital assistant",autoStart,{autoStart=it;saveSettings()})
      SettingSwitch("Play subtle audio cues","Cue photo capture, generation start, and completion",audioCues,{audioCues=it;saveSettings()})
     }}
+    LanternScreen.LM_STUDIO_SETTINGS->LmStudioSettingsScreen(
+     padding=padding,
+     models=models,
+     selectedModel=model,
+     contextLength=lmStudioContext,
+     status=lmStudioStatus,
+     busy=lmStudioBusy,
+     onModelSelected={selected->model=selected;lmStudioContext=prefs.getString(lmStudioContextKey(base,selected),"")?:"";saveSettings()},
+     onContextLengthChange={lmStudioContext=it;saveActiveLmStudioSettings()},
+     onLoad={
+      if(!lmStudioBusy){
+       lmStudioBusy=true;lmStudioStatus="Loading model on LM Studio…"
+       a.lifecycleScope.launch(Dispatchers.IO){
+        val result=runCatching{loadLmStudioModel(base,key,model,lmStudioContext)}
+        withContext(Dispatchers.Main){
+         lmStudioBusy=false
+         result.onSuccess{message->lmStudioStatus=message;saveActiveLmStudioSettings();announce(message);connectAndLoadModels(base,key,false,screen,activeApiProtocol(),activeServerType())}
+          .onFailure{error->lmStudioStatus="Load failed: ${error.message}";Log.e("LanternNetwork","LM Studio model load failed: ${error.message}",error);announce(lmStudioStatus)}
+        }
+       }
+      }
+     },
+     onRefresh={connectAndLoadModels(base,key,false,screen,activeApiProtocol(),activeServerType())}
+    )
     LanternScreen.OLLAMA_SETTINGS->OllamaSettingsScreen(
      padding=padding,
      contextWindow=ollamaContext,
@@ -1004,6 +1039,45 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
  }
 }
 if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null},title={Text("Permission or service needed")},text={Text(permissionIssue!!)},confirmButton={TextButton(onClick={permissionIssue=null;a.openAppSettings()}){Text("Open App Settings")}},dismissButton={TextButton(onClick={permissionIssue=null}){Text("Close")}})
+}
+
+@Composable private fun LmStudioSettingsScreen(
+ padding:PaddingValues,
+ models:List<ModelOption>,
+ selectedModel:String,
+ contextLength:String,
+ status:String,
+ busy:Boolean,
+ onModelSelected:(String)->Unit,
+ onContextLengthChange:(String)->Unit,
+ onLoad:()->Unit,
+ onRefresh:()->Unit
+){
+ Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+  SettingsHeading("LM Studio model settings")
+  Text("Choose an installed language model")
+  models.forEach{item->
+   Row(Modifier.fillMaxWidth().heightIn(min=52.dp).clickable{onModelSelected(item.id)}.semantics{contentDescription="${item.id}, ${item.availabilityLabel?:if(item.isDownloaded)"Loaded and ready" else "Installed, not loaded"}"},verticalAlignment=Alignment.CenterVertically){
+    RadioButton(selected=item.id==selectedModel,onClick={onModelSelected(item.id)})
+    Column(Modifier.weight(1f).padding(start=8.dp)){
+     Text(item.id)
+     Text(item.availabilityLabel?:if(item.isDownloaded)"Loaded / Ready" else "Installed, not loaded",style=MaterialTheme.typography.labelSmall)
+    }
+   }
+  }
+  OutlinedTextField(
+   value=contextLength,
+   onValueChange={value->if(value.all{it.isDigit()})onContextLengthChange(value)},
+   label={Text("Context length in tokens")},
+   placeholder={Text("Blank = automatic")},
+   singleLine=true,
+   modifier=Modifier.fillMaxWidth().semantics{contentDescription="Context length in tokens. Leave blank for automatic."}
+  )
+  Text("Loading a model here uses LM Studio's native model-management API. It may take time and use substantial memory.")
+  Button(onClick=onLoad,enabled=!busy&&selectedModel.isNotBlank(),modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){Text(if(busy)"Loading model…" else "Load selected model")}
+  OutlinedButton(onClick=onRefresh,enabled=!busy,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){Text("Refresh model list")}
+  if(status.isNotBlank())Text(status,Modifier.semantics{liveRegion=LiveRegionMode.Polite})
+ }
 }
 
 @Composable private fun OllamaSettingsScreen(
@@ -1260,6 +1334,29 @@ private suspend fun fetchModels(base:String,key:String,knownProtocol:String="",k
  }finally{c?.disconnect()}
 }
 private fun serverMessage(body:String):String=runCatching{val j=JSONObject(body);j.optJSONObject("error")?.optString("message")?.takeIf{it.isNotBlank()}?:j.optString("error").takeIf{it.isNotBlank()}?:body}.getOrDefault(body).ifBlank{"No error message returned by server."}
+private suspend fun loadLmStudioModel(base:String,key:String,model:String,contextLength:String):String=withContext(Dispatchers.IO){
+ require(model.isNotBlank()){"Select a model first."}
+ val context=contextLength.trim().takeIf{it.isNotBlank()}?.toIntOrNull()
+ require(contextLength.isBlank()||context!=null&&context>0){"Context length must be a positive whole number, or left blank for automatic."}
+ val connection=URL(base.trimEnd('/')+"/api/v1/models/load").openConnection() as HttpURLConnection
+ try{
+  connection.requestMethod="POST"
+  connection.connectTimeout=5000;connection.readTimeout=120000
+  connection.doOutput=true
+  connection.setRequestProperty("Content-Type","application/json")
+  if(key.isNotBlank())connection.setRequestProperty("Authorization","Bearer $key")
+  val body=JSONObject().put("model",model).put("echo_load_config",true)
+  if(context!=null)body.put("context_length",context)
+  connection.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))}
+  val code=connection.responseCode
+  val response=(if(code in 200..299)connection.inputStream else connection.errorStream)?.bufferedReader()?.use{it.readText()}.orEmpty()
+  if(code !in 200..299)throw IllegalStateException("HTTP $code: ${serverMessage(response)}")
+  val json=JSONObject(response)
+  if(json.optString("status")!="loaded")throw IllegalStateException("LM Studio did not confirm that the model loaded.")
+  val seconds=json.optDouble("load_time_seconds",-1.0)
+  "Model loaded successfully"+if(seconds>=0)" in ${"%.1f".format(Locale.getDefault(),seconds)} seconds." else "."
+ }finally{connection.disconnect()}
+}
 private suspend fun checkOllamaRam(base:String,apiProtocol:String):String=withContext(Dispatchers.IO){
  require(apiProtocol=="ollama"){"This check is available for servers exposing the native Ollama API."}
  val c=URL(base.trimEnd('/')+"/api/ps").openConnection() as HttpURLConnection
