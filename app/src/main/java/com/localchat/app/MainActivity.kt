@@ -541,7 +541,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
         if(fetched.runningModels.isNotEmpty())append(", ").append(fetched.runningModels.size).append(" currently running")
        }
       }else""
-      serverStatus="Connected to ${ready.size} ready models on $serverLabel$runtimeSummary."
+      serverStatus="Connected to $serverLabel, ${ready.size} ${if(ready.size==1)"model" else "models"} available$runtimeSummary."
       if(navigateOnSuccess){
        modelReturnScreen=fromScreen
        screen=LanternScreen.SELECT_MODEL
