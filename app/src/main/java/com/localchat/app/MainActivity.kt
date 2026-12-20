@@ -617,15 +617,23 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   if(shouldAnnounce)announce(message)
   reconnectTrigger++
  }
- suspend fun handleReconnected(newBase:String,detectedProtocol:String="",detectedServerType:String=""){
+ suspend fun handleReconnected(newBase:String,detectedProtocol:String="",detectedServerType:String=""):Boolean{
   val norm=normalizeServerUrl(newBase).ifBlank{newBase}
   val oldDedupe=serverDedupeKey(base)
   val newDedupe=serverDedupeKey(norm)
   val protocolHint=detectedProtocol.ifBlank{savedServers.firstOrNull{serverDedupeKey(it.base)==newDedupe}?.apiProtocol?:savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}?.apiProtocol.orEmpty()}
   val serverTypeHint=detectedServerType.ifBlank{savedServers.firstOrNull{serverDedupeKey(it.base)==newDedupe}?.serverType?:savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}?.serverType.orEmpty()}
   Log.i("LanternNetwork","reconnect attempt serverTypeHint=${serverTypeHint.ifBlank{"unknown"}} protocolHint=${protocolHint.ifBlank{"auto"}}")
-  val fetched=runCatching{fetchModels(norm,key,protocolHint,serverTypeHint)}.onFailure{Log.w("LanternNetwork","reconnect fetch failed: ${it.message}")}.getOrNull()
+  val fetchResult=runCatching{fetchModels(norm,key,protocolHint,serverTypeHint)}
+  val fetched=fetchResult.getOrNull()
   withContext(Dispatchers.Main){
+   if(fetched==null){
+    val message="Server is reachable, but model discovery failed: ${fetchResult.exceptionOrNull()?.message?:\"unknown error\"}"
+    Log.w("LanternNetwork",message)
+    serverStatus=message;connectionBanner=message
+    announce(message)
+    return@withContext false
+   }
    if(norm!=base&&oldDedupe!=newDedupe){
     val oldEntry=savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}
     if(oldEntry!=null)migrateServerSettings(prefs,oldEntry.base,norm)
@@ -646,7 +654,9 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    disconnected=false
    connectionBanner=""
    serverStatus="Connected"
+   Log.i("LanternNetwork","reconnect success type=${fetched.serverType} protocol=${fetched.apiProtocol} models=${fetched.models.size}")
    announce("Server reconnected")
+   true
   }
  }
  fun reconnectNow(){
@@ -731,18 +741,14 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     val port=runCatching{URI(normalizeServerUrl(base)).port}.getOrDefault(-1).let{if(it>0)it else 11434}
     while(isActive&&disconnected&&wifiConnected){
      if(checkServerLiveness(base,key,activeApiProtocol(),activeServerType())){
-      handleReconnected(base,activeApiProtocol(),activeServerType())
-      break
+      if(handleReconnected(base,activeApiProtocol(),activeServerType()))break
      }
      failures++
      val now=System.currentTimeMillis()
      if(failures>=3&&(lastSubnetScanAt==0L||now-lastSubnetScanAt>=30_000L)){
       val found=discoverSinglePort(ctx,port,activeServerType()=="lm_studio").firstOrNull()
       lastSubnetScanAt=System.currentTimeMillis()
-      if(found!=null){
-       handleReconnected(found.base,found.apiProtocol,found.serverType)
-       break
-      }
+      if(found!=null&&handleReconnected(found.base,found.apiProtocol,found.serverType))break
      }
      delay(4000)
     }
