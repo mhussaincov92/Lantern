@@ -837,3 +837,17 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - This is the first successful local execution of the Robolectric-backed `ConversationRepositoryTest` suite against the corrected SQLite schema, together with the complete current JVM unit-test task and debug APK compilation/package. The four repository tests that had previously failed during database creation/restore now pass as part of the successful test task.
 - This verifies JVM unit tests and debug APK compilation/package only. No APK installation, Android device/runtime database creation, export/restore workflow, attachment UI, lifecycle stress test, or physical-device test has been performed. Do not infer runtime verification from this checkpoint.
 - The maintainer uses NVDA and copies terminal output via Select All/paste; keep future commands short and output requests concise. The x64 JDK selection is session-scoped; if a new PowerShell window is opened, reapply the two `JAVA_HOME` and `Path` assignments before running Gradle tests.
+
+
+### Expanded SQLite persistence and legacy-migration regression coverage — 2026-12-20
+
+- Added `LegacyConversationMigrationTest.kt` with Robolectric tests using the real `LanternDatabase` and `AttachmentStore`:
+  1. A successful legacy import preserves conversation metadata, system prompt, image bytes/checksum, and the active-conversation pointer; a second migration call observes the completion marker and imports nothing again.
+  2. A deliberately invalid attachment in a later turn fails after an earlier attachment has been written. The test asserts the SQLite transaction rolls back all conversations/messages/attachment rows, the migration marker and active pointer remain absent, newly created payload files are cleaned up, and the original preferences snapshot remains unchanged. It then corrects the payload and retries, asserting the migration succeeds.
+- Expanded `ConversationRepositoryTest.kt` with two further real-SQLite cases:
+  1. A failed conversation replacement (duplicate message primary key after a new attachment has been written) rolls back the replacement, preserves the original conversation and original attachment bytes, and removes only the newly created file.
+  2. Deleting a conversation does not remove an attachment file still referenced by another conversation; the surviving conversation can still load and verify the shared payload.
+- Test-only changes; no production source, schema, or runtime behavior was modified.
+- Commits: `1e8fd5b` (legacy migration tests), `6453d98` (repository attachment rollback/shared-path tests), `3184f84` and `64cd340` (test import cleanup).
+- Static refetch confirms both test files contain the intended cases and the branch compare from `1ee76ce` contains only these two test files changed.
+- **Local Gradle execution is pending.** Do not mark these six new regression cases as passing until the maintainer runs `testDebugUnitTest assembleDebug`. No Android device/runtime migration or attachment test has been performed.
