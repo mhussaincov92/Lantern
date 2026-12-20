@@ -349,7 +349,7 @@ internal class ConversationRepository(
                 var audio: String? = null
                 db.rawQuery(
                     """
-                    SELECT attachment_type, relative_path, legacy_data, sha256
+                    SELECT attachment_type, relative_path, legacy_data, sha256, byte_size
                     FROM attachments
                     WHERE message_id = ?
                     ORDER BY position ASC
@@ -359,7 +359,11 @@ internal class ConversationRepository(
                     while (attachmentCursor.moveToNext()) {
                         val relativePath = attachmentCursor.getString(1)
                         val data = if (relativePath != null) {
-                            attachmentStore.readBase64(relativePath, attachmentCursor.getString(3))
+                            attachmentStore.readBase64(
+                                relativePath,
+                                attachmentCursor.getString(3),
+                                attachmentCursor.getLong(4)
+                            )
                         } else {
                             attachmentCursor.getString(2)
                                 ?: throw IllegalStateException("Attachment has no readable storage payload")
@@ -514,7 +518,7 @@ internal class ConversationRepository(
                 ) { "Checkpoint retry attachment metadata does not match the original message" }
 
                 val storedBytes = when {
-                    relativePath != null -> attachmentStore.readBytes(relativePath, storedSha256)
+                    relativePath != null -> attachmentStore.readBytes(relativePath, storedSha256, storedByteSize)
                     legacyData != null -> android.util.Base64.decode(legacyData, android.util.Base64.DEFAULT)
                     else -> error("Stored attachment has no readable payload")
                 }
