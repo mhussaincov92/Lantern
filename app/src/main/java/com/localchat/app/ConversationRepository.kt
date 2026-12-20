@@ -98,6 +98,10 @@ internal class ConversationRepository(
                 while (cursor.moveToNext()) add(cursor.getString(0))
             }
         }
+        val retainedAttachmentPaths = conversation.turns.flatMap { turn ->
+            turn.imageReferences.map { it.relativePath } +
+                listOfNotNull(turn.audioReference?.relativePath)
+        }.toSet()
         var transactionCommitted = false
         db.beginTransaction()
         try {
@@ -159,6 +163,18 @@ internal class ConversationRepository(
                         createdPaths = newAttachmentPaths
                     )
                 }
+                turn.imageReferences.forEachIndexed { attachmentIndex, reference ->
+                    insertAttachmentReference(
+                        db = db,
+                        messageId = messageId,
+                        type = "image",
+                        reference = reference,
+                        position = turn.images.size + attachmentIndex
+                    )
+                }
+                check(turn.audio == null || turn.audioReference == null) {
+                    "A stored turn cannot contain both inline and file-backed audio"
+                }
                 turn.audio?.let { audio ->
                     insertAttachment(
                         db = db,
@@ -166,8 +182,17 @@ internal class ConversationRepository(
                         type = "audio",
                         data = audio,
                         mimeType = "audio/wav",
-                        position = turn.images.size,
+                        position = turn.images.size + turn.imageReferences.size,
                         createdPaths = newAttachmentPaths
+                    )
+                }
+                turn.audioReference?.let { reference ->
+                    insertAttachmentReference(
+                        db = db,
+                        messageId = messageId,
+                        type = "audio",
+                        reference = reference,
+                        position = turn.images.size + turn.imageReferences.size
                     )
                 }
             }
@@ -180,7 +205,8 @@ internal class ConversationRepository(
         } finally {
             db.endTransaction()
             if (transactionCommitted) {
-                oldAttachmentPaths.forEach { path -> runCatching { attachmentStore.delete(path) } }
+                oldAttachmentPaths.filterNot { it in retainedAttachmentPaths }
+                    .forEach { path -> runCatching { attachmentStore.delete(path) } }
             }
         }
     }
@@ -572,6 +598,29 @@ internal class ConversationRepository(
                 "Checkpoint retry is missing one or more original attachments"
             }
         }
+    }
+
+    private fun insertAttachmentReference(
+        db: SQLiteDatabase,
+        messageId: String,
+        type: String,
+        reference: StoredAttachmentReference,
+        position: Int
+    ) {
+        require(type == "image" || type == "audio") { "Unsupported attachment type" }
+        require(reference.relativePath.isNotBlank()) { "Attachment reference path must not be blank" }
+        val values = ContentValues().apply {
+            put("id", UUID.randomUUID().toString())
+            put("message_id", messageId)
+            put("attachment_type", type)
+            put("position", position)
+            put("relative_path", reference.relativePath)
+            putNull("legacy_data")
+            put("mime_type", reference.mimeType)
+            put("byte_size", reference.byteSize)
+            if (reference.sha256 == null) putNull("sha256") else put("sha256", reference.sha256)
+        }
+        check(db.insertOrThrow("attachments", null, values) != -1L)
     }
 
     private fun insertAttachment(
