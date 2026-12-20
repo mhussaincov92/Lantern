@@ -127,36 +127,16 @@ class MainActivity:ComponentActivity(){
       })
      }
      if (includeHistoryInBackup) {
-      // Export the canonical SQLite conversations, not the legacy preferences
-      // mirror. This includes durable in-progress user turns and avoids stale history.
-      val history = JSONObject()
-      val historyTimes = JSONObject()
-      conversationRepository.listConversations().forEach { summary ->
-       val conversation = conversationRepository.loadConversation(summary.id)
-        ?: error("Conversation '${summary.title}' disappeared during backup export")
-       val turns = JSONArray()
-       conversation.turns.forEach { turn ->
-        turns.put(
-         JSONObject()
-          .put("user", turn.user)
-          .put("answer", turn.answer)
-          .put("tokens", turn.tokenCount)
-          .put("speed", turn.speedTps)
-        )
-       }
-       history.put(
-        conversation.id,
-        JSONObject()
-         .put("title", conversation.title)
-         .put("turns", turns)
-       )
-       historyTimes.put(conversation.id, conversation.updatedAt)
-      }
+      val (history, historyTimes) = conversationRepository.exportTextHistory()
       json.put("history", history)
       json.put("history_times", historyTimes)
      }
+     val backupText = json.toString(2)
+     require(backupText.toByteArray(Charsets.UTF_8).size.toLong() <= MAX_SETTINGS_IMPORT_BYTES) {
+      "Backup exceeds the 10 MiB import limit; disable chat history or reduce the amount of saved history."
+     }
      contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
-      it.write(json.toString(2))
+      it.write(backupText)
      } ?: error("File could not be opened")
     }
     withContext(Dispatchers.Main) {
