@@ -1,6 +1,6 @@
 # Lantern full backup and restore design
 
-> Status: design baseline plus the version-1 AES-GCM/PBKDF2 envelope and JVM tests. Full ZIP creation, snapshotting, restore staging, and UI integration have not started. The new crypto tests have not yet been run locally.
+> Status: design baseline, version-1 AES-GCM/PBKDF2 envelope, and a streaming ZIP writer with manifest and JVM tests. The maintainer's Windows/JDK test and debug-assembly run passed. SQLite snapshotting, ZIP restore validation/extraction, restore staging, and UI integration remain outstanding.
 > Scope: Android repository `mhussaincov92/Lantern`, branch `fix/server-discovery-protocol`.
 > This document describes the full encrypted archive. It does not change or replace the existing JSON settings import/export format.
 
