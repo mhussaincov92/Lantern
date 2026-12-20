@@ -578,3 +578,23 @@ git pull
 - Gradle daemon shutdown was issued as a separate command. This stops daemons for this wrapper Gradle version only; it does not terminate unrelated Java processes.
 - This is a local JVM test/build checkpoint only. No APK installation, Android device/runtime, real disk-full, process-kill, or physical storage failure test was performed.
 - The maintainer reports the combined redirection/exit-code PowerShell command was troublesome; prefer the three separate commands above rather than requiring a compound command.
+
+
+### Attachment/import size-boundary audit — 2026-12-20
+
+Source inspection only; no code changes in this pass.
+
+Verified existing protections:
+- Plain-text attachment import reads in 8 KiB chunks and rejects content above 1 MiB before appending more bytes.
+- WAV recording is mono 16 kHz / 16-bit PCM and caps raw PCM at 60 seconds (1,920,000 bytes), before adding the 44-byte WAV header and Base64 encoding.
+- Gallery and shared-image entry points take at most four URIs. Image processing is serialized through a single-permit semaphore, downsamples to a longest edge of 512 px in ultra-low-RAM mode or 1,024 px otherwise, and emits JPEG at quality 80.
+- Image decoding uses a bounds-only pass and inSampleSize before allocating the decoded bitmap.
+
+Open size-boundary questions requiring deliberate policy before edits:
+- AttachmentStore.storeBase64() decodes the complete Base64 string before any size policy is checked. This affects normal repository writes and legacy migration.
+- Legacy conversation migration imports image Base64 values from SharedPreferences without a decoded-byte ceiling. Those historical values may be larger than current 512/1,024 px output, so adding an arbitrary cap could make a previously recoverable migration fail.
+- ConversationRepository.verifyExistingAttachments() decodes the retry payload into byte arrays for exact comparison; this temporarily duplicates attachment memory during retry verification.
+- Prompt import and settings-backup import currently read their selected documents fully into memory (readText() / JSONObject); unlike plain-text attachment import, these paths do not currently enforce a streaming file-size ceiling.
+- UI attachment previews decode Base64 and create bitmaps for attached images. Current generated images are downsampled, but legacy image strings may be larger.
+
+Next pass should establish explicit, backwards-compatible limits and accessible failure messages before enforcing them. Prefer checking encoded length before Base64 allocation, then validating decoded length; preserve legacy migration recoverability (for example, distinguish a legacy compatibility path from new user-selected attachments). Add focused tests for boundary behavior. Do not silently truncate payloads or silently skip legacy attachments.
