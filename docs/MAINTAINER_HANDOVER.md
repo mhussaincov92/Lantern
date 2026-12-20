@@ -197,8 +197,7 @@ Current verified `app/build.gradle.kts` configuration on this branch:
 - `minSdk = 26` (Android 8.0)
 - `targetSdk = 35` (Android 15)
 - `compileSdk = 36` (Android 16)
-- Java/Kotlin target: 17
-- Android Gradle Plugin version and root build configuration should be inspected before changing toolchain versions.
+- Java/Kotlin target: 17- Android Gradle Plugin version and root build configuration should be inspected before changing toolchain versions.
 
 Important: target SDK is **not** the maximum Android version the app can run on. Android 16 and Android 17 devices can run an app targeting API 35, subject to normal platform compatibility. `compileSdk` controls available compile-time APIs; `targetSdk` opts into platform behavior changes and distribution requirements; `minSdk` is the install floor.
 
@@ -397,7 +396,6 @@ The maintainer supplied the following references for current and future Lantern 
 - OkHttp uses its default TLS configuration; no custom trust-all certificate verifier or permissive hostname verifier was found in the inspected MainActivity source. Re-check all networking classes before making a broader TLS-security claim.
 
 ### Android 17 networking and audio compatibility work — planned, not implemented
-
 These are deliberate future work items, not completed features:
 
 1. **Local network permission (API 37 target behavior):** audit the Android 17 `ACCESS_LOCAL_NETWORK` runtime permission and its target-SDK gating. Map every Lantern LAN operation: manual connection, saved-server connection, subnet discovery, health checks, reconnect polling, and any network callbacks. Design an accessible permission explanation and denial/revocation recovery. Do not raise target SDK to 37 as part of this audit.
@@ -597,8 +595,7 @@ Verified existing protections:
 Open size-boundary questions requiring deliberate policy before edits:
 - AttachmentStore.storeBase64() decodes the complete Base64 string before any size policy is checked. This affects normal repository writes and legacy migration.
 - Legacy conversation migration imports image Base64 values from SharedPreferences without a decoded-byte ceiling. Those historical values may be larger than current 512/1,024 px output, so adding an arbitrary cap could make a previously recoverable migration fail.
-- ConversationRepository.verifyExistingAttachments() decodes the retry payload into byte arrays for exact comparison; this temporarily duplicates attachment memory during retry verification.
-- Prompt import and settings-backup import currently read their selected documents fully into memory (readText() / JSONObject); unlike plain-text attachment import, these paths do not currently enforce a streaming file-size ceiling.
+- ConversationRepository.verifyExistingAttachments() decodes the retry payload into byte arrays for exact comparison; this temporarily duplicates attachment memory during retry verification.- Prompt import and settings-backup import currently read their selected documents fully into memory (readText() / JSONObject); unlike plain-text attachment import, these paths do not currently enforce a streaming file-size ceiling.
 - UI attachment previews decode Base64 and create bitmaps for attached images. Current generated images are downsampled, but legacy image strings may be larger.
 
 Next pass should establish explicit, backwards-compatible limits and accessible failure messages before enforcing them. Prefer checking encoded length before Base64 allocation, then validating decoded length; preserve legacy migration recoverability (for example, distinguish a legacy compatibility path from new user-selected attachments). Add focused tests for boundary behavior. Do not silently truncate payloads or silently skip legacy attachments.
@@ -685,3 +682,12 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - Commits: `614c6d0` (streaming Base64 reader), `5375cdc` (reader tests), `12e77e0` (wire reader into AttachmentStore).
 - Exact source was refetched after the commits. Local `testDebugUnitTest assembleDebug` verification is pending. No Android device/runtime test or memory profiling has been performed.
 - Next architectural opportunity after this focused pass: evaluate a file-backed attachment reference in the in-memory `Turn` model so loading a conversation does not retain every attachment as Base64 Strings, while preserving the existing server-specific JSON payloads and image preview behavior. Treat that as a separate, carefully staged refactor; do not combine it with this streaming-reader change.
+
+### Streaming attachment read-path build checkpoint — 2026-12-20
+
+- Maintainer pulled the streamed Base64 read-path changes and ran the agreed local workflow: `testDebugUnitTest assembleDebug`, followed by the separate Gradle daemon stop.
+- Reported result: `BUILD SUCCESSFUL in 9s`; `43 actionable tasks: 8 executed`.
+- This verifies the combined JVM unit-test and debug APK build for `AttachmentBase64Reader`, its four tests, and its integration into `AttachmentStore.readBase64()`. The reported task count indicates work was executed rather than the entire build being up to date.
+- No APK installation, Android device/runtime attachment-read test, or memory profiling was performed.
+- The implementation avoids allocating a complete raw attachment `ByteArray` on the file-backed Base64 reconstruction path, while still materialising the encoded output buffer/String required by the existing `Turn` and request contracts.
+- The next separate architecture opportunity remains a file-backed attachment reference in the in-memory `Turn` model, to avoid retaining all loaded attachment Base64 Strings. Do not mix that wider model/UI/request-serialization change into the verified streaming-reader work.
