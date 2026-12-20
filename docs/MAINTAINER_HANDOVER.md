@@ -301,3 +301,9 @@ The next three-pass work was performed on `fix/server-discovery-protocol` as fou
   ```
 - If the build succeeds, the maintainer can report only `BUILD SUCCESSFUL`. If it fails, provide `BUILD FAILED` plus the relevant preceding error lines.
 - Continue with focused automated tests and review the send/cancellation checkpoint path before starting the full ZIP backup implementation.
+
+
+### Follow-up prompt-migration safeguard
+
+- A further commit, `2a60c8b06ae4ccb668eae8a95f8ff72a4bd7c739`, preserves legacy prompt-array positions when an entry is malformed. Rather than skipping a bad entry and shifting every later positional selection, the loader retains that slot as a read-only `Unavailable prompt N` placeholder with its own UUID.
+- The latest branch source head is now `2a60c8b06ae4ccb668eae8a95f8ff72a4bd7c739`. This follow-up is also **not yet locally compiled or runtime-tested**.
