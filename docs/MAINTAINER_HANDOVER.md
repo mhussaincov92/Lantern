@@ -526,3 +526,9 @@ git pull
 - The helper runs inside the same SQLite transaction as the existing-message idempotency check; it does not modify the existing attachment rows or delete any files.
 - Commit: `3846f9c` — validate attachment identity on idempotent turn retries.
 - This change has been statically checked after editing but has **not** yet been locally compiled or tested. Request the combined unit-test/debug-build checkpoint after this batch.
+
+
+### Attachment read-size verification (2026-12-20)
+- AttachmentStore reads can now accept the byte size already recorded in SQLite. When supplied, the store checks the file length before allocating the byte array, then checks the returned byte-array length again to catch a change during the read; SHA-256 verification remains in place.
+- ConversationRepository passes each attachment row's stored byte_size and sha256 when loading a conversation and when verifying an idempotent retry. Legacy migration passes the just-written file's byte size and checksum during its readback verification.
+- This is an integrity and memory-safety improvement for unexpectedly oversized/replaced files; it is not a configurable upload limit or a complete defence against arbitrary large valid metadata. No arbitrary attachment-size policy was introduced. Awaiting local unit-test/debug-build verification; no device/runtime test performed.
