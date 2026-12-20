@@ -119,7 +119,7 @@ A process death between file creation and SQLite commit can leave an orphan file
 - `checkpointAssistantResponse(...)` updates the assistant text, token count, speed and conversation timestamp without replacing the message or attachments.
 - `getAppState(...)` / `setAppState(...)` persist small state values.
 
-The targeted checkpoint methods are now integrated into the live `MainActivity.send()` path in commits `a5168bc`, `6a4b637`, and `00b493b` (compile checkpoint pending):
+The targeted checkpoint methods are integrated into the live `MainActivity.send()` path (commits `a5168bc`, `6a4b637`, `00b493b`, and follow-up safety fixes):
 - The send path snapshots the existing turns and stable new-turn ID before launching background work.
 - If an active SQLite ID is missing but legacy in-memory turns exist, those earlier turns are first seeded into a new SQLite conversation rather than discarded.
 - The user message and attachments are checkpointed before the HTTP request starts.
@@ -129,7 +129,7 @@ The targeted checkpoint methods are now integrated into the live `MainActivity.s
 - SQLite/file work runs from the IO coroutine; Compose state updates remain on Main.
 - Legacy preference history writes are deliberately retained until the new live path has been compiled and verified.
 
-This implementation has been source-reviewed and committed, but is **not yet compile-verified**. The next action is a local `assembleDebug` checkpoint. Do not claim runtime or device verification.
+The live send/checkpoint implementation passed a local `assembleDebug` checkpoint on 2026-12-20 (`BUILD SUCCESSFUL in 14s`; 37 actionable tasks, 4 executed, 33 up-to-date). This verifies compilation and debug APK packaging only; no installation, device, or runtime test was performed. Subsequent history-deletion safety changes described below have not yet had a fresh compile checkpoint.
 
 ## 5. Current live-chat integration status
 
@@ -139,21 +139,21 @@ Known status:
 - Startup attempts the legacy import before showing the UI.
 - Startup then reads `active_conversation_id` from SQLite and restores that conversation.
 - The active-chat restore includes a guard against a late startup read overwriting a conversation the user has since opened or cleared.
-- New Chat clears the active SQLite conversation pointer.
-- Opening a history entry updates the in-memory active ID and SQLite pointer.
+- New Chat clears the active SQLite conversation pointer asynchronously; the send path waits for a pending reset before writing its next active pointer.
+- Opening a history entry loads it from SQLite, updates the in-memory active ID, and writes the active pointer.
+- The history screen lists conversations from SQLite.
+- Deleting a conversation now runs the row deletion and conditional active-pointer clear in one SQLite transaction. Attachment files are removed only after the database transaction commits.
+- The history UI clears the in-memory/current-chat compatibility state when deleting the active conversation, guards against clearing a different chat selected while deletion was in flight, and disables deletion of the active conversation while generation is busy.
 - Legacy SharedPreferences history/current-chat paths are still present as compatibility/recovery paths.
-- The most recent active-identity changes were committed as `528e35d` on `fix/server-discovery-protocol`.
+- The live send path commits the user turn and attachments before the HTTP request, checkpoints assistant output during streaming at 1,024-character intervals, and attempts a final checkpoint for success/cancellation/failure.
+- The send/checkpoint implementation passed a compile/package check on 2026-12-20. The subsequent history-deletion changes are source-reviewed but await the next compile checkpoint.
 
 Still incomplete:
-- The live `send()` path does not yet use SQLite checkpoints for new user messages and streaming assistant output.
-- It currently adds the new turn to Compose state, streams chunks into memory, and saves legacy preference history after successful completion. Cancellation and failures can therefore lose the unsaved turn/partial response.
-- The first checkpoint must preserve the existing active conversation and all its prior turns. Do not create a new random conversation containing only the latest prompt.
-- Ensure the active conversation UUID exists before sending; set `active_conversation_id` consistently.
-- Persist the user message and attachments before issuing the network request.
-- Persist partial assistant text during streaming at a sensible bounded frequency, and always make a final checkpoint.
-- On cancellation, IOException/disconnect, and other exceptions, preserve the latest available partial response.
-- Use a background dispatcher for SQLite/file work; do not block the main/UI thread.
-- Keep legacy preference writes until SQLite live operation is verified.
+- The latest history deletion changes need a fresh local `assembleDebug` checkpoint.
+- There is not yet a dedicated automated test suite covering repository checkpoint idempotency, partial-response recovery, history open/delete transitions, and active-pointer consistency.
+- Legacy SharedPreferences history writes and compatibility paths remain. Do not remove them until SQLite live operation and migration have been exercised and verified.
+- Prompt presets remain in SharedPreferences; full database-plus-attachments-plus-settings ZIP backup/restore is not implemented.
+- Continue checking startup, New Chat, history open/delete, and send interactions for races before treating the SQLite transition as complete.
 
 ### Suggested next implementation pass
 
@@ -165,7 +165,7 @@ Work through these connected areas in small commits:
 
 Inspect the current exact `send()` implementation before editing. Pay particular attention to coroutine cancellation and dispatcher boundaries. Do not assume the latest chunk has reached the database merely because it is visible in Compose state.
 
-After those changes, inspect history listing/open/delete to make SQLite the live path, then remove legacy preference writes only after verification.
+History listing/open/delete are now SQLite-backed. Continue verifying their interaction with active-chat state, then add focused persistence tests. Remove legacy preference writes only after the SQLite path has been exercised and verified.
 
 ## 6. Prompt presets and backup/restore
 
