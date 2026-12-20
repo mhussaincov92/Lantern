@@ -130,8 +130,9 @@ class MainActivity:ComponentActivity(){
   activeVoiceName=migrationPreferences.getString("tts_voice",null)
   initializeTts(migrationPreferences.getString("tts_engine",null))
   val legacyConversationSnapshot=migrationPreferences.all.toMap()
-  val conversationDatabase=LanternDatabase(this)
-  val attachmentStore=AttachmentStore(this)
+  conversationDatabase=LanternDatabase(this)
+  attachmentStore=AttachmentStore(this)
+   conversationRepository=ConversationRepository(conversationDatabase,attachmentStore)
   lifecycleScope.launch(Dispatchers.IO){
    try{
     val result=LegacyConversationMigration.migrate(conversationDatabase,legacyConversationSnapshot,attachmentStore)
@@ -139,7 +140,7 @@ class MainActivity:ComponentActivity(){
    }catch(error:Exception){
     Log.e("LanternStorage","Legacy conversation migration failed; original preferences were retained",error)
    }finally{
-    conversationDatabase.close()
+    // The activity owns this database; keep it open for live repository operations.
    }
    withContext(Dispatchers.Main){
     setContent{App(this@MainActivity)}
