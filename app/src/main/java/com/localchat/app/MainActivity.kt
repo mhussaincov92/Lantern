@@ -116,13 +116,13 @@ class MainActivity:ComponentActivity(){
      val json=contentResolver.openInputStream(uri)?.bufferedReader()?.use{JSONObject(it.readText())}?:error("File could not be opened")
      validateSettingsBackup(json,settingsBackupKeys)
      val prefs=getSharedPreferences("settings",0)
+     // Merge only values present in the backup. Older or partial backups must
+     // never erase newer settings that they do not know about.
      val editor=prefs.edit()
-     settingsBackupKeys.forEach{editor.remove(it)}
-     prefs.all.keys.filter{it.startsWith("server_settings_")}.forEach{editor.remove(it)}
      json.keys().asSequence().filter{it in settingsBackupKeys||it.startsWith("server_settings_")}.forEach{key->
       val value=json.get(key)
       when(value){
-       JSONObject.NULL->Unit
+       JSONObject.NULL->editor.remove(key)
        is Boolean->editor.putBoolean(key,value)
        is Int->editor.putInt(key,value)
        is Long->editor.putLong(key,value)
