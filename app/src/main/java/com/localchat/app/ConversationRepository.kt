@@ -108,24 +108,24 @@ internal class ConversationRepository(
         promptPresetId: String?,
         position: Int,
         messageId: String,
-        userText: String,
-        attachmentsMustBeStoredSeparately: Boolean = true
+        userText: String
     ) {
         require(conversationId.isNotBlank()) { "Conversation ID must not be blank" }
         require(title.isNotBlank()) { "Conversation title must not be blank" }
         require(messageId.isNotBlank()) { "Message ID must not be blank" }
         require(position >= 0) { "Message position must not be negative" }
-        require(attachmentsMustBeStoredSeparately) {
-            "Attachment payloads must be written to app-private files before checkpointing"
-        }
         val db = database.writableDatabase
         db.beginTransaction()
         try {
             val now = System.currentTimeMillis()
+            val originalCreatedAt = db.rawQuery(
+                "SELECT created_at FROM conversations WHERE id = ?",
+                arrayOf(conversationId)
+            ).use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else createdAt }
             val header = ContentValues().apply {
                 put("id", conversationId)
                 put("title", title)
-                put("created_at", createdAt)
+                put("created_at", originalCreatedAt)
                 put("updated_at", now)
                 put("system_prompt", systemPrompt)
                 if (promptPresetId == null) putNull("prompt_preset_id")
