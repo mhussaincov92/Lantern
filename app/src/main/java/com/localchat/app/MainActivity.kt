@@ -889,6 +889,19 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    val newTurn=Turn(prompt,"",attached.firstOrNull(),images=attached,audio=audioData)
    val requestTurns=previousTurns+newTurn
    val conversationIdAtSend=activeConversationId
+   // Snapshot request configuration on the main thread. Later UI changes must
+   // not redirect an in-flight request or its liveness probe.
+   val requestBase=base
+   val requestModel=model
+   val requestKey=key
+   val requestApiProtocol=activeApiProtocol()
+   val requestServerType=activeServerType()
+   val requestSystemPrompt=systemPrompt
+   val requestTrimContext=trimContext
+   val requestNoThinkMode=noThinkMode
+   val requestSingleImageOpenAi=singleImageOpenAi
+   val requestOllamaContext=ollamaContext
+   val requestOllamaKeepAlive=ollamaKeepAlive
    val pendingActivePointerUpdate=activePointerUpdate
    input=""
    images=emptyList()
@@ -919,7 +932,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     while(isActive&&busy){
      delay(5000)
      if(!busy)break
-     val alive=checkServerLiveness(base,key,activeApiProtocol(),activeServerType())
+     val alive=checkServerLiveness(requestBase,requestKey,requestApiProtocol,requestServerType)
      if(alive){
       consecutiveFailures=0
       if(firstToken==0L&&System.currentTimeMillis()-started>=15_000L){
@@ -977,7 +990,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      )
      withContext(Dispatchers.Main){activeConversationId=conversationId}
 
-     chat(base,model,key,activeApiProtocol(),requestTurns,systemPrompt,trimContext,noThinkMode,singleImageOpenAi,ollamaContext,ollamaKeepAlive,{call->conn=call;a.activeStreamingCall=call},{piece->
+     chat(requestBase,requestModel,requestKey,requestApiProtocol,requestTurns,requestSystemPrompt,requestTrimContext,requestNoThinkMode,requestSingleImageOpenAi,requestOllamaContext,requestOllamaKeepAlive,{call->conn=call;a.activeStreamingCall=call},{piece->
       val checkpoint=withContext(Dispatchers.Main){
        if(firstToken==0L)firstToken=System.currentTimeMillis()
        val last=turns.lastOrNull()?.takeIf{it.id==newTurn.id}?:newTurn.copy(answer=latestAssistantText,tokenCount=latestTokenCount)
