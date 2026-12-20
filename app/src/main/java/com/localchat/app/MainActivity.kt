@@ -989,12 +989,17 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
        Log.i("LanternStorage","Restored active conversation id=${conversation.id} turns=${conversation.turns.size}")
       }else{
        Log.w("LanternStorage","Active conversation id was not found: $activeId")
-       if(activeConversationSelection==initialSelection){
-        activeConversationId=null
-        withContext(Dispatchers.IO){
-         a.conversationRepository.clearActiveConversationIfMatches(activeId)
+        if(activeConversationSelection==initialSelection){
+         activeConversationId=null
+         val stalePointerCleanup = runCatching {
+          withContext(Dispatchers.IO){
+           a.conversationRepository.clearActiveConversationIfMatches(activeId)
+          }
+         }
+         stalePointerCleanup.onFailure {
+          Log.w("LanternStorage", "Could not clear a stale active conversation pointer", it)
+         }
         }
-       }
       }
      }.onFailure{error->
       Log.e("LanternStorage","Could not restore active conversation; legacy in-memory state was retained",error)
@@ -1109,14 +1114,17 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
               // Serialize pointer writes with New Chat and other history selections.
               activePointerUpdate?.join()
               if (activeConversationSelection != selectionAtOpen) return@launch
+              var pointerWriteSucceeded = true
               val pointerWrite = a.lifecycleScope.launch(Dispatchers.IO) {
                runCatching {
                 a.conversationRepository.setAppState("active_conversation_id", loaded.id)
                }.onFailure {
+                pointerWriteSucceeded = false
                 Log.e("LanternStorage", "Could not persist the selected history conversation", it)
                }
               }
               activePointerUpdate = pointerWrite
+              pointerWrite.join()
               pointerWrite.join()
               if (activeConversationSelection != selectionAtOpen) return@launch
               turns = loaded.turns.map { stored ->
@@ -1135,7 +1143,11 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
               activeConversationId = loaded.id
               activeConversationSelection++
               screen = LanternScreen.CHAT
-              announce("Conversation opened")
+              if (pointerWriteSucceeded) {
+               announce("Conversation opened")
+              } else {
+               announce("Conversation opened, but Lantern could not save it as the active chat.")
+              }
              } else {
               storedHistory = withContext(Dispatchers.IO) {
                a.conversationRepository.listConversations()
