@@ -1260,6 +1260,22 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
            onClick = {
             val selectionAtOpen = activeConversationSelection
             a.lifecycleScope.launch {
+             // A history switch must not leave the previous conversation's
+             // generation competing for the shared chat UI. Cancel it and
+             // wait for its NonCancellable final SQLite checkpoint first.
+             val generationToFinish = work
+             if (busy) {
+              livenessJob?.cancel()
+              livenessJob = null
+              conn?.cancel()
+              a.activeStreamingCall?.cancel()
+              busy = false
+              liveStatus = "Generation stopped"
+              LanternForegroundService.sync(a, false, speaking)
+              generationToFinish?.cancel()
+             }
+             generationToFinish?.join()
+             if (activeConversationSelection != selectionAtOpen) return@launch
              val loaded = withContext(Dispatchers.IO) {
               a.conversationRepository.loadConversation(entry.id)
              }
