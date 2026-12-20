@@ -950,3 +950,12 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - Inspection showed `BackupArchive.toJson()` uses Android's `org.json` framework classes. Unlike the existing Robolectric-backed persistence tests, `BackupArchiveTest` was a plain local JVM JUnit test, so Android's mockable framework methods were unavailable and raised runtime exceptions. The source-change assertion consequently observed the setup exception rather than its expected `IllegalStateException`.
 - Added `@RunWith(RobolectricTestRunner::class)` to `BackupArchiveTest` in commit `27cd44a5178788761b7250bdbc4ff9a5db49722b`, matching the existing project test convention. Production ZIP writer code was not changed and no assertions were weakened.
 - The fix is committed and the test file was re-fetched from the feature branch. **The corrected ZIP tests remain unverified until the maintainer reruns** `testDebugUnitTest assembleDebug`. Do not claim they pass until that run succeeds.
+
+
+### Backup archive Robolectric correction verified locally — 2026-12-20
+
+- After pulling commits `27cd44a` and `51c0394`, the maintainer reran `.\gradlew.bat testDebugUnitTest assembleDebug` and reported `BUILD SUCCESSFUL in 35s`, with `45 actionable tasks: 3 executed`.
+- This confirms the complete current local JVM unit-test task, including the previously failing `BackupArchiveTest` cases under Robolectric, passed on the maintainer's Windows/JDK environment, and the debug APK assembled successfully.
+- The AGP 8.7.3 / compileSdk 36 compatibility message remains a warning only; it did not prevent this successful run. Do not conflate it with the earlier test failures or change the plugin solely as part of this backup checkpoint.
+- This verifies unit tests and debug APK compilation/package only. No device installation, live SQLite snapshot, archive export, restore, or recovery workflow has been implemented or tested.
+- Next engineering gate: design and test a safe SQLite snapshot strategy for the app's supported Android SQLite versions and actual journal mode before wiring live database data into the ZIP writer. Do not copy the live database file blindly or assume WAL is disabled merely because this helper does not explicitly enable it.
