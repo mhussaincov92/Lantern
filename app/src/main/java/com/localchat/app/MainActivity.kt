@@ -607,19 +607,19 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   if(shouldAnnounce)announce(message)
   reconnectTrigger++
  }
- suspend fun handleReconnected(newBase:String,detectedProtocol:String=""){
+ suspend fun handleReconnected(newBase:String,detectedProtocol:String="",detectedServerType:String=""){
   val norm=normalizeServerUrl(newBase).ifBlank{newBase}
   val oldDedupe=serverDedupeKey(base)
   val newDedupe=serverDedupeKey(norm)
   val protocolHint=detectedProtocol.ifBlank{savedServers.firstOrNull{serverDedupeKey(it.base)==newDedupe}?.apiProtocol?:savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}?.apiProtocol.orEmpty()}
-  val serverTypeHint=savedServers.firstOrNull{serverDedupeKey(it.base)==newDedupe}?.serverType?:savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}?.serverType.orEmpty()
+  val serverTypeHint=detectedServerType.ifBlank{savedServers.firstOrNull{serverDedupeKey(it.base)==newDedupe}?.serverType?:savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}?.serverType.orEmpty()}
   Log.i("LanternNetwork","reconnect attempt serverTypeHint=${serverTypeHint.ifBlank{"unknown"}} protocolHint=${protocolHint.ifBlank{"auto"}}")
   val fetched=runCatching{fetchModels(norm,key,protocolHint,serverTypeHint)}.onFailure{Log.w("LanternNetwork","reconnect fetch failed: ${it.message}")}.getOrNull()
   withContext(Dispatchers.Main){
    if(norm!=base&&oldDedupe!=newDedupe){
     val oldEntry=savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}
     if(oldEntry!=null)migrateServerSettings(prefs,oldEntry.base,norm)
-    val backend=if(fetched?.serverType=="ollama"||detectedProtocol=="ollama")"Ollama API" else "OpenAI-compatible API"
+    val backend=when(fetched?.serverType?:detectedServerType){ "ollama"->"Ollama API"; "lm_studio"->"LM Studio"; else->"OpenAI-compatible API" }
     val migrated=if(oldEntry!=null){
      val updatedName=if(oldEntry.isCustomName&&oldEntry.name.isNotBlank())oldEntry.name else defaultServerName(norm,backend)
      savedServers.filterNot{serverDedupeKey(it.base)==newDedupe}.map{if(serverDedupeKey(it.base)==oldDedupe)it.copy(base=norm,backend=backend,apiProtocol=fetched?.apiProtocol?:detectedProtocol.ifBlank{it.apiProtocol},serverType=fetched?.serverType?:it.serverType,name=updatedName) else it}
@@ -719,8 +719,8 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     var lastSubnetScanAt=0L
     val port=runCatching{URI(normalizeServerUrl(base)).port}.getOrDefault(-1).let{if(it>0)it else 11434}
     while(isActive&&disconnected&&wifiConnected){
-     if(checkServerLiveness(base,key,activeApiProtocol())){
-      handleReconnected(base)
+     if(checkServerLiveness(base,key,activeApiProtocol(),activeServerType())){
+      handleReconnected(base,activeApiProtocol(),activeServerType())
       break
      }
      failures++
@@ -729,7 +729,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
       val found=discoverSinglePort(ctx,port).firstOrNull()
       lastSubnetScanAt=System.currentTimeMillis()
       if(found!=null){
-       handleReconnected(found.base,found.apiProtocol)
+       handleReconnected(found.base,found.apiProtocol,found.serverType)
        break
       }
      }
