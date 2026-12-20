@@ -628,7 +628,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   val fetched=fetchResult.getOrNull()
   withContext(Dispatchers.Main){
    if(fetched==null){
-    val message="Server is reachable, but model discovery failed: ${fetchResult.exceptionOrNull()?.message?:\"unknown error\"}"
+    val message="Server is reachable, but model discovery failed: ${fetchResult.exceptionOrNull()?.message?:"unknown error"}"
     Log.w("LanternNetwork",message)
     serverStatus=message;connectionBanner=message
     announce(message)
