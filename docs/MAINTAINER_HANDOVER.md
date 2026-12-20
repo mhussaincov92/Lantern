@@ -865,3 +865,18 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - No production source or database schema behavior was changed in this pass. The v1 migration and FK rules are now directly covered by tests rather than relying only on source inspection.
 - Remaining persistence work: add a fuller database integrity/recovery test matrix, exercise backup/restore end-to-end, and design the agreed staged full ZIP backup (SQLite database, attachment payloads, settings, manifest). Do not describe the existing JSON settings/history export as a full application backup.
 - No APK installation or physical-device test was performed.
+
+### SQLite schema regression tests and Android CI — 2026-12-20
+
+- The feature branch `fix/server-discovery-protocol` is intentionally ahead of `main` (233 commits at this checkpoint). It contains the newer SQLite conversation-persistence implementation and its test work. Do not switch this work onto `main` or merge draft PR #1 without the maintainer explicitly requesting it.
+- The maintainer's latest local confirmation before this batch was `BUILD SUCCESSFUL in 27s` with `45 actionable tasks: 2 executed` for `testDebugUnitTest assembleDebug`. This checkpoint included the six expanded Robolectric persistence/migration cases described above, but not the two new cases below.
+- Added `LanternDatabaseMigrationTest.kt`:
+  - `versionOneUpgradePreservesRowsAndAssignsAttachmentPositionsInRowOrder` builds a version-1 SQLite file, exercises the real helper upgrade, checks preserved rows and deterministic attachment positions, verifies the migrated storage-location trigger, and checks cascading deletion.
+  - `foreignKeysRejectOrphanAttachmentsAndCascadeConversationDeletion` checks orphan rejection, `PRAGMA foreign_key_check`, and conversation/message/attachment cascade behavior.
+  - The v1 fixture deliberately omits the storage-location CHECK so the test exercises the triggers installed by the migration.
+- Test commits: `17837c5` (initial migration/FK coverage) and `a7a863a` (assert migrated storage guards and remove unused import). The final test file was fetched again from the branch and checked. **These two new tests have not been run locally yet.**
+- Added `.github/workflows/android.yml` in commit `a50317d`. It runs `testDebugUnitTest assembleDebug` on pushes to `main` and this feature branch, on pull requests targeting `main`, and via manual dispatch; it uses Ubuntu/JDK 17 and uploads the debug APK as a 14-day artifact.
+- The workflow file was re-fetched and its contents verified. No workflow run was returned for the setup commit at the time of this handover update, so CI is configured but not yet verified green.
+- No production Kotlin source or SQLite schema behavior changed in this batch. No Android device/runtime test was performed.
+- Next local checkpoint: `git pull --ff-only`, then `.\gradlew.bat testDebugUnitTest assembleDebug`. Keep the existing session's x64 JDK 17 selection if running Robolectric on Windows ARM64.
+- Continue with the staged full ZIP backup design only after these schema tests pass. The current JSON export/import remains a settings backup with optional text-only conversation history, not a complete app-data backup.
