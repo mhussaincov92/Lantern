@@ -260,7 +260,7 @@ internal class ConversationRepository(
                 var audio: String? = null
                 db.rawQuery(
                     """
-                    SELECT attachment_type, relative_path, legacy_data
+                    SELECT attachment_type, relative_path, legacy_data, sha256
                     FROM attachments
                     WHERE message_id = ?
                     ORDER BY position ASC
@@ -270,7 +270,7 @@ internal class ConversationRepository(
                     while (attachmentCursor.moveToNext()) {
                         val relativePath = attachmentCursor.getString(1)
                         val data = if (relativePath != null) {
-                            attachmentStore.readBase64(relativePath)
+                            attachmentStore.readBase64(relativePath, attachmentCursor.getString(3))
                         } else {
                             attachmentCursor.getString(2)
                                 ?: throw IllegalStateException("Attachment has no readable storage payload")
