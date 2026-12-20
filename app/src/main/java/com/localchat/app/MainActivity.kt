@@ -76,7 +76,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.MediaType.Companion.toMediaType
 import java.util.concurrent.TimeUnit
 
-private data class ModelOption(val id:String,val isDownloaded:Boolean=true,val availabilityLabel:String?=null,val unavailableMessage:String?=null)
+private data class ModelOption(val id:String,val isDownloaded:Boolean=true,val availabilityLabel:String?=null,val unavailableMessage:String?=null,val displayName:String?=null)
 private data class SavedServer(val name:String,val base:String,val key:String="",val backend:String="",val isCustomName:Boolean=false,val apiProtocol:String="",val serverType:String="")
 private data class Server(val name:String,val base:String,val models:List<ModelOption>,val apiProtocol:String,val hasCacheMetadata:Boolean=false,val serverType:String="")
 private data class FetchedModels(val models:List<ModelOption>,val apiProtocol:String,val serverVersion:String="",val runningModels:List<String> = emptyList(),val serverType:String="")
@@ -685,6 +685,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   connectAndLoadModels(server.base,key,navigateOnSuccess=true,fromScreen=LanternScreen.SERVER_SETUP,knownProtocol=server.apiProtocol,knownServerType=server.serverType)
  }
  fun send(){
+   if(activeServerType()=="lm_studio"&&models.none{it.id==model&&it.isDownloaded}){announce("The selected LM Studio model is not loaded. Open LM Studio Model Settings and load it before chatting.");return}
    if(busy){livenessJob?.cancel();livenessJob=null;a.cancelHandsFreePending();a.stopSpeak();conn?.cancel();a.activeStreamingCall?.cancel();work?.cancel();busy=false;liveStatus="Generation stopped";LanternForegroundService.sync(a,false,false);return};if(imageBatchCount>0){announce("Please wait. Photos are still being prepared.");return};if(recordingAudio){a.stopWavRecording();return};Log.i("LanternPhotoFlow","send imageCount=${images.size} audioPresent=${attachedAudio!=null} textPresent=${input.isNotBlank()}");if(speaking)a.stopSpeak();if(input.isBlank()&&images.isEmpty()&&attachedAudio==null)return
    a.ensureNotificationPermissionIfNeeded()
    val prompt=input.trim();val attached=images.toList();val audioData=attachedAudio;input="";images=emptyList();attachedAudio=null;attachedAudioSecs=0;requestError=null;turns=turns+Turn(prompt,"",attached.firstOrNull(),images=attached,audio=audioData);busy=true;liveStatus=if(attached.isNotEmpty())"Analyzing image…" else if(audioData!=null)"Analyzing audio…" else "Working…";liveSpeed="";val started=System.currentTimeMillis();var firstToken=0L;if(audioCues)a.playCue("start")
@@ -1057,10 +1058,11 @@ if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null},tit
   SettingsHeading("LM Studio model settings")
   Text("Choose an installed language model")
   models.forEach{item->
-   Row(Modifier.fillMaxWidth().heightIn(min=52.dp).clickable{onModelSelected(item.id)}.semantics{contentDescription="${item.id}, ${item.availabilityLabel?:if(item.isDownloaded)"Loaded and ready" else "Installed, not loaded"}"},verticalAlignment=Alignment.CenterVertically){
+   Row(Modifier.fillMaxWidth().heightIn(min=52.dp).clickable{onModelSelected(item.id)}.semantics{contentDescription="${item.displayName?:item.id}, ${item.id}, ${item.availabilityLabel?:if(item.isDownloaded)"Loaded and ready" else "Installed, not loaded"}"},verticalAlignment=Alignment.CenterVertically){
     RadioButton(selected=item.id==selectedModel,onClick={onModelSelected(item.id)})
     Column(Modifier.weight(1f).padding(start=8.dp)){
-     Text(item.id)
+     Text(item.displayName?:item.id)
+     if(item.displayName!=null&&item.displayName!=item.id)Text(item.id,style=MaterialTheme.typography.bodySmall)
      Text(item.availabilityLabel?:if(item.isDownloaded)"Loaded / Ready" else "Installed, not loaded",style=MaterialTheme.typography.labelSmall)
     }
    }
@@ -1207,6 +1209,8 @@ private fun readLmStudioModels(base:String,key:String=""):List<ModelOption>?{
   val arr=payload.optJSONArray("models")?:return null
   val result=(0 until arr.length()).mapNotNull{i->
    val item=arr.optJSONObject(i)?:return@mapNotNull null
+   val type=item.optString("type")
+   if(type!="llm"&&type!="decision")return@mapNotNull null
    val id=item.optString("key").takeIf{it.isNotBlank()}?:return@mapNotNull null
    val display=item.optString("display_name").takeIf{it.isNotBlank()}?:id
    val loaded=item.optJSONArray("loaded_instances")?.length()?.let{it>0}?:false
@@ -1214,7 +1218,8 @@ private fun readLmStudioModels(base:String,key:String=""):List<ModelOption>?{
     id=id,
     isDownloaded=loaded,
     availabilityLabel=if(loaded)"Loaded / Ready" else "Installed, not loaded",
-    unavailableMessage=if(loaded)null else "This model is installed in LM Studio but is not loaded. Load it in LM Studio on your PC, then refresh Lantern's model list."
+    unavailableMessage=if(loaded)null else "This model is installed in LM Studio but is not loaded. Load it in LM Studio on your PC, then refresh Lantern's model list.",
+    displayName=display
    )
   }
   result
