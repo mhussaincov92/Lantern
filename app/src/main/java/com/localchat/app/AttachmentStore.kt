@@ -8,6 +8,13 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
 
+internal data class StoredAttachmentReference(
+    val relativePath: String,
+    val mimeType: String,
+    val byteSize: Long,
+    val sha256: String?
+)
+
 internal data class StoredAttachmentFile(
     val relativePath: String,
     val mimeType: String,
