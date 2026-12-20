@@ -1125,7 +1125,6 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
               }
               activePointerUpdate = pointerWrite
               pointerWrite.join()
-              pointerWrite.join()
               if (activeConversationSelection != selectionAtOpen) return@launch
               turns = loaded.turns.map { stored ->
                Turn(
