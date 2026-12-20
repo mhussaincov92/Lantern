@@ -144,14 +144,19 @@ Known status:
 - The history screen lists conversations from SQLite.
 - Deleting a conversation now runs the row deletion and conditional active-pointer clear in one SQLite transaction. Attachment files are removed only after the database transaction commits.
 - The history UI clears the in-memory/current-chat compatibility state when deleting the active conversation, guards against clearing a different chat selected while deletion was in flight, and disables deletion of the active conversation while generation is busy.
+- History opening now captures the selection generation before its asynchronous database read and abandons stale results if New Chat, another selection, or a user send supersedes it.
+- Active-pointer writes from history opening are serialized with pending pointer work. New Chat waits for a preceding pointer write before clearing the pointer, so an older history-open write cannot win after New Chat.
+- A user-initiated send increments the selection generation, preventing a late startup restore from replacing the newly submitted conversation state.
+- If startup finds that the stored active-conversation ID has no corresponding row, it conditionally clears only that exact stale pointer. The conditional SQL delete cannot erase a newer active ID; cleanup failures are logged.
+- History-open pointer persistence failures are logged and announced rather than silently reported as a fully persisted selection.
 - Legacy SharedPreferences history/current-chat paths are still present as compatibility/recovery paths.
 - The live send path commits the user turn and attachments before the HTTP request, checkpoints assistant output during streaming at 1,024-character intervals, and attempts a final checkpoint for success/cancellation/failure.
 - The send/checkpoint implementation passed a compile/package check on 2026-12-20. The subsequent history-deletion changes are source-reviewed but await the next compile checkpoint.
 
 Still incomplete:
-- The latest history deletion changes need a fresh local `assembleDebug` checkpoint.
-- The first compile after the history-deletion UI change failed in `MainActivity.kt:1026` with a Compose context error. The compressed one-line HISTORY branch was rewritten into explicit multiline composable scopes in commit `7cf0a89`; this correction is source-reviewed but still requires a fresh local compile checkpoint.
-- There is not yet a dedicated automated test suite covering repository checkpoint idempotency, partial-response recovery, history open/delete transitions, and active-pointer consistency.
+- The history deletion UI correction in commit `7cf0a89` passed the maintainer's local `assembleDebug` checkpoint (reported successful in 13 seconds).
+- **Further source changes made after that successful build have not yet been compiled.** They include history-open selection guards, active-pointer write ordering, send/startup restore generation protection, conditional stale-pointer cleanup, and settings-backup validation. Require a fresh local `assembleDebug` checkpoint before treating this batch as compile-verified.
+- The repository tree currently has no `app/src/test` or `app/src/androidTest` files, and `app/build.gradle.kts` has no test dependencies. No automated persistence test suite exists yet. Add a deliberate test setup before claiming checkpoint, rollback, or restore behavior is tested.
 - Legacy SharedPreferences history writes and compatibility paths remain. Do not remove them until SQLite live operation and migration have been exercised and verified.
 - Prompt presets remain in SharedPreferences; full database-plus-attachments-plus-settings ZIP backup/restore is not implemented.
 - Continue checking startup, New Chat, history open/delete, and send interactions for races before treating the SQLite transition as complete.
@@ -171,11 +176,11 @@ History listing/open/delete are now SQLite-backed. Continue verifying their inte
 
 ## 6. Prompt presets and backup/restore
 
-Prompt presets currently live in SharedPreferences (`system_prompts`, `system_prompt`, and `selected_prompt`). The agreed long-term design is to move prompt preset content into SQLite, while keeping the selected app-wide preset ID in an appropriate durable setting/state location. Conversation rows already have `system_prompt` and `prompt_preset_id` fields to preserve the prompt snapshot/reference.
+Prompt presets currently live in SharedPreferences (`system_prompts`, `system_prompt`, and `selected_prompt`). The current selected-prompt value is positional (the preset's list index encoded as a string), not a stable preset identifier. Before moving presets into SQLite, introduce stable UUID IDs, migrate old index selections safely, and update rename/delete/select behavior to use IDs rather than titles or indexes. The agreed long-term design is to move prompt preset content into SQLite, while keeping the selected app-wide preset ID in an appropriate durable setting/state location. Conversation rows already have `system_prompt` and `prompt_preset_id` fields to preserve the prompt snapshot/reference.
 
 Do not remove current prompt preference support until the SQLite prompt migration and UI paths are implemented and verified.
 
-Backup/restore is currently a legacy JSON settings export/import and does **not** provide the agreed full archive containing conversations, SQLite database, attachment files, settings, and manifest. Review both backup and restore code paths before changing them. Restore must be transactional/staged so a failed restore cannot destroy the user's current data.
+Backup/restore is currently a legacy JSON settings export/import and does **not** provide the agreed full archive containing conversations, SQLite database, attachment files, settings, and manifest. The JSON settings restore now validates that the input contains recognised Lantern backup data, checks supported value types and history object shapes before modifying preferences, and uses `commit()` so write failure is reported. This hardens the settings-only restore; it does not turn it into a full conversation backup. Review both backup and restore code paths before changing them. Restore must be transactional/staged so a failed restore cannot destroy the user's current data.
 
 ## 7. Android SDK and deprecation modernisation
 
