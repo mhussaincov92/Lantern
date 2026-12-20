@@ -3,7 +3,6 @@ package com.localchat.app
 import android.content.Context
 import android.util.Base64
 import java.io.File
-import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -39,10 +38,9 @@ internal class AttachmentStore(context: Context) {
         require(type == "image" || type == "audio") { "Unsupported attachment type" }
         require(bytes.isNotEmpty()) { "Attachment payload must not be empty" }
         require(mimeType.isNotBlank()) { "Attachment MIME type must not be blank" }
-        if (!root.exists() && !root.mkdirs()) {
-            throw IllegalStateException("Could not create the private attachment directory")
-        }
-
+        // Calculate integrity metadata before creating any filesystem state. If digest
+        // calculation fails, there is no newly-created file for the caller to recover.
+        val checksum = sha256(bytes)
         val extension = when (mimeType.lowercase()) {
             "image/jpeg" -> "jpg"
             "image/png" -> "png"
@@ -53,27 +51,13 @@ internal class AttachmentStore(context: Context) {
             else -> if (type == "image") "img" else "audio"
         }
         val name = "${UUID.randomUUID()}.$extension"
-        val destination = File(root, name)
-        val temporary = File(root, "$name.tmp")
-        try {
-            FileOutputStream(temporary).use { output ->
-                output.write(bytes)
-                output.fd.sync()
-            }
-            if (!temporary.renameTo(destination)) {
-                throw IllegalStateException("Could not finalise the attachment file")
-            }
-        } catch (error: Exception) {
-            temporary.delete()
-            destination.delete()
-            throw error
-        }
+        AttachmentFileWriter(root).write(name, bytes)
 
         return StoredAttachmentFile(
             relativePath = "$ATTACHMENT_DIRECTORY/$name",
             mimeType = mimeType,
             byteSize = bytes.size.toLong(),
-            sha256 = sha256(bytes)
+            sha256 = checksum
         )
     }
 
