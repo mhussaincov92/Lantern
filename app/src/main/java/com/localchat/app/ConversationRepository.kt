@@ -558,8 +558,9 @@ internal class ConversationRepository(
      * A stable backup key makes repeated restores update the same imported conversation.
      * Existing conversations not present in the backup are left untouched.
      */
-    fun restoreTextHistory(history: JSONObject, historyTimes: JSONObject): Int {
+    fun restoreBackupHistory(history: JSONObject, historyTimes: JSONObject): Int {
         val db = database.writableDatabase
+        val createdAttachmentPaths = mutableListOf<String>()
         var restored = 0
         db.beginTransaction()
         try {
@@ -617,29 +618,20 @@ internal class ConversationRepository(
                     check(db.update("conversations", header, "id = ?", arrayOf(conversationId)) == 1) {
                         "Could not update restored conversation '$title'"
                     }
-                    // Backup-imported conversations are text-only; replacing their
-                    // messages cannot orphan attachment payloads.
                     db.delete("messages", "conversation_id = ?", arrayOf(conversationId))
                 }
 
                 for (position in 0 until turns.length()) {
                     val turn = turns.optJSONObject(position)
                         ?: throw IllegalArgumentException("Backup conversation '$title' contains an invalid turn")
-                    val images = turn.optJSONArray("images")
-                    require(images == null || images.length() == 0) {
-                        "Backup conversation '$title' contains image data; this restore supports text-only history"
-                    }
-                    val image = turn.opt("image")
-                    require(image == null || image === JSONObject.NULL || image == "") {
-                        "Backup conversation '$title' contains image data; this restore supports text-only history"
-                    }
                     val tokens = (turn.opt("tokens") as? Number)?.toInt() ?: 0
                     val speed = (turn.opt("speed") as? Number)?.toDouble() ?: 0.0
                     require(tokens >= 0 && speed.isFinite() && speed >= 0.0) {
                         "Backup conversation '$title' contains invalid response statistics"
                     }
+                    val messageId = UUID.randomUUID().toString()
                     val message = ContentValues().apply {
-                        put("id", UUID.randomUUID().toString())
+                        put("id", messageId)
                         put("conversation_id", conversationId)
                         put("position", position)
                         put("user_text", turn.optString("user", ""))
@@ -649,12 +641,50 @@ internal class ConversationRepository(
                         put("created_at", updatedAt)
                     }
                     db.insertOrThrow("messages", null, message)
+
+                    val images = when (val value = turn.opt("images")) {
+                        null, JSONObject.NULL -> when (val legacyImage = turn.opt("image")) {
+                            null, JSONObject.NULL -> emptyList()
+                            is String -> if (legacyImage.isBlank() || legacyImage == "null") emptyList() else listOf(legacyImage)
+                            else -> throw IllegalArgumentException("Backup image data is invalid")
+                        }
+                        is JSONArray -> (0 until value.length()).map { imageIndex ->
+                            val image = value.opt(imageIndex)
+                            require(image is String && image.isNotBlank() && image != "null") {
+                                "Backup image attachment $imageIndex is invalid"
+                            }
+                            image
+                        }
+                        else -> throw IllegalArgumentException("Backup image data must be an array")
+                    }
+                    images.forEachIndexed { imageIndex, image ->
+                        insertAttachment(
+                            db = db,
+                            messageId = messageId,
+                            type = "image",
+                            data = image,
+                            mimeType = "image/jpeg",
+                            position = imageIndex,
+                            createdPaths = createdAttachmentPaths
+                        )
+                    }
                 }
                 restored++
             }
             db.setTransactionSuccessful()
+        } catch (error: Exception) {
+            createdAttachmentPaths.forEach { path ->
+                runCatching { attachmentStore.delete(path) }
+            }
+            throw error
         } finally {
             db.endTransaction()
+        }
+        if (restored > 0) {
+            runCatching { cleanupUnreferencedAttachments() }
+                .onFailure {
+                    Log.e("LanternStorage", "Could not clean up replaced backup attachment files", it)
+                }
         }
         return restored
     }
