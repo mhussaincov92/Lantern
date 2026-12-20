@@ -31,7 +31,7 @@ Working preferences:
 
 ### Repository workflow
 
-- Local clone: `C:\\users\\majid\\git\\lantern`
+- Local clone: `C:\users\majid\git\lantern`
 - GitHub repository: `mhussaincov92/Lantern`
 - Working branch: `fix/server-discovery-protocol`
 - Draft PR #1: https://github.com/mhussaincov92/Lantern/pull/1 (do not merge)
@@ -457,7 +457,7 @@ These are deliberate future work items, not completed features:
 Run both the unit-test task and debug APK build in one Gradle invocation:
 ```powershell
 git pull
-.\\gradlew.bat testDebugUnitTest assembleDebug > build.log 2>&1; Get-Content build.log -Tail 35
+.\gradlew.bat testDebugUnitTest assembleDebug > build.log 2>&1; Get-Content build.log -Tail 35
 ```
 - On success, report `BUILD SUCCESSFUL` and whether the test task completed.
 - On failure, provide `BUILD FAILED` plus the relevant final error lines.
@@ -937,7 +937,7 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - Enforced the writer allow-list, duplicate-name rejection, managed attachment UUID/extension naming, and limits of 1 MiB manifest, 2 GiB per payload, 4 GiB total payload, and 1,024 attachments.
 - Added `BackupArchiveTest.kt` in commit `4c5401d`, then corrected attachment digest selection in `cd2d001`. Tests cover ZIP contents/manifest metadata, attachment naming, duplicate/missing/traversal rejection, source mutation between passes, and caller-owned output stream lifetime.
 - Updated `docs/BACKUP_RESTORE_DESIGN.md` to distinguish implemented writer work from outstanding restore functionality.
-- These new ZIP writer tests have **not yet been run by the maintainer**. The next local checkpoint is `git pull --ff-only`, followed by `.\\gradlew.bat testDebugUnitTest assembleDebug`.
+- These new ZIP writer tests have **not yet been run by the maintainer**. The next local checkpoint is `git pull --ff-only`, followed by `.\gradlew.bat testDebugUnitTest assembleDebug`.
 - No live export integration, SQLite snapshot, attachment enumeration, preferences snapshot, ZIP reader/manifest validator, restore staging, recovery journal, SAF flow, or UI exists yet. Do not describe Lantern as having a working full backup/restore feature.
 - No production conversation storage behavior or SQLite schema changed. No changes were made to the Python `lantern-kb` repository.
 
