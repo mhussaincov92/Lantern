@@ -652,3 +652,13 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - Reported result: `BUILD SUCCESSFUL in 12s`; `43 actionable tasks: 7 executed`.
 - This confirms the changed tasks executed and the combined JVM unit-test/debug APK build completed successfully for the Compose attachment-preview decode-caching change.
 - No device install, Compose runtime test, or memory profiling was performed.
+
+### Stream Base64 attachment decoding directly to durable files — 2026-12-20
+
+- Reworked `AttachmentFileWriter` to accept an `InputStream`, copy in 8 KiB chunks, calculate SHA-256 and byte size during the copy, fsync the temporary file, then rename it into place.
+- `AttachmentStore.storeBase64()` now wraps the encoded ASCII input in Android's `Base64InputStream` and streams decoded bytes into the writer. It no longer materialises a second full decoded attachment `ByteArray` before writing.
+- The original Base64 string and its ASCII representation still exist during this operation; this change specifically removes the additional full decoded-payload array. No arbitrary attachment-size cap was introduced.
+- Existing safeguards retained: type/MIME validation, generated UUID filenames, same-directory temporary file, fsync, rename, temporary-file cleanup, orphan recovery compatibility, and persisted SHA-256/byte-size metadata. Empty decoded payloads are rejected. The stream writer reports metadata from the exact bytes it wrote.
+- Writer tests now cover multi-chunk payload persistence plus computed byte size/checksum, empty-stream rejection, write failure cleanup, rename failure cleanup, and cleanup-failure recovery behavior.
+- Commits: `ac62b9f` (stream writer), `5854916` (stream Base64 decoding), `e2d04a8` (stream-writer tests).
+- Exact committed source was refetched and checked for the stream path, fsync, metadata, and test cases. Local JVM tests/debug APK build are still required. No device-level memory profiling or Android Base64 runtime test has been performed.
