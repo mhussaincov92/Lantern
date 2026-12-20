@@ -568,3 +568,13 @@ git pull
 - Exact committed source was refetched. Static review confirms AttachmentStore delegates to the extracted writer and the four success/failure test cases are present. These new tests and source changes have not yet been run through Gradle; maintainer verification is pending.
 - No simulated SQLite commit failure, real disk-full condition, Android process kill, or device/runtime test was performed. The injected tests exercise the writer's filesystem boundary on the JVM, not Android filesystem/storage hardware behavior.
 - Future build checkpoints should run testDebugUnitTest assembleDebug and then gradlew --stop so idle Gradle daemons are shut down after packaging. This only stops Gradle daemons for the wrapper version; it does not terminate unrelated Java processes or reduce peak build memory.
+
+
+### Attachment writer unit-test and APK build checkpoint — 2026-12-20
+
+- Maintainer ran the split PowerShell workflow: `git pull`, then `.\gradlew.bat testDebugUnitTest assembleDebug`, then `.\gradlew.bat --stop`.
+- Maintainer reported `BUILD SUCCESSFUL in 2s` and `43 actionable tasks: 43 up-to-date`.
+- Treat the current JVM unit-test task (including the four AttachmentFileWriter failure/success tests and the existing ServerUrlValidator tests) and debug APK build as successful for the current branch source. Gradle reports all tasks up to date, so this run confirms the checked build state but does not necessarily represent fresh task execution.
+- Gradle daemon shutdown was issued as a separate command. This stops daemons for this wrapper Gradle version only; it does not terminate unrelated Java processes.
+- This is a local JVM test/build checkpoint only. No APK installation, Android device/runtime, real disk-full, process-kill, or physical storage failure test was performed.
+- The maintainer reports the combined redirection/exit-code PowerShell command was troublesome; prefer the three separate commands above rather than requiring a compound command.
