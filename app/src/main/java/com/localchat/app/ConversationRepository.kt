@@ -406,20 +406,37 @@ internal class ConversationRepository(
 
     fun deleteConversation(id: String): Boolean {
         val db = database.writableDatabase
-        val paths = db.rawQuery(
-            """
-            SELECT a.relative_path
-            FROM attachments a
-            INNER JOIN messages m ON m.id = a.message_id
-            WHERE m.conversation_id = ? AND a.relative_path IS NOT NULL
-            """.trimIndent(),
-            arrayOf(id)
-        ).use { cursor ->
-            buildList {
-                while (cursor.moveToNext()) add(cursor.getString(0))
+        val paths = mutableListOf<String>()
+        var deleted = false
+        db.beginTransaction()
+        try {
+            db.rawQuery(
+                """
+                SELECT a.relative_path
+                FROM attachments a
+                INNER JOIN messages m ON m.id = a.message_id
+                WHERE m.conversation_id = ? AND a.relative_path IS NOT NULL
+                """.trimIndent(),
+                arrayOf(id)
+            ).use { cursor ->
+                while (cursor.moveToNext()) paths.add(cursor.getString(0))
             }
+
+            deleted = db.delete("conversations", "id = ?", arrayOf(id)) > 0
+            if (deleted) {
+                // Clear only a pointer to this conversation; never disturb a newer selection.
+                db.delete(
+                    "app_state",
+                    "key = ? AND value = ?",
+                    arrayOf("active_conversation_id", id)
+                )
+                db.setTransactionSuccessful()
+            }
+        } finally {
+            db.endTransaction()
         }
-        val deleted = db.delete("conversations", "id = ?", arrayOf(id)) > 0
+
+        // Files are removed only after the database transaction commits.
         if (deleted) paths.forEach { path -> runCatching { attachmentStore.delete(path) } }
         return deleted
     }
