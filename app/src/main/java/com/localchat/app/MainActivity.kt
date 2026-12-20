@@ -671,6 +671,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    reconnectJob?.cancel()
    reconnectJob=a.lifecycleScope.launch(Dispatchers.IO){
     var failures=0
+    var lastSubnetScanAt=0L
     val port=runCatching{URI(normalizeServerUrl(base)).port}.getOrDefault(-1).let{if(it>0)it else 11434}
     while(isActive&&disconnected&&wifiConnected){
      if(checkServerLiveness(base,key)){
@@ -678,8 +679,10 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
       break
      }
      failures++
-     if(failures>=3){
+     val now=System.currentTimeMillis()
+     if(failures>=3&&(lastSubnetScanAt==0L||now-lastSubnetScanAt>=30_000L)){
       val found=discoverSinglePort(ctx,port).firstOrNull()
+      lastSubnetScanAt=System.currentTimeMillis()
       if(found!=null){
        handleReconnected(found.base)
        break
