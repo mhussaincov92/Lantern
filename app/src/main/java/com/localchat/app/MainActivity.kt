@@ -1023,7 +1023,110 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
  Scaffold(topBar={TopAppBar(navigationIcon={if(screen!=LanternScreen.CHAT)IconButton(onClick={navigateBack()},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Back"}){Icon(Icons.Default.ArrowBack,"Back")}},title={Text(title,fontWeight=FontWeight.SemiBold)},actions={if(screen==LanternScreen.CHAT){IconButton(onClick={livenessJob?.cancel();livenessJob=null;if(busy){conn?.cancel();a.activeStreamingCall?.cancel();work?.cancel();busy=false;LanternForegroundService.sync(a,false,speaking)};saveHistory();turns=emptyList();activeConversationId=null;activeConversationSelection++;activePointerUpdate=a.lifecycleScope.launch(Dispatchers.IO){runCatching{a.conversationRepository.setAppState("active_conversation_id",null)}.onFailure{Log.e("LanternStorage","Could not clear active conversation pointer for New Chat",it)}};input="";images=emptyList();attachedAudio=null;attachedAudioSecs=0;requestError=null;liveStatus="";liveSpeed="";prefs.edit().putString("current_chat","[]").apply();announce("New chat started")},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="New chat"}){Icon(Icons.Default.Add,"New chat")};IconButton(onClick={screen=LanternScreen.HISTORY},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Chat history"}){Icon(Icons.Default.History,"History")};IconButton(onClick={screen=LanternScreen.SERVER_SETUP},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Server setup"}){Icon(Icons.Default.Dns,"Server setup")};IconButton(onClick={screen=LanternScreen.SETTINGS},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Settings"}){Icon(Icons.Default.Settings,"Settings")};IconButton(onClick={a.exportText=turns.joinToString("\n\n"){"You: ${it.user}\n\nLantern: ${it.answer}"};a.export.launch("lantern-chat.txt")},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Export chat"}){Icon(Icons.Default.FileDownload,"Export")}}})}){padding->
   when(screen){
    LanternScreen.CHAT->ChatScreenContent(turns,input,{input=it},images,imageBatchCount,{images=it},attachedAudio,attachedAudioSecs,{attachedAudio=null;attachedAudioSecs=0},recordingAudio,connectionBanner,::reconnectNow,busy,liveStatus,liveSpeed,showSpeed,showOcr,speakSpeed,stripThinkFromTts,quickChat,requestError,speaking,activeServerDisplayName(),model,{if(models.isNotEmpty()){modelReturnScreen=LanternScreen.CHAT;screen=LanternScreen.SELECT_MODEL}else{connectAndLoadModels(base,key,navigateOnSuccess=true,fromScreen=LanternScreen.CHAT)}},a,::send,{index->val selected=turns.getOrNull(index)?:return@ChatScreenContent;turns=turns.take(index);input=selected.user;images=selected.images.ifEmpty{selected.image?.let(::listOf).orEmpty()};attachedAudio=selected.audio;requestError=null;send()},{index,instruction->val selected=turns.getOrNull(index)?:return@ChatScreenContent;turns=turns.take(index+1);images=emptyList();attachedAudio=null;input=instruction;requestError=null;send()},padding)
-    LanternScreen.HISTORY->{LazyColumn(Modifier.fillMaxSize().padding(padding),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){if(storedHistory.isEmpty())item{Text("No saved conversations yet.")};items(storedHistory,key={it.id}){entry->Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){Text(entry.title,style=MaterialTheme.typography.titleMedium);Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(entry.updatedAt)),style=MaterialTheme.typography.bodySmall);Text("${entry.turnCount} ${if(entry.turnCount==1)"message" else "messages"}",style=MaterialTheme.typography.bodySmall);Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Button(onClick={a.lifecycleScope.launch{val loaded=withContext(Dispatchers.IO){a.conversationRepository.loadConversation(entry.id)};if(loaded!=null){turns=loaded.turns.map{stored->Turn(stored.user,stored.answer,stored.images.firstOrNull(),stored.tokenCount,stored.speedTps,stored.images,stored.audio,stored.id,stored.createdAt)};activeConversationId=loaded.id;activeConversationSelection++;withContext(Dispatchers.IO){a.conversationRepository.setAppState("active_conversation_id",loaded.id)};screen=LanternScreen.CHAT;announce("Conversation opened")}else{storedHistory=withContext(Dispatchers.IO){a.conversationRepository.listConversations()};announce("Conversation could not be found")}}},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Open conversation ${entry.title}"}){Text("Open")};OutlinedButton(onClick={a.lifecycleScope.launch{val selectionAtDelete=activeConversationSelection;val wasActive=activeConversationId==entry.id;val deleted=withContext(Dispatchers.IO){a.conversationRepository.deleteConversation(entry.id)};if(deleted){if(wasActive&&activeConversationId==entry.id&&activeConversationSelection==selectionAtDelete){activeConversationId=null;activeConversationSelection++;turns=emptyList();prefs.edit().putString("current_chat","[]").apply()};storedHistory=withContext(Dispatchers.IO){a.conversationRepository.listConversations()};announce("Conversation deleted")}else announce("Conversation could not be deleted")}},enabled={!busy||activeConversationId!=entry.id},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Delete conversation ${entry.title}"}){Text("Delete")}}}}}}}
+    LanternScreen.HISTORY -> {
+     LazyColumn(
+      modifier = Modifier.fillMaxSize().padding(padding),
+      contentPadding = PaddingValues(16.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp)
+     ) {
+      if (storedHistory.isEmpty()) {
+       item { Text("No saved conversations yet.") }
+      }
+      items(storedHistory, key = { it.id }) { entry ->
+       Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp)) {
+         Text(entry.title, style = MaterialTheme.typography.titleMedium)
+         Text(
+          java.text.DateFormat.getDateTimeInstance().format(java.util.Date(entry.updatedAt)),
+          style = MaterialTheme.typography.bodySmall
+         )
+         Text(
+          "${entry.turnCount} ${if (entry.turnCount == 1) "message" else "messages"}",
+          style = MaterialTheme.typography.bodySmall
+         )
+         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Button(
+           onClick = {
+            a.lifecycleScope.launch {
+             val loaded = withContext(Dispatchers.IO) {
+              a.conversationRepository.loadConversation(entry.id)
+             }
+             if (loaded != null) {
+              turns = loaded.turns.map { stored ->
+               Turn(
+                stored.user,
+                stored.answer,
+                stored.images.firstOrNull(),
+                stored.tokenCount,
+                stored.speedTps,
+                stored.images,
+                stored.audio,
+                stored.id,
+                stored.createdAt
+               )
+              }
+              activeConversationId = loaded.id
+              activeConversationSelection++
+              withContext(Dispatchers.IO) {
+               a.conversationRepository.setAppState("active_conversation_id", loaded.id)
+              }
+              screen = LanternScreen.CHAT
+              announce("Conversation opened")
+             } else {
+              storedHistory = withContext(Dispatchers.IO) {
+               a.conversationRepository.listConversations()
+              }
+              announce("Conversation could not be found")
+             }
+            }
+           },
+           modifier = Modifier.heightIn(min = 48.dp).semantics {
+            contentDescription = "Open conversation ${entry.title}"
+           }
+          ) {
+           Text("Open")
+          }
+          OutlinedButton(
+           onClick = {
+            a.lifecycleScope.launch {
+             val selectionAtDelete = activeConversationSelection
+             val wasActive = activeConversationId == entry.id
+             val deleted = withContext(Dispatchers.IO) {
+              a.conversationRepository.deleteConversation(entry.id)
+             }
+             if (deleted) {
+              if (
+               wasActive &&
+               activeConversationId == entry.id &&
+               activeConversationSelection == selectionAtDelete
+              ) {
+               activeConversationId = null
+               activeConversationSelection++
+               turns = emptyList()
+               prefs.edit().putString("current_chat", "[]").apply()
+              }
+              storedHistory = withContext(Dispatchers.IO) {
+               a.conversationRepository.listConversations()
+              }
+              announce("Conversation deleted")
+             } else {
+              announce("Conversation could not be deleted")
+             }
+            }
+           },
+           enabled = !busy || activeConversationId != entry.id,
+           modifier = Modifier.heightIn(min = 48.dp).semantics {
+            contentDescription = "Delete conversation ${entry.title}"
+           }
+          ) {
+           Text("Delete")
+          }
+         }
+        }
+       }
+      }
+     }
+    }
    LanternScreen.SERVER_SETUP->{
     var manualUrl by remember(base){mutableStateOf(base)}
     var manualKey by remember(key){mutableStateOf(key)}
