@@ -95,6 +95,93 @@ internal class ConversationRepository(
         }
     }
 
+    /**
+     * Creates or updates the conversation header and inserts one durable user turn.
+     * The caller supplies a stable message ID so later streaming checkpoints update
+     * this exact row rather than creating duplicate turns.
+     */
+    fun checkpointNewTurn(
+        conversationId: String,
+        title: String,
+        createdAt: Long,
+        systemPrompt: String,
+        promptPresetId: String?,
+        position: Int,
+        messageId: String,
+        userText: String,
+        attachmentsMustBeStoredSeparately: Boolean = true
+    ) {
+        require(conversationId.isNotBlank()) { "Conversation ID must not be blank" }
+        require(title.isNotBlank()) { "Conversation title must not be blank" }
+        require(messageId.isNotBlank()) { "Message ID must not be blank" }
+        require(position >= 0) { "Message position must not be negative" }
+        require(attachmentsMustBeStoredSeparately) {
+            "Attachment payloads must be written to app-private files before checkpointing"
+        }
+        val db = database.writableDatabase
+        db.beginTransaction()
+        try {
+            val now = System.currentTimeMillis()
+            val header = ContentValues().apply {
+                put("id", conversationId)
+                put("title", title)
+                put("created_at", createdAt)
+                put("updated_at", now)
+                put("system_prompt", systemPrompt)
+                if (promptPresetId == null) putNull("prompt_preset_id")
+                else put("prompt_preset_id", promptPresetId)
+            }
+            val changed = db.update("conversations", header, "id = ?", arrayOf(conversationId))
+            if (changed == 0) db.insertOrThrow("conversations", null, header)
+
+            val message = ContentValues().apply {
+                put("id", messageId)
+                put("conversation_id", conversationId)
+                put("position", position)
+                put("user_text", userText)
+                put("assistant_text", "")
+                put("token_count", 0)
+                put("speed_tps", 0.0)
+                put("created_at", now)
+            }
+            db.insertOrThrow("messages", null, message)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /** Persist a streaming response without replacing the message or its attachments. */
+    fun checkpointAssistantResponse(
+        messageId: String,
+        assistantText: String,
+        tokenCount: Int,
+        speedTps: Double,
+        updatedAt: Long = System.currentTimeMillis()
+    ) {
+        require(messageId.isNotBlank()) { "Message ID must not be blank" }
+        val db = database.writableDatabase
+        db.beginTransaction()
+        try {
+            val values = ContentValues().apply {
+                put("assistant_text", assistantText)
+                put("token_count", tokenCount)
+                put("speed_tps", speedTps)
+            }
+            check(db.update("messages", values, "id = ?", arrayOf(messageId)) == 1) {
+                "Cannot checkpoint response: message '$messageId' does not exist"
+            }
+            db.execSQL(
+                "UPDATE conversations SET updated_at = ? WHERE id = " +
+                    "(SELECT conversation_id FROM messages WHERE id = ?)",
+                arrayOf(updatedAt, messageId)
+            )
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun loadConversation(id: String): StoredConversation? {
         val db = database.readableDatabase
         val header = db.rawQuery(
@@ -132,7 +219,7 @@ internal class ConversationRepository(
                 var audio: String? = null
                 db.rawQuery(
                     """
-                    SELECT attachment_type, legacy_data
+                    SELECT attachment_type, relative_path, legacy_data
                     FROM attachments
                     WHERE message_id = ?
                     ORDER BY position ASC
@@ -140,7 +227,14 @@ internal class ConversationRepository(
                     arrayOf(messageId)
                 ).use { attachmentCursor ->
                     while (attachmentCursor.moveToNext()) {
-                        val data = attachmentCursor.getString(1) ?: continue
+                        val relativePath = attachmentCursor.getString(1)
+                        if (relativePath != null) {
+                            throw IllegalStateException(
+                                "Attachment file '$relativePath' cannot yet be loaded by this repository"
+                            )
+                        }
+                        val data = attachmentCursor.getString(2)
+                            ?: throw IllegalStateException("Attachment has no readable storage payload")
                         when (attachmentCursor.getString(0)) {
                             "image" -> images.add(data)
                             "audio" -> audio = data
