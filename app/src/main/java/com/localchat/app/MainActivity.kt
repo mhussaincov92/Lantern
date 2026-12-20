@@ -112,33 +112,59 @@ class MainActivity:ComponentActivity(){
   var transferText:String=""
   val exportPrompt=registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")){uri->if(uri!=null)runCatching{contentResolver.openOutputStream(uri)?.bufferedWriter()?.use{it.write(transferText)}}.onFailure{onPermissionIssue?.invoke("Prompt export failed: ${it.message}")}}
   val importPrompt=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)runCatching{contentResolver.openInputStream(uri)?.let{BoundedTextImport.read(it,MAX_PROMPT_IMPORT_BYTES)}?:error("File could not be opened")}.onSuccess{transferText=it;onPromptImported?.invoke(it)}.onFailure{onPermissionIssue?.invoke("Prompt import failed: ${it.message}")}}
-  val exportBackup=registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->if(uri!=null)runCatching{val prefs=getSharedPreferences("settings",0);val all=prefs.all.filterKeys{it in settingsBackupKeys||it.startsWith("server_settings_")};val json=JSONObject();all.forEach{(k,v)->json.put(k,when(v){is Set<*>->JSONArray(v.toList());else->v})};if(includeHistoryInBackup){
-      val rawHist=JSONObject(prefs.getString("history","{}")?:"{}")
-      val textOnlyHist=JSONObject()
-      rawHist.keys().forEach{title->
-       val rawEntry=rawHist.get(title)
-       val turnsArr=when(rawEntry){
-        is JSONArray->rawEntry
-        is JSONObject->rawEntry.opt("turns") as? JSONArray?:error("History entry '$title' has no turns array")
-        else->error("History entry '$title' has an invalid format")
+  val exportBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+   if (uri != null) lifecycleScope.launch(Dispatchers.IO) {
+    val result = runCatching {
+     val prefs = getSharedPreferences("settings", 0)
+     val all = prefs.all.filterKeys {
+      it in settingsBackupKeys || it.startsWith("server_settings_")
+     }
+     val json = JSONObject()
+     all.forEach { (key, value) ->
+      json.put(key, when (value) {
+       is Set<*> -> JSONArray(value.toList())
+       else -> value
+      })
+     }
+     if (includeHistoryInBackup) {
+      // Export the canonical SQLite conversations, not the legacy preferences
+      // mirror. This includes durable in-progress user turns and avoids stale history.
+      val history = JSONObject()
+      val historyTimes = JSONObject()
+      conversationRepository.listConversations().forEach { summary ->
+       val conversation = conversationRepository.loadConversation(summary.id)
+        ?: error("Conversation '${summary.title}' disappeared during backup export")
+       val turns = JSONArray()
+       conversation.turns.forEach { turn ->
+        turns.put(
+         JSONObject()
+          .put("user", turn.user)
+          .put("answer", turn.answer)
+          .put("tokens", turn.tokenCount)
+          .put("speed", turn.speedTps)
+        )
        }
-       val cleanArr=JSONArray()
-       for(i in 0 until turnsArr.length()){
-        val o=turnsArr.optJSONObject(i)?:error("History entry '$title' contains an invalid turn at position $i")
-        require((o.opt("user")==null||o.opt("user") is String)&&
-         (o.opt("answer")==null||o.opt("answer") is String)&&
-         (o.opt("tokens")==null||o.opt("tokens") is Number)&&
-         (o.opt("speed")==null||o.opt("speed") is Number)){
-         "History entry '$title' contains invalid message data"
-        }
-        cleanArr.put(JSONObject().put("user",o.optString("user")).put("answer",o.optString("answer")).put("tokens",o.optInt("tokens")).put("speed",o.optDouble("speed")))
-       }
-       textOnlyHist.put(title,cleanArr)
+       history.put(
+        conversation.id,
+        JSONObject()
+         .put("title", conversation.title)
+         .put("turns", turns)
+       )
+       historyTimes.put(conversation.id, conversation.updatedAt)
       }
-      val historyTimes=JSONObject(prefs.getString("history_times","{}")?:"{}")
-      json.put("history",textOnlyHist)
-      json.put("history_times",historyTimes)
-     };contentResolver.openOutputStream(uri)?.bufferedWriter()?.use{it.write(json.toString(2))}?:error("File could not be opened")}.onFailure{onPermissionIssue?.invoke("Settings export failed: ${it.message}")}}
+      json.put("history", history)
+      json.put("history_times", historyTimes)
+     }
+     contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
+      it.write(json.toString(2))
+     } ?: error("File could not be opened")
+    }
+    withContext(Dispatchers.Main) {
+     result.onSuccess { announce("Settings backup exported successfully") }
+      .onFailure { onPermissionIssue?.invoke("Settings export failed: ${it.message}") }
+    }
+   }
+  }
    val importBackup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
     if (uri != null) lifecycleScope.launch(Dispatchers.IO) {
      var restoredHistoryCount = 0
