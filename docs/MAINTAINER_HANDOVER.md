@@ -889,3 +889,12 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - The corrected workflow file was re-fetched and verified. A successful run of the corrected revision has not yet been observed; do not report CI as green. The next push-triggered run should confirm the fix.
 - The workflow's original failed run checked out commit `4024522`; it therefore did not include the later test-teardown cleanup commit `1d37004` or the corrected workflow. The new migration tests remain locally unverified until the maintainer's next `testDebugUnitTest assembleDebug` run.
 - Current work remains on `fix/server-discovery-protocol`; no merge or rebase onto `main` was performed.
+
+### Legacy image-bearing JSON restore regression coverage — 2026-12-20
+
+- Added two Robolectric tests to `ConversationRepositoryTest.kt` in commit `b2e4bfb`:
+  1. `restoreImportsLegacyImagePayloadIntoManagedAttachmentStorage` restores an older title-keyed history entry with a single legacy `image` Base64 field, then verifies the image is migrated into app-private managed storage with MIME type, byte size, SHA-256 verification, and readable original bytes.
+  2. `failedImageBackupRestoreRollsBackExistingConversationAndNewFiles` first imports a stable-key conversation with an image, then attempts to replace it with a valid image followed by invalid Base64. It asserts the existing conversation/message/attachment remain intact and the newly created replacement file is removed.
+- The updated test file was re-fetched and inspected. These tests have **not** yet run locally. The next successful `testDebugUnitTest assembleDebug` checkpoint should include them together with the schema-upgrade and foreign-key tests.
+- The repository implementation already stages conversation row replacement inside a SQLite transaction, tracks newly created attachment paths for rollback cleanup, and reconciles obsolete files after commit. These tests now exercise the important image-bearing restore/rollback path directly.
+- Do not call this a full ZIP backup: it remains the JSON settings/history import path, and exported history is text-only. The full SQLite + attachment payload + settings + manifest archive is still outstanding.
