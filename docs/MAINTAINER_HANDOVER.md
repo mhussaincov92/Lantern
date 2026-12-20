@@ -464,3 +464,11 @@ git pull
 3. Review saved-server parsing and URL normalization call sites for any fallback that bypasses validation.
 4. Review attachment URI/path trust boundaries and import size limits.
 5. Keep full ZIP backup, SQLite prompt-preset migration and Android 16/17 target-SDK work separate; do not increase target SDK during this security batch.
+
+### Additional send-path race fix in the same batch
+
+- The send path now snapshots the selected server base URL, model, API key, API protocol, server type, system prompt and request-generation options on the main/UI thread before launching background work.
+- The chat request and its liveness monitor use that same snapshot.
+- This prevents a later settings/server selection change from causing an in-flight request to use a different endpoint or credentials from the endpoint being monitored, and avoids reading Compose-backed mutable state from the IO coroutine for these request arguments.
+- This change has only been source-reviewed/refetched; it has not been locally compiled or runtime-tested yet.
+- Commit: `895fb41` — snapshot server configuration for each chat turn.
