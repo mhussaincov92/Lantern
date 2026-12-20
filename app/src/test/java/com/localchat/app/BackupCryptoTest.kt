@@ -118,4 +118,34 @@ class BackupCryptoTest {
 
         assertTrue(failure is java.io.EOFException)
     }
+
+    @Test
+    fun modifiedCiphertextMayWriteProvisionalPlaintextBeforeAuthenticationFails() {
+        val plaintext = ByteArray(96 * 1024) { (it % 251).toByte() }
+        val encrypted = ByteArrayOutputStream()
+        BackupCrypto.encrypt(
+            ByteArrayInputStream(plaintext),
+            encrypted,
+            "correct horse battery staple".toCharArray()
+        )
+
+        val modified = encrypted.toByteArray().also {
+            it[it.lastIndex - 1] = (it[it.lastIndex - 1].toInt() xor 0x01).toByte()
+        }
+        val provisional = ByteArrayOutputStream()
+        val failure = runCatching {
+            BackupCrypto.decrypt(
+                ByteArrayInputStream(modified),
+                provisional,
+                "correct horse battery staple".toCharArray()
+            )
+        }.exceptionOrNull()
+
+        assertTrue(failure is SecurityException)
+        // AES-GCM can emit unauthenticated plaintext from update(); callers
+        // must discard the entire staging output unless decrypt returns.
+        assertTrue(provisional.size() > 0)
+        assertFalse(provisional.toByteArray().contentEquals(plaintext))
+    }
+
 }
