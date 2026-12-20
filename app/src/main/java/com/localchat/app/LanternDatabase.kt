@@ -64,11 +64,11 @@ internal class LanternDatabase(context: Context) : SQLiteOpenHelper(
                 position INTEGER NOT NULL DEFAULT 0,
                 relative_path TEXT,
                 legacy_data TEXT,
-                CHECK ((relative_path IS NOT NULL AND legacy_data IS NULL) OR
-                       (relative_path IS NULL AND legacy_data IS NOT NULL)),
                 mime_type TEXT NOT NULL,
                 byte_size INTEGER NOT NULL DEFAULT 0,
                 sha256 TEXT,
+                CHECK ((relative_path IS NOT NULL AND legacy_data IS NULL) OR
+                       (relative_path IS NULL AND legacy_data IS NOT NULL)),
                 FOREIGN KEY (message_id) REFERENCES messages(id)
                     ON DELETE CASCADE
             )
