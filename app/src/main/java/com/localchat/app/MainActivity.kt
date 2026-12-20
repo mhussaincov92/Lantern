@@ -529,9 +529,9 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
       val updatedSaved=upsertSavedServer(savedServers,norm,targetKey,protocolLabel,fetched.apiProtocol)
      savedServers=updatedSaved
      saveSavedServers(prefs,updatedSaved)
-     val ready=fetched.filter{it.isDownloaded}
+     val ready=fetched.models.filter{it.isDownloaded}
      val serverLabel=updatedSaved.firstOrNull{serverDedupeKey(it.base)==serverDedupeKey(norm)}?.name?:detectBackendType(norm)
-     if(fetched.isEmpty()){
+     if(fetched.models.isEmpty()){
       serverStatus="Server found, but no models are currently loaded."
      }else{
       if(model.isBlank()||ready.none{it.id==model}){model=ready.firstOrNull()?.id?:""}
