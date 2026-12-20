@@ -1191,13 +1191,13 @@ private suspend fun probe(base:String,key:String="",checkLmStudio:Boolean=true,q
  val norm=normalizeServerUrl(base)
  val koboldVersion=readKoboldCppVersion(norm,key,quickProbe)
  if(koboldVersion!=null){
-  val koboldModels=readModelEndpoint(norm,"/v1/models","data",key)
+  val koboldModels=readModelEndpoint(norm,"/v1/models","data",key,quickProbe)
   if(koboldModels!=null){
    Log.i("LanternNetwork","probe success type=koboldcpp endpoint=/api/extra/version version=$koboldVersion models=${koboldModels.first.size}")
    return@withContext Server("KoboldCpp",norm,koboldModels.first,"openai",koboldModels.second,"koboldcpp",koboldVersion)
   }
  }
- val native=readModelEndpoint(norm,"/api/tags","models",key)
+ val native=readModelEndpoint(norm,"/api/tags","models",key,quickProbe)
  if(native!=null){
   Log.i("LanternNetwork","probe success type=ollama endpoint=/api/tags models=${native.first.size}")
   return@withContext Server("Ollama API",norm,native.first,"ollama",native.second,"ollama")
@@ -1207,7 +1207,7 @@ private suspend fun probe(base:String,key:String="",checkLmStudio:Boolean=true,q
   Log.i("LanternNetwork","probe success type=lm_studio endpoint=/api/v1/models models=${lmStudio.size}")
   return@withContext Server("LM Studio",norm,lmStudio,"openai",true,"lm_studio")
  }
- val openAi=readModelEndpoint(norm,"/v1/models","data",key)?:return@withContext null
+ val openAi=readModelEndpoint(norm,"/v1/models","data",key,quickProbe)?:return@withContext null
  Log.i("LanternNetwork","probe success type=openai_compatible endpoint=/v1/models models=${openAi.first.size}")
  Server("OpenAI-compatible API",norm,openAi.first,"openai",openAi.second,"openai_compatible")
 }
@@ -1261,11 +1261,11 @@ private fun readLmStudioModels(base:String,key:String="",quickProbe:Boolean=fals
   null
  }finally{runCatching{c?.disconnect()}}
 }
-private fun readModelEndpoint(base:String,path:String,arrayKey:String,key:String=""):Pair<List<ModelOption>,Boolean>?{
+private fun readModelEndpoint(base:String,path:String,arrayKey:String,key:String="",quickProbe:Boolean=false):Pair<List<ModelOption>,Boolean>?{
  var c:HttpURLConnection?=null
  return try{
   c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection
-  c.connectTimeout=700;c.readTimeout=700
+  c.connectTimeout=if(quickProbe)1000 else 2500;c.readTimeout=if(quickProbe)1500 else 4000
   if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
   if(c.responseCode !in 200..299)return null
   val json=JSONObject(c.inputStream.bufferedReader().use{it.readText()})
@@ -1381,7 +1381,7 @@ private suspend fun fetchModels(base:String,key:String,knownProtocol:String="",k
    val isDownloaded=if(hasLoadedEndpoint)(id in loadedIds||itemFlag) else if(hasExplicitCacheMetadata)itemFlag else true
    ModelOption(id,isDownloaded)
   }
-  FetchedModels(fetched,protocol,serverVersion=discovered?.serverVersion.orEmpty(),serverType=serverType)
+  FetchedModels(fetched,protocol,serverVersion=discovered?.serverVersion?:if(serverType=="koboldcpp")readKoboldCppVersion(base,key).orEmpty()else "",serverType=serverType)
  }finally{c?.disconnect()}
 }
 private fun serverMessage(body:String):String=runCatching{val j=JSONObject(body);j.optJSONObject("error")?.optString("message")?.takeIf{it.isNotBlank()}?:j.optString("error").takeIf{it.isNotBlank()}?:body}.getOrDefault(body).ifBlank{"No error message returned by server."}
