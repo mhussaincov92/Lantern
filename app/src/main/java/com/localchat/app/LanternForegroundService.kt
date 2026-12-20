@@ -30,9 +30,12 @@ class LanternForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: ACTION_START
         if (action == ACTION_STOP) {
-            releaseLocks()
-            stopForegroundCompat()
-            stopSelf(startId)
+            // Only tear down the active session if this is still the latest start request.
+            // A newer ACTION_START must retain its foreground notification and locks.
+            if (stopSelfResult(startId)) {
+                releaseLocks()
+                stopForegroundCompat()
+            }
             return START_NOT_STICKY
         }
         val text = intent?.getStringExtra(EXTRA_STATUS) ?: "Lantern is generating a response…"
