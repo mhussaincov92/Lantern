@@ -2,23 +2,45 @@ package com.localchat.app
 
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.security.MessageDigest
+
+internal data class AttachmentWriteMetadata(
+    val byteSize: Long,
+    val sha256: String
+)
 
 /**
  * Small filesystem boundary for attachment writes. Keeping it separate from Android
  * Context lets local JVM tests inject write, rename, and cleanup failures.
  */
 internal interface AttachmentFileOperations {
-    fun writeSynced(file: File, bytes: ByteArray)
+    fun writeSynced(file: File, input: InputStream): AttachmentWriteMetadata
     fun rename(source: File, destination: File): Boolean
     fun delete(file: File): Boolean
 }
 
 private object DefaultAttachmentFileOperations : AttachmentFileOperations {
-    override fun writeSynced(file: File, bytes: ByteArray) {
+    override fun writeSynced(file: File, input: InputStream): AttachmentWriteMetadata {
+        val digest = MessageDigest.getInstance("SHA-256")
+        var byteSize = 0L
+        val buffer = ByteArray(8 * 1024)
         FileOutputStream(file).use { output ->
-            output.write(bytes)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                if (count == 0) continue
+                check(byteSize <= Long.MAX_VALUE - count) {
+                    "Attachment payload is too large"
+                }
+                output.write(buffer, 0, count)
+                digest.update(buffer, 0, count)
+                byteSize += count
+            }
             output.fd.sync()
         }
+        val checksum = digest.digest().joinToString("") { byte -> "%02x".format(byte) }
+        return AttachmentWriteMetadata(byteSize, checksum)
     }
 
     override fun rename(source: File, destination: File): Boolean =
@@ -31,19 +53,20 @@ private object DefaultAttachmentFileOperations : AttachmentFileOperations {
 /**
  * Writes a UUID-named payload via a same-directory temporary file, fsync, then rename.
  *
- * A failed write/finalisation only attempts to remove the temporary file. The final
- * path is never blindly deleted: if rename reports an ambiguous failure after moving,
- * startup orphan reconciliation can safely determine whether the final file is used.
+ * The source is copied in bounded chunks; decoded attachment bytes are never collected
+ * into one additional full-size array. A failed write/finalisation only attempts to
+ * remove the temporary file. The final path is never blindly deleted: if rename reports
+ * an ambiguous failure after moving, startup orphan reconciliation can safely determine
+ * whether the final file is used.
  */
 internal class AttachmentFileWriter(
     private val root: File,
     private val operations: AttachmentFileOperations = DefaultAttachmentFileOperations
 ) {
-    fun write(name: String, bytes: ByteArray) {
+    fun write(name: String, input: InputStream): AttachmentWriteMetadata {
         require(name.isNotBlank() && File(name).name == name && name != "." && name != "..") {
             "Attachment filename must be a simple filename"
         }
-        require(bytes.isNotEmpty()) { "Attachment payload must not be empty" }
         if (!root.exists() && !root.mkdirs()) {
             throw IllegalStateException("Could not create the private attachment directory")
         }
@@ -51,10 +74,12 @@ internal class AttachmentFileWriter(
         val destination = File(root, name)
         val temporary = File(root, "$name.tmp")
         try {
-            operations.writeSynced(temporary, bytes)
+            val metadata = input.use { operations.writeSynced(temporary, it) }
+            require(metadata.byteSize > 0L) { "Attachment payload must not be empty" }
             if (!operations.rename(temporary, destination)) {
                 throw IllegalStateException("Could not finalise the attachment file")
             }
+            return metadata
         } catch (error: Exception) {
             // A failed cleanup is intentionally left for the conservative startup sweep.
             runCatching { operations.delete(temporary) }
