@@ -307,3 +307,54 @@ The next three-pass work was performed on `fix/server-discovery-protocol` as fou
 
 - A further commit, `2a60c8b06ae4ccb668eae8a95f8ff72a4bd7c739`, preserves legacy prompt-array positions when an entry is malformed. Rather than skipping a bad entry and shifting every later positional selection, the loader retains that slot as a read-only `Unavailable prompt N` placeholder with its own UUID.
 - The latest branch source head is now `2a60c8b06ae4ccb668eae8a95f8ff72a4bd7c739`. This follow-up is also **not yet locally compiled or runtime-tested**.
+
+
+## 13. Maintainer-supplied technical references — 2026-12-20
+
+The maintainer supplied the following references for current and future Lantern work. Keep these links in the handover so future sessions can reuse them. Re-check living documentation before making implementation decisions; Android behavior and upstream server options can change.
+
+### LLM server / backend compatibility
+
+1. Llama App API documentation: https://llama.app/docs/api
+   - Describes the Llama App `llama serve` API surface, including OpenAI-compatible `/v1/...` routes, Anthropic-compatible `/v1/messages`, llama.cpp-specific endpoints, streaming chat completions, and Bearer-token authentication when `--api-key` is configured.
+   - Its documented local endpoint example uses port 9931. Treat that as this product's documented default/example, not a universal port assumption for every compatible server.
+
+2. Upstream llama.cpp server README: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
+   - Primary upstream reference for `llama-server` flags, endpoints, model metadata, health checks, embeddings, multimodal support, streaming, router/service behavior, authentication, TLS and operational/security settings.
+   - The current README documents OpenAI-compatible chat/completions/responses/embeddings routes, Anthropic Messages compatibility, reranking, parallel decoding, continuous batching, multimodal APIs and schema-constrained JSON.
+   - Particularly useful for Lantern's future backend adapters: inspect `/v1/models` metadata (including input/output modalities), health/readiness semantics, embeddings normalization/response formats, and which optional endpoints/features are actually supported by the selected server build.
+   - Security notes: API keys can be supplied by flag/file; the README recommends authentication and a reverse proxy for public deployments, and warns that the local service socket grants router API access to anyone who can access the socket. Never assume a LAN endpoint is authenticated merely because it is OpenAI-compatible.
+
+### Android platform compatibility
+
+3. Android 17 behavior changes for apps targeting API 37+: https://developer.android.com/about/versions/17/behavior-changes-17
+   - Official Android documentation. Review both target-gated changes and the separately linked changes affecting all apps running on Android 17.
+   - High-priority Lantern review topics include the new `ACCESS_LOCAL_NETWORK` runtime permission for apps targeting API 37 (relevant to user-configured LAN inference servers and discovery); background audio restrictions (relevant to TTS, hands-free capture/playback and audio focus); Bluetooth RFCOMM `InputStream.read()` returning -1 on disconnect (relevant only if Lantern uses RFCOMM); password-field visibility with physical keyboards; and large-screen behavior.
+   - Android 17 also documents accessibility-related IME/text-change improvements. These are relevant to accessibility regression testing, but do not imply Lantern should implement a custom input connection if it uses standard Compose/TextView edit fields.
+
+4. Android 17 features and APIs: https://developer.android.com/about/versions/17/features
+   - Official feature/API index. Use alongside the behavior-change pages and API diff/release notes when assessing new platform capabilities.
+
+5. Android 16 behavior changes for apps targeting API 36+: https://developer.android.com/about/versions/16/behavior-changes-16
+   - Official migration checklist. Notable review areas include enforced edge-to-edge behavior and predictive-back changes, plus the rest of the target-gated changes on the page.
+
+6. Android 16 summary: https://developer.android.com/about/versions/16/summary
+   - Official index of documented Android 16 features and behavior changes, including changes that affect all apps regardless of target SDK.
+
+### Secondary / community context — verify before acting
+
+7. Reddit discussion: https://www.reddit.com/r/Android/comments/1rsv6cc/android_17_beta_2_starts_clamping_down_on_apps/
+   - Community discussion about Android 17 Beta 2, Advanced Protection and restrictions on accessibility-service use.
+   - Treat as a lead for investigation only. It is not an API contract or a substitute for current official Android security/accessibility documentation. Do not infer that ordinary assistive technology or Lantern's basic digital-assistant integration is blocked. Confirm the exact feature, device setting, app classification and release status before changing Lantern behavior.
+
+8. Third-party Android 17 API 37 migration guide: https://ecorpit.com/android-17-api-37-behavior-changes-migration-guide-2026/
+   - Useful secondary summary/checklist, including topics such as local-network permission and other targetSdk 37 changes.
+   - Cross-check every technical claim against the official Android 17 behavior-change page and release notes before implementation. Do not treat its prioritization or deadlines as authoritative.
+
+### Lantern application notes and future work
+
+- Keep the current SDK configuration unchanged during the storage/security work: `minSdk 26`, `targetSdk 35`, `compileSdk 36`. These references are preparation material, not approval to raise target SDK now.
+- Before a future API 36 target change, audit edge-to-edge, predictive back, large-screen behavior and all-app changes; test with TalkBack/NVDA-accessible workflows and real devices/emulators.
+- Before a future API 37 target change, specifically audit LAN server connection/discovery permissions and user education, background TTS/audio lifecycle, Bluetooth read-loop termination if applicable, password-field behavior with external keyboards, and large-screen constraints.
+- Lantern's server architecture should remain backend-specific and capability-aware. Do not assume every OpenAI-compatible server supports the same routes, request fields, modalities, embeddings, tools or streaming semantics. Probe conservatively, handle unsupported endpoints explicitly, and preserve the existing backend-specific settings separation.
+- These references have been reviewed at a documentation level on 2026-12-20. No Android target-SDK migration, backend adapter implementation or device test was performed as part of adding them.
