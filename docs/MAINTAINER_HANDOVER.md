@@ -898,3 +898,14 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - The updated test file was re-fetched and inspected. These tests have **not** yet run locally. The next successful `testDebugUnitTest assembleDebug` checkpoint should include them together with the schema-upgrade and foreign-key tests.
 - The repository implementation already stages conversation row replacement inside a SQLite transaction, tracks newly created attachment paths for rollback cleanup, and reconciles obsolete files after commit. These tests now exercise the important image-bearing restore/rollback path directly.
 - Do not call this a full ZIP backup: it remains the JSON settings/history import path, and exported history is text-only. The full SQLite + attachment payload + settings + manifest archive is still outstanding.
+
+## 10. Full encrypted backup/restore work (2026-12-20)
+
+- The agreed full archive design is in `docs/BACKUP_RESTORE_DESIGN.md`. It is separate from the legacy JSON settings/history transfer.
+- Prompt presets already have stable UUID IDs in `system_prompts`; `selected_prompt` is ID-based, with legacy positional selection migration. Do not add a prompt-ID migration as part of backup work.
+- Added `BackupCrypto.kt`: a versioned envelope using PBKDF2-HMAC-SHA256 (600,000 iterations), AES-256-GCM, fresh random salt/nonce, and authenticated header data. It consumes and clears the supplied password char array.
+- Added `BackupCryptoTest.kt` covering large-payload round-trip, fresh salt/nonce, wrong-password and ciphertext-tamper rejection, invalid headers/KDF bounds, short passwords, and truncated envelopes.
+- Important API contract: decryption can write provisional plaintext before GCM tag verification completes. The caller MUST decrypt only into a private staging file, discard it on any exception, and never inspect/install it until `decrypt` returns successfully.
+- The crypto class and tests have been committed, but no local Gradle test/build has yet verified them. Next: fetch/review the exact committed sources, then ask the maintainer to pull and run `testDebugUnitTest assembleDebug` before building further layers.
+- No ZIP writer, manifest validation, SQLite snapshot, attachment packaging, restore journal, SAF integration, or backup UI has been implemented yet.
+- Do not claim a full backup is available until all of those layers and failure-injection tests are complete.
