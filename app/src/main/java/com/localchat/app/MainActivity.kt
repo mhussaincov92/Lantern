@@ -1343,7 +1343,7 @@ private suspend fun fetchModels(base:String,key:String,knownProtocol:String="",k
   else->null
  }
  val protocol=known?:discovered?.apiProtocol?:throw IllegalStateException("Server did not expose a supported Ollama, LM Studio, or OpenAI-compatible API.")
- val serverType=discovered?.serverType?.takeIf{it=="lm_studio"}?:knownServerType.ifBlank{discovered?.serverType?:if(protocol=="ollama")"ollama" else "openai_compatible"}
+ val serverType=discovered?.serverType?.takeIf{it=="lm_studio"||it=="koboldcpp"}?:knownServerType.ifBlank{discovered?.serverType?:if(protocol=="ollama")"ollama" else "openai_compatible"}
  if(serverType=="lm_studio"){
   val lmModels=discovered?.takeIf{it.serverType=="lm_studio"}?.models
    ?:readLmStudioModels(base,key)
@@ -1372,7 +1372,7 @@ private suspend fun fetchModels(base:String,key:String,knownProtocol:String="",k
   }
   if(discovered!=null&&discovered.models.isEmpty())return@withContext FetchedModels(emptyList(),protocol,serverType=serverType)
   if(arr.length()==0&&discovered==null)return@withContext FetchedModels(emptyList(),protocol,serverType=serverType)
-  val (hasLoadedEndpoint,loadedIds)=if(protocol=="openai")fetchLoadedModelIds(base,key) else false to emptySet()
+  val (hasLoadedEndpoint,loadedIds)=if(protocol=="openai"&&serverType!="koboldcpp")fetchLoadedModelIds(base,key) else false to emptySet()
   val objects=(0 until arr.length()).mapNotNull{arr.optJSONObject(it)}
   val hasExplicitCacheMetadata=objects.any{o->o.has("cached")||o.has("loaded")||o.has("downloaded")||o.has("is_loaded")||o.has("is_downloaded")}
   val fetched=if(discovered!=null)discovered.models.map{item->item.copy(isDownloaded=if(hasLoadedEndpoint)item.id in loadedIds||item.isDownloaded else if(discovered.hasCacheMetadata)item.isDownloaded else true)} else objects.mapNotNull{o->
