@@ -1217,7 +1217,7 @@ private fun readLmStudioModels(base:String,key:String=""):List<ModelOption>?{
   val result=(0 until arr.length()).mapNotNull{i->
    val item=arr.optJSONObject(i)?:return@mapNotNull null
    val type=item.optString("type")
-   if(type!="llm"&&type!="decision")return@mapNotNull null
+   if(type!="llm")return@mapNotNull null
    val id=item.optString("key").takeIf{it.isNotBlank()}?:return@mapNotNull null
    val display=item.optString("display_name").takeIf{it.isNotBlank()}?:id
    val loaded=item.optJSONArray("loaded_instances")?.length()?.let{it>0}?:false
