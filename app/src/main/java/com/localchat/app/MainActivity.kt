@@ -352,7 +352,7 @@ class MainActivity:ComponentActivity(){
  fun openAppSettings(){startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName")))}
   override fun onDestroy(){handsFreeJob?.cancel();voiceLaunchJob?.cancel();isRecordingAudioFlag=false;audioRecordJob?.cancel();activeStreamingCall?.cancel();activeStreamingCall=null;LanternForegroundService.sync(this,false,false);ttsGeneration++;if(::tts.isInitialized){tts.stop();tts.shutdown()};toneGenerator.release();super.onDestroy()}
 }
-private enum class LanternScreen { CHAT, HISTORY, SERVER_SETUP, SAVED_SERVERS, SELECT_MODEL, SETTINGS, CAMERA_SETTINGS, TTS, TTS_ENGINE, TTS_VOICE, PROMPTS, BACKUP, FOCUS_ASSIST, VOICE_SETTINGS, ASSISTANT_SETTINGS, OLLAMA_SETTINGS, LM_STUDIO_SETTINGS, RAM_SAVER }
+private enum class LanternScreen { CHAT, HISTORY, SERVER_SETUP, SAVED_SERVERS, SELECT_MODEL, SETTINGS, CAMERA_SETTINGS, TTS, TTS_ENGINE, TTS_VOICE, PROMPTS, BACKUP, FOCUS_ASSIST, VOICE_SETTINGS, ASSISTANT_SETTINGS, OLLAMA_SETTINGS, LM_STUDIO_SETTINGS, KOBOLDCPP_SETTINGS, RAM_SAVER }
 private data class PromptPreset(val title:String,val text:String,val isImported:Boolean=false)
 private fun loadPromptPresets(prefs:android.content.SharedPreferences):List<PromptPreset>{
  val stored=runCatching{JSONArray(prefs.getString("system_prompts","[]"))}.getOrNull()
@@ -526,7 +526,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
  var screen by remember{mutableStateOf(LanternScreen.CHAT)}
  var base by remember{mutableStateOf(prefs.getString("url","http://192.168.1.1:11434")!!)};var model by remember{mutableStateOf(prefs.getString("model","")!!)};var key by remember{mutableStateOf(prefs.getString("key","")!!)}
  var autoStart by remember{mutableStateOf(prefs.getBoolean("auto_start",false))};var autoRead by remember{mutableStateOf(prefs.getBoolean("auto_read",false))};var speechRate by remember{mutableFloatStateOf(prefs.getFloat("speech_rate",1f))};var systemPrompt by remember{mutableStateOf(prefs.getString("system_prompt","Answer clearly and concisely in natural spoken language. Avoid heavy markdown and symbols.")!!)}
- var cameraCountdown by remember{mutableIntStateOf(prefs.getInt("camera_countdown",0))};var cameraHaptics by remember{mutableStateOf(prefs.getBoolean("camera_haptics",true))};var volumeShutter by remember{mutableStateOf(prefs.getBoolean("volume_shutter",true))};var focusCues by remember{mutableStateOf(prefs.getBoolean("guided_focus_cues",true))};var focusHaptic by remember{mutableStateOf(prefs.getBoolean("focus_lock_haptic",true))};var focusSpeech by remember{mutableStateOf(prefs.getBoolean("focus_lock_speech",true))};var autoTorch by remember{mutableStateOf(prefs.getBoolean("auto_torch_low_light",false))};var handsfreeLoop by remember{mutableStateOf(prefs.getBoolean("handsfree_loop",false))};var quickChat by remember{mutableStateOf(prefs.getBoolean("quick_chat",false))};var volumeDownVoice by remember{mutableStateOf(prefs.getBoolean("volume_down_voice",true))};var ollamaContext by remember{mutableStateOf(prefs.getString("ollama_num_ctx","Auto")?:"Auto")};var ollamaKeepAlive by remember{mutableStateOf(prefs.getString("ollama_keep_alive","2h")?:"2h")};var lmStudioContext by remember{mutableStateOf("")};var lmStudioStatus by remember{mutableStateOf("")};var lmStudioBusy by remember{mutableStateOf(false)};var ramInfo by remember{mutableStateOf("")};var ramBusy by remember{mutableStateOf(false)}
+ var cameraCountdown by remember{mutableIntStateOf(prefs.getInt("camera_countdown",0))};var cameraHaptics by remember{mutableStateOf(prefs.getBoolean("camera_haptics",true))};var volumeShutter by remember{mutableStateOf(prefs.getBoolean("volume_shutter",true))};var focusCues by remember{mutableStateOf(prefs.getBoolean("guided_focus_cues",true))};var focusHaptic by remember{mutableStateOf(prefs.getBoolean("focus_lock_haptic",true))};var focusSpeech by remember{mutableStateOf(prefs.getBoolean("focus_lock_speech",true))};var autoTorch by remember{mutableStateOf(prefs.getBoolean("auto_torch_low_light",false))};var handsfreeLoop by remember{mutableStateOf(prefs.getBoolean("handsfree_loop",false))};var quickChat by remember{mutableStateOf(prefs.getBoolean("quick_chat",false))};var volumeDownVoice by remember{mutableStateOf(prefs.getBoolean("volume_down_voice",true))};var ollamaContext by remember{mutableStateOf(prefs.getString("ollama_num_ctx","Auto")?:"Auto")};var ollamaKeepAlive by remember{mutableStateOf(prefs.getString("ollama_keep_alive","2h")?:"2h")};var koboldVersion by remember{mutableStateOf("")};var lmStudioContext by remember{mutableStateOf("")};var lmStudioStatus by remember{mutableStateOf("")};var lmStudioBusy by remember{mutableStateOf(false)};var ramInfo by remember{mutableStateOf("")};var ramBusy by remember{mutableStateOf(false)}
  var prompts by remember{mutableStateOf(loadPromptPresets(prefs))};var promptTitle by remember{mutableStateOf("")};var promptDraft by remember{mutableStateOf("")};var promptImported by remember{mutableStateOf(false)};var selectedPrompt by remember{mutableStateOf(prefs.getString("selected_prompt","general")?:"general")};var ttsRefresh by remember{mutableIntStateOf(0)};var ttsReturnScreen by remember{mutableStateOf(LanternScreen.VOICE_SETTINGS)}
  var trimContext by remember{mutableStateOf(prefs.getBoolean("trim_context",true))};var omitImages by remember{mutableStateOf(prefs.getBoolean("omit_images",true))};var ultraLowRam by remember{mutableStateOf(prefs.getBoolean("ultra_low_ram",false))};var showSpeed by remember{mutableStateOf(prefs.getBoolean("show_speed",true))};var speakSpeed by remember{mutableStateOf(prefs.getBoolean("speak_speed",false))};var showOcr by remember{mutableStateOf(prefs.getBoolean("show_ocr",true))};var keepAwake by remember{mutableStateOf(prefs.getBoolean("keep_awake",true))};var audioCues by remember{mutableStateOf(prefs.getBoolean("audio_cues",true))};var singleImageOpenAi by remember{mutableStateOf(prefs.getBoolean("single_image_openai",false))}
  var stripThinkFromTts by remember{mutableStateOf(prefs.getBoolean("strip_think_tts",true))};var noThinkMode by remember{mutableStateOf(prefs.getBoolean("no_think_mode",false))};var streamTts by remember{mutableStateOf(prefs.getBoolean("stream_tts",true))};var combineTtsScreens by remember{mutableStateOf(prefs.getBoolean("combine_tts_screens",false))};var includeChatHistoryBackup by remember{mutableStateOf(false)}
@@ -562,6 +562,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     testing=false
     result.onSuccess{fetched->
      Log.i("LanternNetwork","connect success type=${fetched.serverType} protocol=${fetched.apiProtocol} models=${fetched.models.size} ready=${fetched.models.count{it.isDownloaded}}")
+     koboldVersion=if(fetched.serverType=="koboldcpp")fetched.serverVersion else ""
      models=fetched.models
      val settingsPrefix=serverSettingsKey(norm)
      if(fetched.apiProtocol=="ollama"){
@@ -648,6 +649,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    savedServers=upsertSavedServer(savedServers,norm,key,refreshedBackend,fetched.apiProtocol,fetched.serverType)
    saveSavedServers(prefs,savedServers)
    base=norm
+   koboldVersion=if(fetched.serverType=="koboldcpp")fetched.serverVersion else ""
    models=fetched.models
    val ready=fetched.models.filter{it.isDownloaded}
    if(model.isBlank()||ready.none{it.id==model}){model=ready.firstOrNull()?.id?:""}
@@ -788,14 +790,14 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    onDispose{}
   }
  DisposableEffect(busy,keepAwake){if(busy&&keepAwake)a.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)else a.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);onDispose{a.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)}}
-  val title=when(screen){LanternScreen.CHAT->"Lantern";LanternScreen.HISTORY->"Chat History";LanternScreen.SERVER_SETUP->"Server Setup";LanternScreen.SAVED_SERVERS->"Saved Servers";LanternScreen.SELECT_MODEL->"Select Model";LanternScreen.SETTINGS->"Settings";LanternScreen.CAMERA_SETTINGS->"Camera Settings";LanternScreen.TTS->"TTS Engine & Voice";LanternScreen.TTS_ENGINE->"TTS Engine";LanternScreen.TTS_VOICE->"Voice Selection";LanternScreen.PROMPTS->"System Prompts";LanternScreen.BACKUP->"Backup & Restore";LanternScreen.FOCUS_ASSIST->"Guided Focus & Vision Assistance";LanternScreen.VOICE_SETTINGS->"Speech & Accessibility";LanternScreen.ASSISTANT_SETTINGS->"Assistant & Audio";LanternScreen.OLLAMA_SETTINGS->"Ollama Model Memory";LanternScreen.LM_STUDIO_SETTINGS->"LM Studio Model Settings";LanternScreen.RAM_SAVER->"RAM Saver & Performance"}
+  val title=when(screen){LanternScreen.CHAT->"Lantern";LanternScreen.HISTORY->"Chat History";LanternScreen.SERVER_SETUP->"Server Setup";LanternScreen.SAVED_SERVERS->"Saved Servers";LanternScreen.SELECT_MODEL->"Select Model";LanternScreen.SETTINGS->"Settings";LanternScreen.CAMERA_SETTINGS->"Camera Settings";LanternScreen.TTS->"TTS Engine & Voice";LanternScreen.TTS_ENGINE->"TTS Engine";LanternScreen.TTS_VOICE->"Voice Selection";LanternScreen.PROMPTS->"System Prompts";LanternScreen.BACKUP->"Backup & Restore";LanternScreen.FOCUS_ASSIST->"Guided Focus & Vision Assistance";LanternScreen.VOICE_SETTINGS->"Speech & Accessibility";LanternScreen.ASSISTANT_SETTINGS->"Assistant & Audio";LanternScreen.OLLAMA_SETTINGS->"Ollama Model Memory";LanternScreen.LM_STUDIO_SETTINGS->"LM Studio Model Settings";LanternScreen.KOBOLDCPP_SETTINGS->"KoboldCpp Settings";LanternScreen.RAM_SAVER->"RAM Saver & Performance"}
  fun navigateBack(){
   screen=when(screen){
    LanternScreen.SAVED_SERVERS->LanternScreen.SERVER_SETUP
    LanternScreen.SELECT_MODEL->modelReturnScreen
    LanternScreen.TTS_VOICE->LanternScreen.TTS_ENGINE
    LanternScreen.TTS_ENGINE,LanternScreen.TTS->ttsReturnScreen
-   LanternScreen.CAMERA_SETTINGS,LanternScreen.PROMPTS,LanternScreen.BACKUP,LanternScreen.FOCUS_ASSIST,LanternScreen.VOICE_SETTINGS,LanternScreen.ASSISTANT_SETTINGS,LanternScreen.OLLAMA_SETTINGS,LanternScreen.LM_STUDIO_SETTINGS,LanternScreen.RAM_SAVER->LanternScreen.SETTINGS
+   LanternScreen.CAMERA_SETTINGS,LanternScreen.PROMPTS,LanternScreen.BACKUP,LanternScreen.FOCUS_ASSIST,LanternScreen.VOICE_SETTINGS,LanternScreen.ASSISTANT_SETTINGS,LanternScreen.OLLAMA_SETTINGS,LanternScreen.LM_STUDIO_SETTINGS,LanternScreen.KOBOLDCPP_SETTINGS,LanternScreen.RAM_SAVER->LanternScreen.SETTINGS
    LanternScreen.HISTORY,LanternScreen.SERVER_SETUP,LanternScreen.SETTINGS->LanternScreen.CHAT
    LanternScreen.CHAT->LanternScreen.CHAT
   }
@@ -935,6 +937,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      SettingsLink("Guided Focus & Vision Assistance","Focus cues, haptic lock feedback, and automatic low-light torch"){screen=LanternScreen.FOCUS_ASSIST}
      if(base.isNotBlank()&&activeServerType()=="ollama")SettingsLink("Ollama Model Memory","Context window, keep-alive, and loaded model RAM"){screen=LanternScreen.OLLAMA_SETTINGS}
      if(base.isNotBlank()&&activeServerType()=="lm_studio")SettingsLink("LM Studio Model Settings","Choose a model, set context length, and load it on the server"){screen=LanternScreen.LM_STUDIO_SETTINGS}
+     if(base.isNotBlank()&&activeServerType()=="koboldcpp")SettingsLink("KoboldCpp Settings","Server identity, loaded model, version, and API connection details"){screen=LanternScreen.KOBOLDCPP_SETTINGS}
      SettingsLink("RAM Saver & Performance","Image size, saved history, context, and photo cache"){screen=LanternScreen.RAM_SAVER}
      SettingsLink("TTS Engine & Voice","Choose an installed speech engine and voice"){ttsReturnScreen=LanternScreen.SETTINGS;screen=if(combineTtsScreens)LanternScreen.TTS else LanternScreen.TTS_ENGINE}
      SettingsLink("System Prompts","Create, select, edit, import, and export prompts"){screen=LanternScreen.PROMPTS}
@@ -960,6 +963,13 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      SettingSwitch("Auto-start voice input","Start listening when Lantern opens as the digital assistant",autoStart,{autoStart=it;saveSettings()})
      SettingSwitch("Play subtle audio cues","Cue photo capture, generation start, and completion",audioCues,{audioCues=it;saveSettings()})
     }}
+    LanternScreen.KOBOLDCPP_SETTINGS->KoboldCppSettingsScreen(
+     padding=padding,
+     serverUrl=base,
+     model=model,
+     version=koboldVersion,
+     onRefresh={connectAndLoadModels(base,key,false,screen,activeApiProtocol(),activeServerType())}
+    )
     LanternScreen.LM_STUDIO_SETTINGS->LmStudioSettingsScreen(
      padding=padding,
      models=models,
@@ -1047,6 +1057,24 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
  }
 }
 if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null},title={Text("Permission or service needed")},text={Text(permissionIssue!!)},confirmButton={TextButton(onClick={permissionIssue=null;a.openAppSettings()}){Text("Open App Settings")}},dismissButton={TextButton(onClick={permissionIssue=null}){Text("Close")}})
+}
+
+@Composable private fun KoboldCppSettingsScreen(
+ padding:PaddingValues,
+ serverUrl:String,
+ model:String,
+ version:String,
+ onRefresh:()->Unit
+){
+ Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+  SettingsHeading("KoboldCpp connection settings")
+  Text("Server address: $serverUrl")
+  Text("KoboldCpp version: ${version.ifBlank{"Not reported"}}")
+  Text("Loaded model: ${model.ifBlank{"No model reported"}}")
+  Text("Chat transport: OpenAI-compatible /v1/chat/completions")
+  Text("KoboldCpp also provides a native KoboldAI API for sampler controls, token counting and generation management. Lantern will keep those controls separate from the OpenAI-compatible connection rather than mixing the two APIs.")
+  OutlinedButton(onClick=onRefresh,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){Text("Refresh server details")}
+ }
 }
 
 @Composable private fun LmStudioSettingsScreen(
