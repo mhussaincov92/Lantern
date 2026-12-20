@@ -32,7 +32,7 @@ class LanternForegroundService : Service() {
         if (action == ACTION_STOP) {
             releaseLocks()
             stopForegroundCompat()
-            stopSelf()
+            stopSelf(startId)
             return START_NOT_STICKY
         }
         val text = intent?.getStringExtra(EXTRA_STATUS) ?: "Lantern is generating a response…"
