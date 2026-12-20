@@ -239,6 +239,20 @@ internal class ConversationRepository(
                         existingMessage.third == userText
                 ) { "Checkpoint ID already belongs to a different message" }
             }
+
+            // Keep the active-chat pointer in the same transaction as the first
+            // durable user-message checkpoint. A crash cannot leave the message
+            // committed while the active conversation still points elsewhere.
+            val activeState = ContentValues().apply {
+                put("key", "active_conversation_id")
+                put("value", conversationId)
+            }
+            db.insertWithOnConflict(
+                "app_state",
+                null,
+                activeState,
+                SQLiteDatabase.CONFLICT_REPLACE
+            )
             db.setTransactionSuccessful()
         } catch (error: Exception) {
             newAttachmentPaths.forEach { path -> runCatching { attachmentStore.delete(path) } }
