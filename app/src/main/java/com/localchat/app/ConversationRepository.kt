@@ -134,17 +134,33 @@ internal class ConversationRepository(
             val changed = db.update("conversations", header, "id = ?", arrayOf(conversationId))
             if (changed == 0) db.insertOrThrow("conversations", null, header)
 
-            val message = ContentValues().apply {
-                put("id", messageId)
-                put("conversation_id", conversationId)
-                put("position", position)
-                put("user_text", userText)
-                put("assistant_text", "")
-                put("token_count", 0)
-                put("speed_tps", 0.0)
-                put("created_at", now)
+            val existingMessage = db.rawQuery(
+                "SELECT conversation_id, position, user_text FROM messages WHERE id = ?",
+                arrayOf(messageId)
+            ).use { cursor ->
+                if (cursor.moveToFirst()) {
+                    Triple(cursor.getString(0), cursor.getInt(1), cursor.getString(2))
+                } else null
             }
-            db.insertOrThrow("messages", null, message)
+            if (existingMessage == null) {
+                val message = ContentValues().apply {
+                    put("id", messageId)
+                    put("conversation_id", conversationId)
+                    put("position", position)
+                    put("user_text", userText)
+                    put("assistant_text", "")
+                    put("token_count", 0)
+                    put("speed_tps", 0.0)
+                    put("created_at", now)
+                }
+                db.insertOrThrow("messages", null, message)
+            } else {
+                check(
+                    existingMessage.first == conversationId &&
+                        existingMessage.second == position &&
+                        existingMessage.third == userText
+                ) { "Checkpoint ID already belongs to a different message" }
+            }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
