@@ -39,12 +39,15 @@ internal class ConversationRepository(
                     put("prompt_preset_id", conversation.promptPresetId)
                 }
             }
-            db.insertWithOnConflict(
+            val updated = db.update(
                 "conversations",
-                null,
                 values,
-                SQLiteDatabase.CONFLICT_REPLACE
+                "id = ?",
+                arrayOf(conversation.id)
             )
+            if (updated == 0) {
+                db.insertOrThrow("conversations", null, values)
+            }
 
             // Replacing the message set is atomic with the conversation update.
             // ON DELETE CASCADE also removes the previous attachment rows.
@@ -64,13 +67,14 @@ internal class ConversationRepository(
                 }
                 check(db.insertOrThrow("messages", null, messageValues) != -1L)
 
-                turn.images.forEach { image ->
+                turn.images.forEachIndexed { attachmentPosition, image ->
                     insertAttachment(
                         db = db,
                         messageId = messageId,
                         type = "image",
                         data = image,
-                        mimeType = "image/jpeg"
+                        mimeType = "image/jpeg",
+                        position = attachmentPosition
                     )
                 }
                 turn.audio?.let { audio ->
@@ -79,7 +83,8 @@ internal class ConversationRepository(
                         messageId = messageId,
                         type = "audio",
                         data = audio,
-                        mimeType = "audio/wav"
+                        mimeType = "audio/wav",
+                        position = turn.images.size
                     )
                 }
             }
@@ -130,7 +135,7 @@ internal class ConversationRepository(
                     SELECT attachment_type, legacy_data
                     FROM attachments
                     WHERE message_id = ?
-                    ORDER BY rowid ASC
+                    ORDER BY position ASC
                     """.trimIndent(),
                     arrayOf(messageId)
                 ).use { attachmentCursor ->
@@ -207,16 +212,23 @@ internal class ConversationRepository(
         messageId: String,
         type: String,
         data: String,
-        mimeType: String
+        mimeType: String,
+        position: Int = 0
     ) {
+        val decodedSize = try {
+            android.util.Base64.decode(data, android.util.Base64.DEFAULT).size.toLong()
+        } catch (error: IllegalArgumentException) {
+            throw IllegalArgumentException("Attachment contains invalid Base64 data", error)
+        }
         val values = ContentValues().apply {
             put("id", UUID.randomUUID().toString())
             put("message_id", messageId)
             put("attachment_type", type)
+            put("position", position)
             putNull("relative_path")
             put("legacy_data", data)
             put("mime_type", mimeType)
-            put("byte_size", data.length.toLong())
+            put("byte_size", decodedSize)
         }
         check(db.insertOrThrow("attachments", null, values) != -1L)
     }
