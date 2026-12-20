@@ -532,3 +532,10 @@ git pull
 - AttachmentStore reads can now accept the byte size already recorded in SQLite. When supplied, the store checks the file length before allocating the byte array, then checks the returned byte-array length again to catch a change during the read; SHA-256 verification remains in place.
 - ConversationRepository passes each attachment row's stored byte_size and sha256 when loading a conversation and when verifying an idempotent retry. Legacy migration passes the just-written file's byte size and checksum during its readback verification.
 - This is an integrity and memory-safety improvement for unexpectedly oversized/replaced files; it is not a configurable upload limit or a complete defence against arbitrary large valid metadata. No arbitrary attachment-size policy was introduced. Awaiting local unit-test/debug-build verification; no device/runtime test performed.
+
+
+### Attachment orphan recovery (2026-12-20)
+- Added a conservative startup reconciliation pass after legacy migration is attempted and before Compose UI is created. It queries committed SQLite attachment paths while holding a SQLite write transaction, then asks AttachmentStore to remove only recognised UUID-named files created by this store that have no database reference, plus leftover UUID-named temporary write files.
+- Unknown filenames, directories, files outside the attachment directory, and any final file referenced by SQLite are left untouched. If listing/deletion fails, startup logs the failure and leaves remaining files for a later retry; cleanup does not alter database rows.
+- The SQLite write transaction serializes the scan against repository attachment writes, avoiding deletion of a file between its creation and attachment-row commit. Startup invokes cleanup after migration has completed or failed, while the UI has not yet been created.
+- Awaiting local unit-test/debug-build verification; no runtime/device crash-recovery test performed.
