@@ -730,3 +730,10 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - Follow-up commits: `2c44dde` — stop and checkpoint an active generation before switching history; `2415ec6` — protect initial user-turn persistence from cancellation. Build verification for the combined lifecycle/history-switch batch remains pending.
 - **Build verification is pending** for these lifecycle changes. Require the maintainer's split `testDebugUnitTest assembleDebug` and `--stop` workflow before treating them as compile-verified. No device/runtime Activity-recreation, force-stop, or cancellation stress test has been performed.
 - The final checkpoint remains synchronous SQLite work; NonCancellable protects it from coroutine cancellation but cannot guarantee completion after process termination, power loss, storage failure, or an SQLite write error. Existing checkpoint-failure logging and user-facing warning remain in place.
+
+### Application-scoped storage and cancellation-safe history-switch build checkpoint — 2026-12-20
+
+- Maintainer pulled the lifecycle/history-switch batch and reported `BUILD SUCCESSFUL in 15s`; `43 actionable tasks: 8 executed`.
+- The combined `testDebugUnitTest assembleDebug` task completed successfully. This locally verifies the JVM unit-test task and debug APK compilation/package for the Application-owned database/store/repository, cancellation-safe initial and final SQLite checkpoints, and history-switch cancellation/join changes.
+- No APK installation, Activity-recreation test, rapid New Chat/history-switch test, process-death test, or device/runtime persistence stress test has been performed. Treat those as unverified runtime behavior.
+- Follow-up source audit should specifically check the New Chat action: unlike the history-open path, its current handler cancels the active generation but does not visibly join it before scheduling the active-conversation pointer clear. Inspect the ordering against the NonCancellable initial checkpoint before changing it.
