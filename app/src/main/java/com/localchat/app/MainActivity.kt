@@ -590,27 +590,7 @@ private fun findSentenceBoundary(text:String):Int{
  return if(paragraph>=0)paragraph+1 else -1
 }
 
-private fun normalizeServerUrl(raw:String):String{
- val trimmed=raw.trim().trimEnd('/')
- if(trimmed.isBlank())return ""
- val withScheme=if("://" in trimmed)trimmed else "http://$trimmed"
- return runCatching{
-  val u=URI(withScheme)
-  val scheme=(u.scheme?:"").lowercase(Locale.ROOT)
-  val host=(u.host?:"").lowercase(Locale.ROOT)
-  // Server URLs are origins/base paths only. Reject credentials and URL
-  // components that could hide a different destination or leak in logs.
-  require(scheme=="http"||scheme=="https")
-  require(host.isNotBlank()&&u.rawUserInfo==null&&u.rawQuery==null&&u.rawFragment==null)
-  require(u.port==-1||u.port in 1..65535)
-  buildString{
-   append(scheme).append("://").append(host)
-   if(u.port!=-1)append(":").append(u.port)
-   val path=u.rawPath?.trimEnd('/').orEmpty()
-   if(path.isNotBlank())append(path)
-  }
- }.getOrDefault("")
-}
+private fun normalizeServerUrl(raw:String):String=ServerUrlValidator.normalize(raw)
 
 private fun serverDedupeKey(raw:String):String{
  val norm=normalizeServerUrl(raw)
