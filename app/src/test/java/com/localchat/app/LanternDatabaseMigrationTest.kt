@@ -19,6 +19,7 @@ import org.robolectric.RuntimeEnvironment
 @RunWith(RobolectricTestRunner::class)
 class LanternDatabaseMigrationTest {
     private lateinit var context: Context
+    private var database: LanternDatabase? = null
 
     @Before
     fun setUp() {
@@ -28,6 +29,8 @@ class LanternDatabaseMigrationTest {
 
     @After
     fun tearDown() {
+        database?.close()
+        database = null
         context.deleteDatabase(LanternDatabase.DATABASE_NAME)
     }
 
@@ -35,8 +38,8 @@ class LanternDatabaseMigrationTest {
     fun versionOneUpgradePreservesRowsAndAssignsAttachmentPositionsInRowOrder() {
         createVersionOneDatabase()
 
-        val upgraded = LanternDatabase(context)
-        val db = upgraded.writableDatabase
+        database = LanternDatabase(context)
+        val db = database!!.writableDatabase
 
         assertEquals(LanternDatabase.DATABASE_VERSION, db.version)
         assertEquals(
@@ -98,13 +101,12 @@ class LanternDatabaseMigrationTest {
             db.rawQuery("SELECT COUNT(*) FROM attachments", null)
                 .use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
         )
-        upgraded.close()
     }
 
     @Test
     fun foreignKeysRejectOrphanAttachmentsAndCascadeConversationDeletion() {
-        val database = LanternDatabase(context)
-        val db = database.writableDatabase
+        database = LanternDatabase(context)
+        val db = database!!.writableDatabase
 
         val orphan = ContentValues().apply {
             put("id", "orphan-attachment")
@@ -161,7 +163,6 @@ class LanternDatabaseMigrationTest {
                 .use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
         )
         assertFalse(db.rawQuery("PRAGMA foreign_key_check", null).use { it.moveToFirst() })
-        database.close()
     }
 
     private fun createVersionOneDatabase() {
