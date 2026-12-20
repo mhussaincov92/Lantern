@@ -595,21 +595,14 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   }
  }
  fun reconnectNow(){
-  if(base.isBlank()||!wifiConnected){
-   if(!wifiConnected)announce("Wi-Fi disconnected")
+  if(base.isBlank())return
+  if(!wifiConnected){
+   announce("Wi-Fi disconnected")
    return
   }
-  reconnectJob?.cancel()
-  reconnectJob=a.lifecycleScope.launch(Dispatchers.IO){
-   if(checkServerLiveness(base,key)){
-    handleReconnected(base)
-   }else{
-    val port=runCatching{URI(normalizeServerUrl(base)).port}.getOrDefault(-1).let{if(it>0)it else 11434}
-    val found=discoverSinglePort(ctx,port).firstOrNull()
-    if(found!=null)handleReconnected(found.base)
-    else withContext(Dispatchers.Main){announce("Server still unreachable")}
-   }
-  }
+  if(!disconnected)return
+  announce("Retrying connection")
+  reconnectTrigger++
  }
  fun scan(){
   scanning=true;serverStatus="Scanning local Wi-Fi network…"
