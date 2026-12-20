@@ -600,14 +600,20 @@ internal class ConversationRepository(
                     ?.toLong()
                     ?.takeIf { it > 0L }
                     ?: System.currentTimeMillis()
-                val legacyKey = if (backupKey.startsWith("backup_history:")) {
-                    backupKey
-                } else {
-                    "backup_history:$backupKey"
+                val legacyKey = when {
+                    backupKey.startsWith("backup_history:") || backupKey.startsWith("history:") -> backupKey
+                    else -> "backup_history:$backupKey"
+                }
+                val legacyFallbackKey = when {
+                    backupKey.startsWith("backup_history:") ->
+                        "history:${backupKey.removePrefix("backup_history:")}"
+                    backupKey.startsWith("history:") -> backupKey
+                    else -> "history:$backupKey"
                 }
                 val existing = db.rawQuery(
-                    "SELECT id, created_at, system_prompt, prompt_preset_id FROM conversations WHERE legacy_key = ?",
-                    arrayOf(legacyKey)
+                    "SELECT id, created_at, system_prompt, prompt_preset_id FROM conversations " +
+                        "WHERE legacy_key = ? OR legacy_key = ? LIMIT 1",
+                    arrayOf(legacyKey, legacyFallbackKey)
                 ).use { cursor ->
                     if (cursor.moveToFirst()) {
                         arrayOf(
