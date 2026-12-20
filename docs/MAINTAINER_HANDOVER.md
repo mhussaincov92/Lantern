@@ -630,3 +630,10 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - Commit: `294469d` — decode retry attachments one at a time.
 - This reduces peak duplicate decoded-payload memory for multi-attachment retries; it does **not** eliminate the two simultaneous byte arrays for the single attachment currently being compared. A true streaming byte comparison could reduce that further, but should only be attempted with tests that preserve Android Base64.DEFAULT whitespace/error semantics.
 - Exact committed source has been refetched for static verification. Local JVM tests/debug APK build are still required. No device/runtime memory profiling was performed.
+
+### Attachment retry memory-reduction build checkpoint — 2026-12-20
+
+- Maintainer pulled commit `294469d` and ran `testDebugUnitTest assembleDebug`.
+- Reported result: `BUILD SUCCESSFUL in 9s`; `43 actionable tasks: 8 executed`.
+- This confirms the changed tasks executed and the combined JVM unit-test/debug APK build completed successfully for the attachment retry memory-reduction change.
+- No device install, runtime retry scenario, or memory profiling was performed.
