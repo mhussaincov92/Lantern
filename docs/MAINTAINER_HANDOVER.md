@@ -691,3 +691,14 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - No APK installation, Android device/runtime attachment-read test, or memory profiling was performed.
 - The implementation avoids allocating a complete raw attachment `ByteArray` on the file-backed Base64 reconstruction path, while still materialising the encoded output buffer/String required by the existing `Turn` and request contracts.
 - The next separate architecture opportunity remains a file-backed attachment reference in the in-memory `Turn` model, to avoid retaining all loaded attachment Base64 Strings. Do not mix that wider model/UI/request-serialization change into the verified streaming-reader work.
+
+
+### File-backed in-memory conversation attachments — implementation checkpoint — 2026-12-20
+
+- Began the separate lazy-attachment refactor after the streamed Base64 read path passed the maintainer's local JVM tests and debug APK build.
+- SQLite remains the source of truth. File-backed attachment rows are represented in loaded conversation models by path, MIME type, byte size and SHA-256 metadata instead of eagerly reading every payload into a Base64 String.
+- Legacy inline attachment rows remain supported as inline data.
+- MainActivity retains lightweight attachment references in restored turns. The Compose chat preview reads an image file only when that message is composed, verifies its recorded size/checksum through AttachmentStore, and decodes the bitmap off the main thread.
+- The request builder resolves file-backed image/audio payloads only when constructing the selected request context; single-image OpenAI-compatible mode resolves only the chosen image rather than decoding every historical image first.
+- Regenerating an older user turn hydrates only that selected turn's attachment payloads back into the composer. The legacy SharedPreferences history mirror no longer copies file-backed Base64 image strings back into its JSON; SQLite retains the attachment data.
+- This is a first implementation pass and is **not yet build-verified**. Review all changed paths, especially request serialization, image preview, regeneration, history restore and legacy inline rows, before asking the maintainer to build.
