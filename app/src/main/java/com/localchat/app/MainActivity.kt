@@ -547,10 +547,12 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   a.lifecycleScope.launch(Dispatchers.IO){
    val savedServer=savedServers.firstOrNull{serverDedupeKey(it.base)==serverDedupeKey(norm)}
    val protocolHint=knownProtocol.ifBlank{savedServer?.apiProtocol.orEmpty()}
+   Log.i("LanternNetwork","connect start serverTypeHint=${knownServerType.ifBlank{savedServer?.serverType.orEmpty()}.ifBlank{"unknown"}} protocolHint=${protocolHint.ifBlank{"auto"}}")
    val result=runCatching{fetchModels(norm,targetKey,protocolHint,knownServerType.ifBlank{savedServer?.serverType.orEmpty()})}
    withContext(Dispatchers.Main){
     testing=false
     result.onSuccess{fetched->
+     Log.i("LanternNetwork","connect success type=${fetched.serverType} protocol=${fetched.apiProtocol} models=${fetched.models.size} ready=${fetched.models.count{it.isDownloaded}}")
      models=fetched.models
      val settingsPrefix=serverSettingsKey(norm)
      if(fetched.apiProtocol=="ollama"){
@@ -587,6 +589,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      saveSettings()
      announce(serverStatus)
     }.onFailure{err->
+     Log.e("LanternNetwork","connect failed: ${err.message}",err)
      models=emptyList()
      serverStatus="Connection failed: ${err.message}"
      saveSettings()
@@ -610,7 +613,8 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   val newDedupe=serverDedupeKey(norm)
   val protocolHint=detectedProtocol.ifBlank{savedServers.firstOrNull{serverDedupeKey(it.base)==newDedupe}?.apiProtocol?:savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}?.apiProtocol.orEmpty()}
   val serverTypeHint=savedServers.firstOrNull{serverDedupeKey(it.base)==newDedupe}?.serverType?:savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}?.serverType.orEmpty()
-  val fetched=runCatching{fetchModels(norm,key,protocolHint,serverTypeHint)}.getOrNull()
+  Log.i("LanternNetwork","reconnect attempt serverTypeHint=${serverTypeHint.ifBlank{"unknown"}} protocolHint=${protocolHint.ifBlank{"auto"}}")
+  val fetched=runCatching{fetchModels(norm,key,protocolHint,serverTypeHint)}.onFailure{Log.w("LanternNetwork","reconnect fetch failed: ${it.message}")}.getOrNull()
   withContext(Dispatchers.Main){
    if(norm!=base&&oldDedupe!=newDedupe){
     val oldEntry=savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}
@@ -1095,17 +1099,17 @@ private suspend fun discoverSinglePort(context:Context,port:Int):List<Server> = 
  if(ip==0)return@withContext emptyList()
  val prefix="${ip and 255}.${ip shr 8 and 255}.${ip shr 16 and 255}."
  val semaphore=Semaphore(48)
- (1..254).map{host->async{semaphore.withPermit{probe("http://$prefix$host:$port")}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}
+ (1..254).map{host->async{semaphore.withPermit{probe("http://$prefix$host:$port",checkLmStudio=port==1234)}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}
 }
-private suspend fun discover(context:Context):List<Server> = withContext(Dispatchers.IO){val wifi=context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager;val ip=runCatching{wifi.connectionInfo.ipAddress}.getOrDefault(0);if(ip==0)return@withContext emptyList();val prefix="${ip and 255}.${ip shr 8 and 255}.${ip shr 16 and 255}.";val semaphore=Semaphore(48);val ports=listOf(11434,5272,5001,8080,8000,5000,1234);(1..254).flatMap{host->ports.map{port->async{semaphore.withPermit{probe("http://$prefix$host:$port")}}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}}
-private suspend fun probe(base:String,key:String=""):Server?=withContext(Dispatchers.IO){
+private suspend fun discover(context:Context):List<Server> = withContext(Dispatchers.IO){val wifi=context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager;val ip=runCatching{wifi.connectionInfo.ipAddress}.getOrDefault(0);if(ip==0)return@withContext emptyList();val prefix="${ip and 255}.${ip shr 8 and 255}.${ip shr 16 and 255}.";val semaphore=Semaphore(48);val ports=listOf(11434,5272,5001,8080,8000,5000,1234);(1..254).flatMap{host->ports.map{port->async{semaphore.withPermit{probe("http://$prefix$host:$port",checkLmStudio=port==1234)}}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}}
+private suspend fun probe(base:String,key:String="",checkLmStudio:Boolean=true):Server?=withContext(Dispatchers.IO){
  val norm=normalizeServerUrl(base)
  val native=readModelEndpoint(norm,"/api/tags","models",key)
  if(native!=null){
   Log.i("LanternNetwork","probe success type=ollama endpoint=/api/tags models=${native.first.size}")
   return@withContext Server("Ollama API",norm,native.first,"ollama",native.second,"ollama")
  }
- val lmStudio=readLmStudioModels(norm,key)
+ val lmStudio=if(checkLmStudio)readLmStudioModels(norm,key)else null
  if(lmStudio!=null){
   Log.i("LanternNetwork","probe success type=lm_studio endpoint=/api/v1/models models=${lmStudio.size}")
   return@withContext Server("LM Studio",norm,lmStudio,"openai",true,"lm_studio")
@@ -1118,7 +1122,7 @@ private fun readLmStudioModels(base:String,key:String=""):List<ModelOption>?{
  var c:HttpURLConnection?=null
  return try{
   c=URL(base.trimEnd('/')+"/api/v1/models").openConnection() as HttpURLConnection
-  c.connectTimeout=2500;c.readTimeout=4000
+  c.connectTimeout=1000;c.readTimeout=1500
   if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
   val code=c.responseCode
   if(code !in 200..299){
