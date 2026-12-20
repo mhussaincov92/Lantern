@@ -37,17 +37,21 @@ Working preferences:
 - Draft PR #1: https://github.com/mhussaincov92/Lantern/pull/1 (do not merge)
 - User pulls the branch locally before running build checks.
 
-Use this exact Windows PowerShell build command at compile checkpoints:
+Use these separate Windows PowerShell commands at compile checkpoints. The maintainer reported that the compound redirection/exit-code command was troublesome in their PowerShell session:
 
 ```powershell
-.\gradlew.bat testDebugUnitTest assembleDebug > build.log 2>&1
-$buildExitCode = $LASTEXITCODE
-Get-Content build.log -Tail 35
-.\gradlew.bat --stop
-if ($buildExitCode -ne 0) { throw "Gradle build failed with exit code $buildExitCode" }
+git pull
 ```
 
-The maintainer pastes the output; interpret it. Avoid asking them to read the entire build log.
+```powershell
+.\gradlew.bat testDebugUnitTest assembleDebug
+```
+
+```powershell
+.\gradlew.bat --stop
+```
+
+The maintainer can report only `BUILD SUCCESSFUL` on success. On failure, ask for the final 25–35 output lines. The separate daemon-stop command should still be run after a failed build.
 
 ## 3. Architecture decisions — agreed contract
 
@@ -598,3 +602,13 @@ Open size-boundary questions requiring deliberate policy before edits:
 - UI attachment previews decode Base64 and create bitmaps for attached images. Current generated images are downsampled, but legacy image strings may be larger.
 
 Next pass should establish explicit, backwards-compatible limits and accessible failure messages before enforcing them. Prefer checking encoded length before Base64 allocation, then validating decoded length; preserve legacy migration recoverability (for example, distinguish a legacy compatibility path from new user-selected attachments). Add focused tests for boundary behavior. Do not silently truncate payloads or silently skip legacy attachments.
+
+### Bounded prompt/settings text imports — 2026-12-20
+
+- Added `BoundedTextImport`, which reads a selected stream incrementally and enforces a byte ceiling against actual bytes read, rather than trusting provider-reported file metadata or calling unbounded `readText()`.
+- Prompt text import now has a 1 MiB ceiling. Settings JSON import has a 10 MiB ceiling to leave room for text-only history exports. Both fail with a clear import-limit error; no input is truncated.
+- Added JVM tests for exact-limit acceptance, one-byte-over rejection, empty input, and invalid zero limit.
+- Commits: `830e825` (bounded reader), `a2e574e` (reader tests), `3e9f87d` (wire prompt/settings imports).
+- Exact source changes are committed, but this batch has **not** yet been compiled or tested locally. Require the split `testDebugUnitTest assembleDebug` workflow before marking it verified.
+- Legacy conversation migration and `AttachmentStore.storeBase64()` deliberately remain uncapped in this pass: the same storage path is used by legacy recovery, and an arbitrary ceiling could make old image attachments unrecoverable. A future change should separate trusted legacy migration from new user-selected attachment limits, with explicit compatibility behavior and tests.
+- No change was made to backup semantics: settings JSON remains a settings/text-history export, not the planned full SQLite-plus-attachments ZIP archive. No runtime/device test was performed.
