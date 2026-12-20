@@ -1,0 +1,239 @@
+# Lantern maintainer handover
+
+> Internal working notes for future maintainers and coding iterations. This file is deliberately more candid and implementation-oriented than the user-facing README. Read this before changing persistence, startup, networking, assistant integration, or platform configuration.
+>
+> Last updated: 2026-12-20  
+> Working branch: `fix/server-discovery-protocol`  
+> Repository: `mhussaincov92/Lantern`
+
+## 1. What Lantern is
+
+Lantern is an accessibility-first Android chat client for user-selected local-network language-model servers. It is written in Kotlin, uses Jetpack Compose, and is designed to work well with TalkBack and voice interaction. It can also be selected as Android's Digital Assistant through its existing Android assistant integration.
+
+The project is intended to let a user connect to their own inference server; it does not bundle a model or require a Lantern account. Supported server families include Ollama and OpenAI-compatible endpoints (including llama.cpp/llama-server, LM Studio, KoboldCpp, and Microsoft Foundry Local).
+
+The maintainer is blind and uses screen readers. Treat accessibility as a core functional requirement, not polish. Prefer explicit labels, meaningful announcements, predictable focus/navigation, and keyboard/screen-reader-operable controls. Never rely on colour, visual position, or an unlabeled icon to communicate essential state.
+
+## 2. Working relationship and change discipline
+
+The maintainer prefers a friendly, direct explanation, with technical detail when useful. Explain what changed and why in plain language; do not make them inspect long build logs or raw diffs unaided.
+
+Working preferences:
+- Proceed with the next agreed routine inspection or small change without repeatedly asking for permission.
+- Investigate four related areas per pass where practical, but keep edits small and independently verifiable.
+- Do not bundle a broad rewrite into one commit. Make focused commits with clear messages.
+- Fetch the exact current branch source before editing. Never rely on stale snippets or assumed line numbers.
+- After editing, inspect the resulting diff and fetch the committed file again to verify the actual contents.
+- Do not use fragile broad string replacements for structural Kotlin changes.
+- Stop and report the last verified state if a tool, repository operation, or build check fails. Do not pretend an unverified change succeeded.
+- Do not ask the maintainer to install an APK for a compile checkpoint. A successful `assembleDebug` only verifies compilation and packaging; it is not a runtime/device test.
+- Do not merge draft PR #1. It is intentionally left as a draft unless the maintainer explicitly changes that instruction.
+
+### Repository workflow
+
+- Local clone: `C:\\users\\majid\\git\\lantern`
+- GitHub repository: `mhussaincov92/Lantern`
+- Working branch: `fix/server-discovery-protocol`
+- Draft PR #1: https://github.com/mhussaincov92/Lantern/pull/1 (do not merge)
+- User pulls the branch locally before running build checks.
+
+Use this exact Windows PowerShell build command at compile checkpoints:
+
+```powershell
+.\gradlew.bat assembleDebug > build.log 2>&1; Get-Content build.log -Tail 25
+```
+
+The maintainer pastes the output; interpret it. Avoid asking them to read the entire build log.
+
+## 3. Architecture decisions — agreed contract
+
+### Conversation persistence
+
+**SQLite is the single source of truth for all conversation data.**
+
+- SQLite stores conversations, messages, prompt snapshots/preset references, timestamps, attachment metadata, and small durable app state such as the active conversation ID.
+- Actual image/audio attachment payloads live in app-private files, not as large Base64 blobs in ordinary SQLite rows.
+- SharedPreferences remains for application configuration: server addresses and keys, TTS/accessibility settings, and other app preferences.
+- Full backup/restore is intended to package the SQLite database, attachment payload directory, settings, and a manifest in one archive (planned; not yet complete).
+
+Data safety rules:
+1. A user message must be committed to SQLite before its network request is considered safely underway.
+2. Partial assistant output must be checkpointed so cancellation, connection loss, or process death does not erase the user's prompt or all generated text.
+3. A failed migration/import/restore must not destroy existing data.
+4. Legacy data must not be deleted until the new representation has been verified.
+5. Missing or corrupt attachments must be reported as an error; never silently omit them.
+6. Do not clear old SharedPreferences conversation keys until live SQLite use and migration have been verified.
+
+The maintainer is not particularly concerned about recovering every old chat from previous broken APK upgrades. Prioritise making all new conversations reliably durable. That does **not** relax the safety rules for new data.
+
+### Other architecture boundaries
+
+- Keep server-specific settings decoupled. Do not turn the main settings screen into a mixed collection of Ollama, LM Studio, and generic OpenAI-compatible options. Server-type-specific screens/settings are the agreed direction.
+- Keep the Android Lantern app distinct from the separate Python Lantern knowledge-base proxy (`lantern_kb.py`) running on the Acer. They are different components and must not be conflated.
+- A future secure updater is desirable, but defer it until storage and backup/restore are stable.
+- Future richer digital-assistant actions should be a distinct subsystem with clear permissions, confirmation for consequential actions, and truthful success/failure reporting. Do not bolt a large agent/tool system into MainActivity.
+
+## 4. Current persistence implementation
+
+Main storage files:
+
+- `app/src/main/java/com/localchat/app/LanternDatabase.kt`
+- `app/src/main/java/com/localchat/app/LegacyConversationMigration.kt`
+- `app/src/main/java/com/localchat/app/ConversationRepository.kt`
+- `app/src/main/java/com/localchat/app/AttachmentStore.kt`
+
+### SQLite schema
+
+Current database name: `lantern.db`; schema version: 2.
+
+Tables:
+- `conversations`: UUID ID, title, created/updated timestamps, system-prompt snapshot, optional prompt-preset ID, unique legacy key.
+- `messages`: UUID ID, conversation ID, position, user text, assistant text, token count, speed, timestamp; unique conversation/position; foreign key cascade.
+- `attachments`: message ID, image/audio type, position, either app-private relative path or legacy embedded payload, MIME type, byte size, SHA-256; foreign key cascade.
+- `app_state`: key/value state, including `active_conversation_id`.
+
+Version 1 → 2 migration adds attachment ordering and constraints. Unsupported upgrade paths throw rather than silently proceeding. Add future schema changes with explicit, tested migrations; never casually reset or destructively recreate this database.
+
+### Legacy import
+
+`LegacyConversationMigration` imports legacy `history`, `history_times`, `current_chat`, and `system_prompt` values from a single SharedPreferences snapshot.
+
+- Import is idempotent and transaction-based.
+- It validates JSON before writing.
+- It writes a completion marker in the same transaction.
+- It does not delete or rewrite the old preference values.
+- It preserves the active chat identity when `current_chat` matches a history entry; otherwise it imports the current chat separately and marks it active.
+- Legacy images are copied to app-private files and checksum-verified before import completion.
+- Historical prompt presets were not fully captured in the old history format. Old audio payloads cannot be recovered where the legacy app only stored a marker.
+
+### Attachment storage
+
+`AttachmentStore` writes to app-private `filesDir/attachments`. It writes a temporary file, syncs it, renames it into place, records decoded byte size and SHA-256, validates managed paths against traversal, and verifies checksums when reading.
+
+A process death between file creation and SQLite commit can leave an orphan file. This is a storage leak, not a reason to delete database records. An orphan-file sweep is a future maintenance task and must only delete files proven unreferenced by SQLite.
+
+### Repository
+
+`ConversationRepository` provides whole-conversation save/load/list/delete and targeted checkpoint methods:
+- `checkpointNewTurn(...)` inserts the user message and attachment metadata/payloads before generation.
+- `checkpointAssistantResponse(...)` updates the assistant text, token count, speed and conversation timestamp without replacing the message or attachments.
+- `getAppState(...)` / `setAppState(...)` persist small state values.
+
+The checkpoint methods are implemented, but their integration into the live streaming path in `MainActivity.send()` remains the critical unfinished task.
+
+## 5. Current live-chat integration status
+
+`MainActivity.kt` is still large and mixes UI, state, networking, history and application logic. Refactor incrementally; avoid a risky rewrite while storage is being brought online.
+
+Known status:
+- Startup attempts the legacy import before showing the UI.
+- Startup then reads `active_conversation_id` from SQLite and restores that conversation.
+- The active-chat restore includes a guard against a late startup read overwriting a conversation the user has since opened or cleared.
+- New Chat clears the active SQLite conversation pointer.
+- Opening a history entry updates the in-memory active ID and SQLite pointer.
+- Legacy SharedPreferences history/current-chat paths are still present as compatibility/recovery paths.
+- The most recent active-identity changes were committed as `528e35d` on `fix/server-discovery-protocol`.
+
+Still incomplete:
+- The live `send()` path does not yet use SQLite checkpoints for new user messages and streaming assistant output.
+- It currently adds the new turn to Compose state, streams chunks into memory, and saves legacy preference history after successful completion. Cancellation and failures can therefore lose the unsaved turn/partial response.
+- The first checkpoint must preserve the existing active conversation and all its prior turns. Do not create a new random conversation containing only the latest prompt.
+- Ensure the active conversation UUID exists before sending; set `active_conversation_id` consistently.
+- Persist the user message and attachments before issuing the network request.
+- Persist partial assistant text during streaming at a sensible bounded frequency, and always make a final checkpoint.
+- On cancellation, IOException/disconnect, and other exceptions, preserve the latest available partial response.
+- Use a background dispatcher for SQLite/file work; do not block the main/UI thread.
+- Keep legacy preference writes until SQLite live operation is verified.
+
+### Suggested next implementation pass
+
+Work through these connected areas in small commits:
+1. Establish/reuse the active SQLite conversation and safely carry forward any in-memory legacy turns before a new send.
+2. Checkpoint the user message and attachments before starting the HTTP request.
+3. Checkpoint streamed assistant text without excessive database writes; ensure the final response is committed.
+4. Handle cancellation and all failure paths so partial output remains recoverable.
+
+Inspect the current exact `send()` implementation before editing. Pay particular attention to coroutine cancellation and dispatcher boundaries. Do not assume the latest chunk has reached the database merely because it is visible in Compose state.
+
+After those changes, inspect history listing/open/delete to make SQLite the live path, then remove legacy preference writes only after verification.
+
+## 6. Prompt presets and backup/restore
+
+Prompt presets currently live in SharedPreferences (`system_prompts`, `system_prompt`, and `selected_prompt`). The agreed long-term design is to move prompt preset content into SQLite, while keeping the selected app-wide preset ID in an appropriate durable setting/state location. Conversation rows already have `system_prompt` and `prompt_preset_id` fields to preserve the prompt snapshot/reference.
+
+Do not remove current prompt preference support until the SQLite prompt migration and UI paths are implemented and verified.
+
+Backup/restore is currently a legacy JSON settings export/import and does **not** provide the agreed full archive containing conversations, SQLite database, attachment files, settings, and manifest. Review both backup and restore code paths before changing them. Restore must be transactional/staged so a failed restore cannot destroy the user's current data.
+
+## 7. Android SDK and deprecation modernisation
+
+Current verified `app/build.gradle.kts` configuration on this branch:
+
+- `minSdk = 26` (Android 8.0)
+- `targetSdk = 35` (Android 15)
+- `compileSdk = 36` (Android 16)
+- Java/Kotlin target: 17
+- Android Gradle Plugin version and root build configuration should be inspected before changing toolchain versions.
+
+Important: target SDK is **not** the maximum Android version the app can run on. Android 16 and Android 17 devices can run an app targeting API 35, subject to normal platform compatibility. `compileSdk` controls available compile-time APIs; `targetSdk` opts into platform behavior changes and distribution requirements; `minSdk` is the install floor.
+
+Agreed direction:
+- Finish the SQLite live-chat persistence foundation first.
+- Then do a dedicated platform-modernisation pass.
+- Evaluate moving `targetSdk` from 35 to 36 after checking the Android 16 behavior changes and compatible Android Gradle Plugin/toolchain.
+- Keep `minSdk = 26) for now. Do not lower it speculatively; first inspect source API use and all dependency minimum SDK requirements.
+- Do not target Android 17/API 37 as a production target until its SDK/tooling is stable.
+- Upgrade AGP and related build tooling deliberately, not as an incidental change during storage work.
+
+Warnings seen in the successful 2026-12-20 build:
+- Deprecated generic Parcelable Intent getters at `MainActivity.kt:127`.
+- Deprecated `announceForAccessibility` at `MainActivity.kt:371`.
+- Nullable Java/Kotlin String mismatch warnings at `MainActivity.kt:558`.
+- Deprecated non-auto-mirrored `ArrowBack`, `Send`, and `VolumeUp` icons.
+- Deprecated `WifiManager.connectionInfo` / `WifiInfo.ipAddress` access around lines 1263 and 1269.
+- There may also be Android Gradle Plugin / compileSdk compatibility warnings in full logs.
+
+Treat line numbers as historical hints only; they move. Fetch current source and inspect each call site. For accessibility announcements, choose a modern replacement that retains reliable TalkBack behavior; do not silence the warning by removing the announcement. For Wi-Fi APIs, account for Android version differences and permissions. Use the typed Parcelable APIs with correct API-level compatibility. Prefer auto-mirrored icons where semantically correct. Resolve nullable warnings by understanding the actual Java contract, not by blindly adding `!!`.
+
+A successful build on 2026-12-20 after pulling `528e35d`:
+- `BUILD SUCCESSFUL in 16s`
+- 37 actionable tasks; 4 executed, 33 up-to-date.
+- Compilation and debug APK packaging passed.
+- Warnings remained as listed above.
+- This was a compilation/package check only; no APK installation or device/runtime test was performed.
+
+## 8. Digital assistant and audio notes
+
+Lantern already has Android assistant integration: the README documents its `ACTION_ASSIST` and VoiceInteractionService components and selecting Lantern as the system Digital Assistant. Do not mistakenly report that the basic "act as digital assistant" integration is wholly unimplemented.
+
+A more capable action-taking assistant (understanding requests, invoking tools/device actions, multi-step work, permissions and truthful result reporting) is a separate future feature and has not been implemented as a general agent subsystem.
+
+Current WAV recording format has been checked: 16 kHz, mono, 16-bit PCM (256 kbit/s; roughly 1.92 MB/minute before the small WAV header). Keep this unless a measured compatibility/bandwidth requirement justifies a change; dropping to 8 kHz risks speech detail.
+
+## 9. Device compatibility context
+
+Current minimum SDK is API 26 / Android 8. The maintainer has a Samsung Galaxy S4 Mini GT-I9195 historically running LineageOS 18.1 / Android 11 (API 30). Its OS version is above Lantern's current minimum, but old hardware performance and device-specific compatibility still need real testing. Do not assume an app will be usable just because the Android version meets minSdk.
+
+The maintainer's main test phone is a Motorola Moto G55 5G. It has been used with Android 17 GSI via DSU Sideloader; the user prefers to avoid further risky bootloader changes. Do not request bootloader changes or installation for routine source/compile checks.
+
+## 10. Other projects — keep the boundary clear
+
+The maintainer also has a separate local knowledge-base proxy project on an Acer Snapdragon X Plus laptop:
+- Repository: `github.com/mhussaincov92/Lantern` is the Android app; do not confuse it with the separate local Python KB proxy code/worktree.
+- The Python proxy is a separate service, with Ollama direct on port 11434 and the proxy on port 8080.
+- Its SQLite knowledge store is independent of the Android app's `lantern.db`.
+
+Do not mix the Android app's SQLite conversation architecture with the Python knowledge-base database.
+
+## 11. Practical priorities
+
+Suggested order:
+1. Complete live SQLite message/stream checkpoint integration.
+2. Make history list/open/delete and New Chat consistently SQLite-backed.
+3. Move prompt presets into SQLite with a safe migration.
+4. Implement full ZIP backup/restore (database + attachments + settings + manifest), including safe staged restore.
+5. Add orphan attachment cleanup with conservative reference checks.
+6. Once storage is stable, modernise target SDK/toolchain and clean deprecations.
+7. Revisit the broader action-taking digital assistant and secure updater as separate projects.
+
+When a task is resumed, first check the current branch and recent commits, fetch the relevant source, and update this handover file when a material architecture decision or verified milestone changes. Keep this file factual: clearly distinguish implemented, planned, and merely proposed behavior.
