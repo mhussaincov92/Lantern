@@ -572,7 +572,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
       ollamaKeepAlive=prefs.getString("${settingsPrefix}_ollama_keep_alive",if(migrated)legacyKeepAlive else "2h")?:"2h"
       if(migrated)prefs.edit().putString("${settingsPrefix}_ollama_num_ctx",ollamaContext).putString("${settingsPrefix}_ollama_keep_alive",ollamaKeepAlive).apply()
      }
-     val protocolLabel=if(fetched.apiProtocol=="ollama")"Ollama API" else "OpenAI-compatible API"
+     val protocolLabel=when(fetched.serverType){"ollama"->"Ollama API";"lm_studio"->"LM Studio";else->"OpenAI-compatible API"}
       val updatedSaved=upsertSavedServer(savedServers,norm,targetKey,protocolLabel,fetched.apiProtocol,fetched.serverType)
      savedServers=updatedSaved
      saveSavedServers(prefs,updatedSaved)
@@ -589,10 +589,10 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
         if(fetched.runningModels.isNotEmpty())append(", ").append(fetched.runningModels.size).append(" currently running")
        }
       }else""
-      serverStatus="Connected to $serverLabel, ${ready.size} ${if(ready.size==1)"model" else "models"} available$runtimeSummary."
+      serverStatus=if(fetched.serverType=="lm_studio"&&ready.isEmpty())"Connected to LM Studio. ${fetched.models.size} installed language models found; none are loaded yet. Open LM Studio Model Settings to load one." else "Connected to $serverLabel, ${ready.size} ${if(ready.size==1)"model" else "models"} available$runtimeSummary."
       if(navigateOnSuccess){
        modelReturnScreen=fromScreen
-       screen=LanternScreen.SELECT_MODEL
+       screen=if(fetched.serverType=="lm_studio"&&ready.isEmpty())LanternScreen.LM_STUDIO_SETTINGS else LanternScreen.SELECT_MODEL
       }
      }
      disconnected=false;connectionBanner=""
@@ -1057,6 +1057,7 @@ if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null},tit
  Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
   SettingsHeading("LM Studio model settings")
   Text("Choose an installed language model")
+  if(models.isEmpty())Text("No LM Studio language models were returned by the native API.")
   models.forEach{item->
    Row(Modifier.fillMaxWidth().heightIn(min=52.dp).clickable{onModelSelected(item.id)}.semantics{contentDescription="${item.displayName?:item.id}, ${item.id}, ${item.availabilityLabel?:if(item.isDownloaded)"Loaded and ready" else "Installed, not loaded"}"},verticalAlignment=Alignment.CenterVertically){
     RadioButton(selected=item.id==selectedModel,onClick={onModelSelected(item.id)})
