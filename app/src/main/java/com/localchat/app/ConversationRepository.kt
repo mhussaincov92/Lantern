@@ -234,6 +234,8 @@ internal class ConversationRepository(
         require(position >= 0) { "Message position must not be negative" }
         val db = database.writableDatabase
         val newAttachmentPaths = mutableListOf<String>()
+        val obsoleteAttachmentPaths = mutableListOf<String>()
+        var transactionCommitted = false
         db.beginTransaction()
         try {
             val now = System.currentTimeMillis()
@@ -262,6 +264,28 @@ internal class ConversationRepository(
                 } else null
             }
             if (existingMessage == null) {
+                // Regeneration and editing an earlier turn shorten the in-memory
+                // conversation before send(). Remove the old database tail in the
+                // same transaction as inserting its replacement, otherwise the
+                // unique (conversation_id, position) index rejects the new turn.
+                db.rawQuery(
+                    """
+                    SELECT a.relative_path
+                    FROM attachments a
+                    INNER JOIN messages m ON m.id = a.message_id
+                    WHERE m.conversation_id = ? AND m.position >= ?
+                      AND a.relative_path IS NOT NULL
+                    """.trimIndent(),
+                    arrayOf(conversationId, position.toString())
+                ).use { cursor ->
+                    while (cursor.moveToNext()) obsoleteAttachmentPaths.add(cursor.getString(0))
+                }
+                db.delete(
+                    "messages",
+                    "conversation_id = ? AND position >= ?",
+                    arrayOf(conversationId, position.toString())
+                )
+
                 val message = ContentValues().apply {
                     put("id", messageId)
                     put("conversation_id", conversationId)
@@ -323,11 +347,27 @@ internal class ConversationRepository(
                 SQLiteDatabase.CONFLICT_REPLACE
             )
             db.setTransactionSuccessful()
+            transactionCommitted = true
         } catch (error: Exception) {
             newAttachmentPaths.forEach { path -> runCatching { attachmentStore.delete(path) } }
             throw error
         } finally {
             db.endTransaction()
+            if (transactionCommitted) {
+                deleteUnreferencedAttachmentFiles(db, obsoleteAttachmentPaths)
+            }
+        }
+    }
+
+    private fun deleteUnreferencedAttachmentFiles(db: SQLiteDatabase, paths: Collection<String>) {
+        paths.distinct().forEach { path ->
+            val stillReferenced = db.rawQuery(
+                "SELECT 1 FROM attachments WHERE relative_path = ? LIMIT 1",
+                arrayOf(path)
+            ).use { cursor -> cursor.moveToFirst() }
+            if (!stillReferenced) {
+                runCatching { attachmentStore.delete(path) }
+            }
         }
     }
 
