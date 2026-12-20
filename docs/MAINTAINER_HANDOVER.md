@@ -637,3 +637,11 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - Reported result: `BUILD SUCCESSFUL in 9s`; `43 actionable tasks: 8 executed`.
 - This confirms the changed tasks executed and the combined JVM unit-test/debug APK build completed successfully for the attachment retry memory-reduction change.
 - No device install, runtime retry scenario, or memory profiling was performed.
+
+### Attachment preview decode caching — 2026-12-20
+
+- Storage/memory review found both chat-composer attachment previews and rendered user-message image previews decoded Base64 before entering Compose's `remember(photo)` block. The resulting Bitmap was cached, but the Base64 decode and temporary byte array were repeated on every recomposition.
+- Moved Base64 decoding and Bitmap creation inside the existing `remember(photo)` calculation at both sites. For an unchanged photo key, Compose now reuses the cached Bitmap without decoding the same Base64 payload again on each recomposition. A changed photo value naturally invalidates the remembered result.
+- This is a focused UI allocation reduction; it does not change image encoding, stored attachment bytes, network payloads, or persistence semantics.
+- Commit: `345327c` — cache attachment decoding with image previews.
+- Static source verification only so far. Local unit tests/debug APK build required; no device memory profiling or Compose runtime test performed.
