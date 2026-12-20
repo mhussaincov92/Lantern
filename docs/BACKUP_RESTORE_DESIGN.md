@@ -1,6 +1,6 @@
 # Lantern full backup and restore design
 
-> Status: design baseline, version-1 AES-GCM/PBKDF2 envelope, and a streaming ZIP writer with manifest and JVM tests. The maintainer's Windows/JDK test and debug-assembly run passed. SQLite snapshotting, ZIP restore validation/extraction, restore staging, and UI integration remain outstanding.
+> Status: version-1 AES-GCM/PBKDF2 envelope, streaming ZIP writer, and a transactionally consistent logical SQLite snapshot are implemented with focused tests. The maintainer's Windows/JDK verification passed for the crypto/ZIP layer; the new SQLite snapshot tests and build are pending. ZIP restore validation/extraction, attachment/settings packaging, restore staging, and UI integration remain outstanding.
 > Scope: Android repository `mhussaincov92/Lantern`, branch `fix/server-discovery-protocol`.
 > This document describes the full encrypted archive. It does not change or replace the existing JSON settings import/export format.
 
@@ -65,10 +65,23 @@ Do not store absolute paths, SAF URIs, device-specific paths, passwords, or deri
 - The writer finishes and flushes the ZIP but does not close the caller-owned output stream, allowing it to be composed with the encrypted-envelope pipeline.
 - This is not yet a complete archive workflow. There is no ZIP reader, manifest parser/validator, extraction, SQLite snapshot, attachment enumeration, settings snapshot, SAF flow, or restore path. No live data is currently exported by this class.
 
+## SQLite snapshot implementation
+
+`BackupDatabaseSnapshot.create(source, destination)` creates a new independent SQLite database by copying the current schema and rows inside a source `SQLiteDatabase.beginTransaction()` transaction.
+
+- This is a logical SQLite snapshot, not a filesystem copy. It therefore reads the committed database view through SQLite itself and does not depend on whether the device is using rollback journaling or WAL, nor on the device supporting `VACUUM INTO`.
+- The source transaction is exclusive for the copy interval, preventing Lantern writes from interleaving between table reads. The snapshot code never writes to the source database.
+- It reads user schema objects from `sqlite_master`, creates tables first, copies each row while preserving SQLite NULL/integer/float/text/blob types, then recreates views, indexes, and triggers. It preserves the SQLite user_version.
+- Foreign-key enforcement is temporarily disabled only on the new destination while rows are copied; it is re-enabled before validation. The completed snapshot must pass both `PRAGMA integrity_check` and `PRAGMA foreign_key_check`.
+- The destination must be a new file inside an existing private staging directory. An existing path is rejected rather than overwritten. An incomplete destination is deleted on failure.
+- The Robolectric test covers committed conversation/message/attachment/app-state rows, schema version, a secondary index, a migration trigger, SQLite integrity/foreign-key checks, source-data preservation, and refusal to overwrite an existing destination.
+- This is intentionally a focused first snapshot boundary. It does not yet enumerate or copy attachment payload files, capture SharedPreferences, coordinate the app-wide backup operation lock, or integrate with the ZIP writer. Those steps must keep attachment files stable for the lifetime of their stream reads.
+- The implementation assumes Lantern's current ordinary tables/indexes/views/triggers. Future virtual tables, generated columns, custom collations/functions, or other schema features must receive explicit snapshot support and tests before being introduced.
+
 ## Export protocol
 
 1. Refuse to start while generation, attachment writes, or another restore/backup operation is active. The UI must announce why the action is unavailable.
-2. Coordinate a quiescent SQLite snapshot. Do not copy a live database blindly: first establish the actual journal/WAL behavior and a safe snapshot mechanism for the supported Android SQLite versions. Preserve all committed rows.
+2. Coordinate a quiescent logical SQLite snapshot with `BackupDatabaseSnapshot`. Its source transaction provides a consistent committed view without relying on raw main-file copying or a minimum SQLite engine version. Keep the app-wide backup guard active while attachment payloads are enumerated and streamed; the database snapshot alone does not freeze attachment files.
 3. Read the settings and prompt-preset values as one consistent preferences snapshot. Include only recognized Lantern settings and valid server-specific keys; do not dump arbitrary preferences.
 4. Enumerate attachment rows from the same database snapshot. For every file-backed attachment, require that the file exists and matches its recorded size and SHA-256 before adding it. Never silently skip missing/corrupt payloads. Legacy inline payloads remain in the database.
 5. Stream ZIP entries and their hashes/sizes without loading the entire archive or all attachments into memory.
@@ -91,7 +104,7 @@ Do not store absolute paths, SAF URIs, device-specific paths, passwords, or deri
 
 1. Add and test the envelope/KDF/authenticated-encryption primitives independently of Android UI. **Implemented and locally verified.**
 2. Add a streaming ZIP writer/reader, strict entry policy, manifest, size limits, and digest verification with JVM tests. **Writer and writer tests implemented; reader/restore validation still outstanding.**
-3. Implement a safe SQLite snapshot and isolated database validation, with Robolectric tests covering committed data and attachments.
+3. Implement a safe logical SQLite snapshot and isolated database validation. **Snapshot implementation and focused Robolectric tests added; local test/build verification is pending.** Extend coverage for additional schema/data edge cases before treating it as production-verified.
 4. Implement a staged restore coordinator and crash-recovery journal; test injected failures at every commit boundary.
 5. Integrate SAF export/import, accessible password entry, progress/status announcements, cancellation, and operation guards in the backup screen.
 6. Preserve and regression-test the existing JSON settings/history import/export paths.
