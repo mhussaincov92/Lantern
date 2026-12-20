@@ -77,10 +77,25 @@ internal class AttachmentStore(context: Context) {
         )
     }
 
-    fun readBytes(relativePath: String, expectedSha256: String? = null): ByteArray {
+    fun readBytes(
+        relativePath: String,
+        expectedSha256: String? = null,
+        expectedByteSize: Long? = null
+    ): ByteArray {
         val file = resolve(relativePath)
         if (!file.isFile) throw IllegalStateException("Attachment file is missing: $relativePath")
+        expectedByteSize?.let { expected ->
+            require(expected >= 0) { "Expected attachment size must not be negative" }
+            check(file.length() == expected) {
+                "Attachment size verification failed: $relativePath"
+            }
+        }
         val bytes = file.readBytes()
+        expectedByteSize?.let { expected ->
+            check(bytes.size.toLong() == expected) {
+                "Attachment size changed while being read: $relativePath"
+            }
+        }
         if (!expectedSha256.isNullOrBlank()) {
             val actual = sha256(bytes)
             check(actual.equals(expectedSha256, ignoreCase = true)) {
@@ -90,8 +105,14 @@ internal class AttachmentStore(context: Context) {
         return bytes
     }
 
-    fun readBase64(relativePath: String, expectedSha256: String? = null): String =
-        Base64.encodeToString(readBytes(relativePath, expectedSha256), Base64.NO_WRAP)
+    fun readBase64(
+        relativePath: String,
+        expectedSha256: String? = null,
+        expectedByteSize: Long? = null
+    ): String = Base64.encodeToString(
+        readBytes(relativePath, expectedSha256, expectedByteSize),
+        Base64.NO_WRAP
+    )
 
     fun delete(relativePath: String): Boolean {
         val file = resolve(relativePath)
