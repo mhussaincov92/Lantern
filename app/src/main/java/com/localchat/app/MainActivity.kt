@@ -76,7 +76,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.MediaType.Companion.toMediaType
 import java.util.concurrent.TimeUnit
 
-private data class ModelOption(val id:String,val isDownloaded:Boolean=true)
+private data class ModelOption(val id:String,val isDownloaded:Boolean=true,val availabilityLabel:String?=null,val unavailableMessage:String?=null)
 private data class SavedServer(val name:String,val base:String,val key:String="",val backend:String="",val isCustomName:Boolean=false,val apiProtocol:String="",val serverType:String="")
 private data class Server(val name:String,val base:String,val models:List<ModelOption>,val apiProtocol:String,val hasCacheMetadata:Boolean=false,val serverType:String="")
 private data class FetchedModels(val models:List<ModelOption>,val apiProtocol:String,val serverVersion:String="",val runningModels:List<String> = emptyList(),val serverType:String="")
@@ -685,7 +685,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     while(isActive&&busy){
      delay(5000)
      if(!busy)break
-     val alive=checkServerLiveness(base,key,activeApiProtocol())
+     val alive=checkServerLiveness(base,key,activeApiProtocol(),activeServerType())
      if(alive){
       consecutiveFailures=0
       if(firstToken==0L&&System.currentTimeMillis()-started>=15_000L){
@@ -868,11 +868,11 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){
       items(filteredModels,key={it.id}){m->
        val selected=m.id==model
-       val badge=if(m.isDownloaded)"Downloaded / Ready" else "Not downloaded"
+       val badge=m.availabilityLabel?:if(m.isDownloaded)"Downloaded / Ready" else "Not downloaded"
        Row(
         Modifier.fillMaxWidth().heightIn(min=56.dp).clickable{
          if(!m.isDownloaded){
-          announce("This model is not downloaded on the server. Download or load it on your PC first.")
+          announce(m.unavailableMessage?:"This model is not downloaded on the server. Download or load it on your PC first.")
          }else{
           model=m.id;saveSettings();announce("Selected model ${m.id}");screen=LanternScreen.CHAT
          }
@@ -1067,16 +1067,23 @@ private fun isWifiCurrentlyConnected(context:Context):Boolean{
  val caps=cm.getNetworkCapabilities(net)?:return false
  return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
 }
-private suspend fun checkServerLiveness(base:String,key:String,apiProtocol:String):Boolean=withContext(Dispatchers.IO){
+private suspend fun checkServerLiveness(base:String,key:String,apiProtocol:String,serverType:String=""):Boolean=withContext(Dispatchers.IO){
  if(base.isBlank()||apiProtocol.isBlank())return@withContext false
- val endpoint=base.trimEnd('/')+if(apiProtocol=="ollama")"/api/tags" else "/v1/models"
+ val path=when{
+  serverType=="lm_studio"->"/api/v1/models"
+  apiProtocol=="ollama"->"/api/tags"
+  else->"/v1/models"
+ }
  var c:HttpURLConnection?=null
  try{
-  c=URL(endpoint).openConnection() as HttpURLConnection
+  c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection
   c.connectTimeout=3000;c.readTimeout=3000
   if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
-  c.responseCode in 200..299
- }catch(_:Exception){
+  val code=c.responseCode
+  Log.d("LanternNetwork","liveness type=${serverType.ifBlank{"unknown"}} endpoint=$path http=$code")
+  code in 200..299
+ }catch(e:Exception){
+  Log.w("LanternNetwork","liveness failed type=${serverType.ifBlank{"unknown"}} endpoint=$path: ${e.message}")
   false
  }finally{
   runCatching{c?.disconnect()}
@@ -1094,9 +1101,49 @@ private suspend fun discover(context:Context):List<Server> = withContext(Dispatc
 private suspend fun probe(base:String,key:String=""):Server?=withContext(Dispatchers.IO){
  val norm=normalizeServerUrl(base)
  val native=readModelEndpoint(norm,"/api/tags","models",key)
- if(native!=null)return@withContext Server("Ollama API",norm,native.first,"ollama",native.second,"ollama")
+ if(native!=null){
+  Log.i("LanternNetwork","probe success type=ollama endpoint=/api/tags models=${native.first.size}")
+  return@withContext Server("Ollama API",norm,native.first,"ollama",native.second,"ollama")
+ }
+ val lmStudio=readLmStudioModels(norm,key)
+ if(lmStudio!=null){
+  Log.i("LanternNetwork","probe success type=lm_studio endpoint=/api/v1/models models=${lmStudio.size}")
+  return@withContext Server("LM Studio",norm,lmStudio,"openai",true,"lm_studio")
+ }
  val openAi=readModelEndpoint(norm,"/v1/models","data",key)?:return@withContext null
+ Log.i("LanternNetwork","probe success type=openai_compatible endpoint=/v1/models models=${openAi.first.size}")
  Server("OpenAI-compatible API",norm,openAi.first,"openai",openAi.second,"openai_compatible")
+}
+private fun readLmStudioModels(base:String,key:String=""):List<ModelOption>?{
+ var c:HttpURLConnection?=null
+ return try{
+  c=URL(base.trimEnd('/')+"/api/v1/models").openConnection() as HttpURLConnection
+  c.connectTimeout=2500;c.readTimeout=4000
+  if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
+  val code=c.responseCode
+  if(code !in 200..299){
+   Log.d("LanternNetwork","LM Studio model discovery HTTP $code")
+   return null
+  }
+  val payload=JSONObject(c.inputStream.bufferedReader().use{it.readText()})
+  val arr=payload.optJSONArray("models")?:return null
+  val result=(0 until arr.length()).mapNotNull{i->
+   val item=arr.optJSONObject(i)?:return@mapNotNull null
+   val id=item.optString("key").takeIf{it.isNotBlank()}?:return@mapNotNull null
+   val display=item.optString("display_name").takeIf{it.isNotBlank()}?:id
+   val loaded=item.optJSONArray("loaded_instances")?.length()?.let{it>0}?:false
+   ModelOption(
+    id=id,
+    isDownloaded=loaded,
+    availabilityLabel=if(loaded)"Loaded / Ready" else "Installed, not loaded",
+    unavailableMessage=if(loaded)null else "This model is installed in LM Studio but is not loaded. Load it in LM Studio on your PC, then refresh Lantern's model list."
+   )
+  }
+  result
+ }catch(e:Exception){
+  Log.d("LanternNetwork","LM Studio model discovery failed: ${e.message}")
+  null
+ }finally{runCatching{c?.disconnect()}}
 }
 private fun readModelEndpoint(base:String,path:String,arrayKey:String,key:String=""):Pair<List<ModelOption>,Boolean>?{
  var c:HttpURLConnection?=null
@@ -1166,9 +1213,15 @@ private fun fetchOllamaRuntimeInfo(base:String,key:String):Pair<String,List<Stri
 }
 private suspend fun fetchModels(base:String,key:String,knownProtocol:String="",knownServerType:String=""):FetchedModels = withContext(Dispatchers.IO){
  val known=knownProtocol.takeIf{it=="ollama"||it=="openai"}
- val discovered=if(known==null)probe(base,key) else null
- val protocol=known?:discovered?.apiProtocol?:throw IllegalStateException("Server did not expose a supported Ollama or OpenAI-compatible API.")
+ val discovered=if(known==null||knownServerType=="lm_studio")probe(base,key) else null
+ val protocol=known?:discovered?.apiProtocol?:throw IllegalStateException("Server did not expose a supported Ollama, LM Studio, or OpenAI-compatible API.")
  val serverType=knownServerType.ifBlank{discovered?.serverType?:if(protocol=="ollama")"ollama" else "openai_compatible"}
+ if(serverType=="lm_studio"){
+  val lmModels=if(discovered?.serverType=="lm_studio")discovered.models else readLmStudioModels(base,key)
+   ?:throw IllegalStateException("LM Studio was identified, but its native /api/v1/models endpoint could not be read.")
+  Log.i("LanternNetwork","models loaded type=lm_studio count=${lmModels.size} ready=${lmModels.count{it.isDownloaded}}")
+  return@withContext FetchedModels(lmModels,"openai",serverType="lm_studio")
+ }
  val endpoint=base.trimEnd('/')+if(protocol=="ollama")"/api/tags" else "/v1/models"
  val c=if(discovered!=null)null else URL(endpoint).openConnection() as HttpURLConnection
  try{
@@ -1253,8 +1306,8 @@ private suspend fun chat(base:String,model:String,key:String,apiProtocol:String,
   if(turn.answer.isNotBlank())messages.put(JSONObject().put("role","assistant").put("content",turn.answer))
  }
  val imageSizes=context.flatMap{turn->turn.images.ifEmpty{turn.image?.let(::listOf).orEmpty()}}.map{it.length};if(imageSizes.any{it==0})throw IllegalStateException("An attached photo was empty and could not be sent.");Log.i("LanternVisionPayload","backend=${if(useNativeOllama)"ollama" else "openai-compatible"} imageCount=$totalSentImages audioIncluded=$hasAudio base64CharLengths=${imageSizes.joinToString(",")}")
- val endpoint=base.trimEnd('/')+if(useNativeOllama)"/api/chat" else "/v1/chat/completions";val body=JSONObject().put("model",model).put("messages",messages).put("stream",true);if(useNativeOllama){if(ollamaContext!="Auto")body.put("options",JSONObject().put("num_ctx",ollamaContext.toInt()));body.put("keep_alive",when(ollamaKeepAlive){"Always"->-1;else->ollamaKeepAlive})};val payload=body.toString();val builder=Request.Builder().url(endpoint).header("Content-Type","application/json");if(key.isNotBlank())builder.header("Authorization","Bearer $key");val request=builder.post(payload.toRequestBody("application/json; charset=utf-8".toMediaType())).build();val call=chatClient.newCall(request);onConnect(call)
- call.execute().use{response->if(!response.isSuccessful){val errBody=response.body?.string().orEmpty();val msg=serverMessage(errBody);if(!useNativeOllama&&totalSentImages>1&&(response.code in listOf(400,413,422)||msg.contains("image",ignoreCase=true)||msg.contains("limit",ignoreCase=true)||msg.contains("max",ignoreCase=true))){throw IllegalStateException("This server rejected having more than one image in a turn. Enable Single-image mode for OpenAI servers in Camera Settings, or attach one photo at a time. ($msg)")};throw IllegalStateException("HTTP ${response.code}: $msg")};val source=response.body?.source()?:throw IllegalStateException("Server returned an empty response.");while(!source.exhausted()){val line=source.readUtf8Line()?:continue;val eventLine=if(useNativeOllama)line else if(line.startsWith("data:"))line.removePrefix("data:").trim()else continue;if(!useNativeOllama&&eventLine=="[DONE]")continue;val event=runCatching{JSONObject(eventLine)}.getOrNull()?:continue;if(event.has("error")){val error=event.opt("error");throw IllegalStateException(serverMessage(if(error is JSONObject)error.toString() else error?.toString().orEmpty()))};val value=if(useNativeOllama)event.optJSONObject("message")?.optString("content")else event.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")?.optString("content");if(!value.isNullOrBlank()&&value!="null")onToken(value)}}
+ val endpoint=base.trimEnd('/')+if(useNativeOllama)"/api/chat" else "/v1/chat/completions";Log.i("LanternNetwork","chat request protocol=${if(useNativeOllama)"ollama" else "openai_compatible"} endpoint=${if(useNativeOllama)"/api/chat" else "/v1/chat/completions"} model=$model historyTurns=${context.size}");val body=JSONObject().put("model",model).put("messages",messages).put("stream",true);if(useNativeOllama){if(ollamaContext!="Auto")body.put("options",JSONObject().put("num_ctx",ollamaContext.toInt()));body.put("keep_alive",when(ollamaKeepAlive){"Always"->-1;else->ollamaKeepAlive})};val payload=body.toString();val builder=Request.Builder().url(endpoint).header("Content-Type","application/json");if(key.isNotBlank())builder.header("Authorization","Bearer $key");val request=builder.post(payload.toRequestBody("application/json; charset=utf-8".toMediaType())).build();val call=chatClient.newCall(request);onConnect(call)
+ call.execute().use{response->Log.i("LanternNetwork","chat response http=${response.code} successful=${response.isSuccessful}");if(!response.isSuccessful){val errBody=response.body?.string().orEmpty();val msg=serverMessage(errBody);if(!useNativeOllama&&totalSentImages>1&&(response.code in listOf(400,413,422)||msg.contains("image",ignoreCase=true)||msg.contains("limit",ignoreCase=true)||msg.contains("max",ignoreCase=true))){throw IllegalStateException("This server rejected having more than one image in a turn. Enable Single-image mode for OpenAI servers in Camera Settings, or attach one photo at a time. ($msg)")};throw IllegalStateException("HTTP ${response.code}: $msg")};val source=response.body?.source()?:throw IllegalStateException("Server returned an empty response.");while(!source.exhausted()){val line=source.readUtf8Line()?:continue;val eventLine=if(useNativeOllama)line else if(line.startsWith("data:"))line.removePrefix("data:").trim()else continue;if(!useNativeOllama&&eventLine=="[DONE]")continue;val event=runCatching{JSONObject(eventLine)}.getOrNull()?:continue;if(event.has("error")){val error=event.opt("error");throw IllegalStateException(serverMessage(if(error is JSONObject)error.toString() else error?.toString().orEmpty()))};val value=if(useNativeOllama)event.optJSONObject("message")?.optString("content")else event.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")?.optString("content");if(!value.isNullOrBlank()&&value!="null")onToken(value)}}
 }
 
 
