@@ -402,10 +402,65 @@ class MainActivity:ComponentActivity(){
 }
 private enum class LanternScreen { CHAT, HISTORY, SERVER_SETUP, SAVED_SERVERS, SELECT_MODEL, SETTINGS, CAMERA_SETTINGS, TTS, TTS_ENGINE, TTS_VOICE, PROMPTS, BACKUP, FOCUS_ASSIST, VOICE_SETTINGS, ASSISTANT_SETTINGS, OLLAMA_SETTINGS, LM_STUDIO_SETTINGS, KOBOLDCPP_SETTINGS, RAM_SAVER }
 private fun validateSettingsBackup(json:JSONObject,allowedKeys:Set<String>){
- val recognized=json.keys().asSequence().filter{it in allowedKeys||it.startsWith("server_settings_")||it=="history"||it=="history_times"}.toList()
+ val keys=json.keys().asSequence().toList()
+ val serverSettingKeys=keys.filter{it.startsWith("server_settings_")}
+ val recognized=keys.filter{it in allowedKeys||it=="history"||it=="history_times"||it in serverSettingKeys}
  require(recognized.isNotEmpty()){"This file does not contain Lantern backup data."}
- require(json.opt("history")==null||json.opt("history") is JSONObject){"Backup history data is invalid."}
- require(json.opt("history_times")==null||json.opt("history_times") is JSONObject){"Backup history timestamps are invalid."}
+
+ val history=json.opt("history")
+ require(history==null||history is JSONObject){"Backup history data is invalid."}
+ if(history is JSONObject){
+  val titles=history.keys()
+  while(titles.hasNext()){
+   val title=titles.next()
+   val entry=history.opt(title)
+   val turns=when(entry){
+    is JSONArray->entry
+    is JSONObject->entry.opt("turns") as? JSONArray
+     ?:throw IllegalArgumentException("Backup history entry '$title' has no valid turns array.")
+    else->throw IllegalArgumentException("Backup history entry '$title' is invalid.")
+   }
+   for(index in 0 until turns.length()){
+    val turn=turns.opt(index) as? JSONObject
+     ?:throw IllegalArgumentException("Backup history entry '$title' contains an invalid turn.")
+    require((turn.opt("user")==null||turn.opt("user") is String)&&
+      (turn.opt("answer")==null||turn.opt("answer") is String)) {
+      "Backup history entry '$title' contains invalid message text."
+    }
+    require((turn.opt("tokens")==null||turn.opt("tokens") is Number)&&
+      (turn.opt("speed")==null||turn.opt("speed") is Number)) {
+      "Backup history entry '$title' contains invalid response statistics."
+    }
+    val images=turn.opt("images")
+    require(images==null||images is JSONArray){"Backup history entry '$title' has invalid image data."}
+    if(images is JSONArray){
+     for(imageIndex in 0 until images.length()){
+      require(images.opt(imageIndex) is String) {
+       "Backup history entry '$title' contains an invalid image attachment."
+      }
+     }
+    }
+    require(turn.opt("image")==null||turn.opt("image") is String) {
+     "Backup history entry '$title' has invalid image data."
+    }
+   }
+  }
+ }
+
+ val historyTimes=json.opt("history_times")
+ require(historyTimes==null||historyTimes is JSONObject){"Backup history timestamps are invalid."}
+ if(historyTimes is JSONObject){
+  val timestamps=historyTimes.keys()
+  while(timestamps.hasNext()){
+   val title=timestamps.next()
+   require(historyTimes.opt(title) is Number){"Backup timestamp for '$title' is invalid."}
+  }
+ }
+
+ val serverSettingPattern=Regex("^server_settings_[A-Za-z0-9_-]+_(?:ollama_num_ctx|ollama_keep_alive|lmstudio_[A-Za-z0-9_-]+)$")
+ serverSettingKeys.forEach{key->
+  require(serverSettingPattern.matches(key)){"Backup contains an unsupported server-specific setting key."}
+ }
 
  val stringKeys=setOf("url","model","key","saved_servers","system_prompt","selected_prompt","system_prompts","tts_engine","tts_voice","ollama_num_ctx","ollama_keep_alive")
  val booleanKeys=setOf("auto_start","auto_read","trim_context","omit_images","ultra_low_ram","show_speed","speak_speed","show_ocr","keep_awake","audio_cues","camera_haptics","volume_shutter","single_image_openai","guided_focus_cues","focus_lock_haptic","focus_lock_speech","auto_torch_low_light","handsfree_loop","quick_chat","volume_down_voice","strip_think_tts","no_think_mode","stream_tts","combine_tts_screens")
@@ -417,7 +472,7 @@ private fun validateSettingsBackup(json:JSONObject,allowedKeys:Set<String>){
    key in stringKeys->value is String
    key in booleanKeys->value is Boolean
    key=="camera_countdown"->value is Int
-   key=="speech_rate"->value is Double||value is Int
+   key=="speech_rate"->value is Number
    else->false
   }
   require(valid){"Backup setting '$key' has the wrong data type."}
