@@ -968,3 +968,42 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - Updated `BackupDatabaseSnapshot.readSchema()` to exclude `android_metadata`, alongside SQLite's `sqlite_%` internal objects. The destination retains the Android-created metadata table; the snapshot code no longer tries to recreate it.
 - Production fix committed as `c7c197a662e7a983ed06a057f684ee1f3b7154bf` on `fix/server-discovery-protocol` and re-fetched from the branch to verify the exclusion is present.
 - The maintainer must pull this commit and rerun `testDebugUnitTest assembleDebug`. The snapshot test and full test task remain unverified until that local run succeeds.
+
+
+## 18. ZIP reader implementation and latest local checkpoint — 2026-12-21
+
+### Maintainer-reported verification
+
+- The maintainer pulled the Android metadata correction and ran `testDebugUnitTest assembleDebug`.
+- Reported result: `BUILD SUCCESSFUL in 1m 23s`; `45 actionable tasks: 8 executed`.
+- This confirms the SQLite snapshot correction and all tests/build tasks present at that source baseline. It is a local JVM unit-test and debug APK compile/package checkpoint, not a device/runtime test.
+- The earlier handover notes describing the SQLite snapshot test as pending are superseded by this successful checkpoint.
+
+### New bounded archive reader
+
+- Added `BackupArchiveReader.kt` as the inverse ZIP boundary to `BackupArchive.write`.
+- The reader requires authenticated decryption to have completed first, then extracts only into a caller-created, private, empty staging directory.
+- It requires the manifest to be the first ZIP entry; parses and validates the exact version-1 manifest field sets; rejects unknown fields, invalid integer values, unsupported format/schema metadata, duplicate paths, traversal paths, and unapproved entry names.
+- It enforces a 1 MiB manifest limit, 2 GiB per payload, 4 GiB total uncompressed payload, at most 1,024 attachments, and a compressed ZIP input ceiling of 4 GiB plus 16 MiB overhead.
+- Payload files are streamed in bounded chunks, synced, and checked against the manifest's byte sizes and SHA-256 digests. Unknown, duplicate, missing, directory, oversized, or mismatched entries abort extraction.
+- On failure, only files created by the current extraction are best-effort removed. The reader refuses non-empty staging directories and does not close the caller-owned input stream.
+- Added `BackupArchiveReaderTest.kt` covering successful extraction, duplicate manifest paths, unknown ZIP entries and cleanup, checksum mismatch and cleanup, traversal rejection, missing payloads, non-empty staging refusal, manifest-first ordering, and input-stream ownership.
+- Updated `docs/BACKUP_RESTORE_DESIGN.md` with the reader's limits and verification boundary.
+- Commits:
+  - `52b11c7` — add bounded ZIP reader.
+  - `dfa8ccf` — add ZIP reader tests.
+  - Documentation update follows in the branch history.
+
+### Verification boundary and next action
+
+- The reader and its tests have been committed and refetched for static inspection. They have **not** yet been compiled or run by the maintainer. The reported 1m 23s successful build predates these reader commits.
+- The reader is not a full restore path. It does not validate SQLite integrity/schema/foreign keys, validate settings against the Lantern preference schema, cross-check database attachment rows against extracted files, or replace live data.
+- Do not connect the reader to live restore UI yet. Next work should add isolated staged-database validation and settings/attachment cross-validation, then design the crash-recovery journal and commit protocol. Preserve the existing live database, attachments, and preferences until a complete rollback/recovery protocol is implemented and tested.
+- Next local checkpoint after pulling the reader batch:
+  ```powershell
+  git pull
+  ```
+  ```powershell
+  .\\gradlew.bat testDebugUnitTest assembleDebug
+  ```
+- Report the final Gradle result. If tests fail, provide the final 25–35 lines; do not install the APK for this compile checkpoint.
