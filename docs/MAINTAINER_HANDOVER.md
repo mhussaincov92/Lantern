@@ -959,3 +959,12 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
 - The AGP 8.7.3 / compileSdk 36 compatibility message remains a warning only; it did not prevent this successful run. Do not conflate it with the earlier test failures or change the plugin solely as part of this backup checkpoint.
 - This verifies unit tests and debug APK compilation/package only. No device installation, live SQLite snapshot, archive export, restore, or recovery workflow has been implemented or tested.
 - Next engineering gate: design and test a safe SQLite snapshot strategy for the app's supported Android SQLite versions and actual journal mode before wiring live database data into the ZIP writer. Do not copy the live database file blindly or assume WAL is disabled merely because this helper does not explicitly enable it.
+
+
+### SQLite snapshot Android metadata correction — 2026-12-21
+
+- The maintainer's Windows/Temurin AMD64 run eliminated the earlier Robolectric/Conscrypt native-library failures: 43 of 44 tests passed.
+- The remaining `BackupDatabaseSnapshotTest.copiesCommittedRowsSchemaIndexesAndTriggersWithoutChangingLiveDatabase` failure identified that opening the destination through Android's `SQLiteDatabase` creates its internal `android_metadata` table automatically. The schema-copy query then attempted to create that table a second time.
+- Updated `BackupDatabaseSnapshot.readSchema()` to exclude `android_metadata`, alongside SQLite's `sqlite_%` internal objects. The destination retains the Android-created metadata table; the snapshot code no longer tries to recreate it.
+- Production fix committed as `c7c197a662e7a983ed06a057f684ee1f3b7154bf` on `fix/server-discovery-protocol` and re-fetched from the branch to verify the exclusion is present.
+- The maintainer must pull this commit and rerun `testDebugUnitTest assembleDebug`. The snapshot test and full test task remain unverified until that local run succeeds.
