@@ -91,6 +91,7 @@ internal object BackupDatabaseSnapshot {
             FROM sqlite_master
             WHERE sql IS NOT NULL
               AND name NOT LIKE 'sqlite_%'
+              AND name != 'android_metadata'
               AND type IN ('table', 'index', 'trigger', 'view')
             ORDER BY CASE type
                 WHEN 'table' THEN 0
