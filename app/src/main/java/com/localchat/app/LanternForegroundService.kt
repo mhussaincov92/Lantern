@@ -30,14 +30,20 @@ class LanternForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: ACTION_START
         if (action == ACTION_STOP) {
-            releaseLocks()
-            stopForegroundCompat()
-            stopSelf()
+            // Only tear down the active session if this is still the latest start request.
+            // A newer ACTION_START must retain its foreground notification and locks.
+            if (stopSelfResult(startId)) {
+                releaseLocks()
+                stopForegroundCompat()
+            }
             return START_NOT_STICKY
         }
         val text = intent?.getStringExtra(EXTRA_STATUS) ?: "Lantern is generating a response…"
+        if (!promoteToForeground(text)) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         acquireLocks()
-        promoteToForeground(text)
         return START_NOT_STICKY
     }
 
@@ -83,20 +89,22 @@ class LanternForegroundService : Service() {
             .build()
     }
 
-    private fun promoteToForeground(statusText: String) {
-        val notification = buildNotification(statusText)
-        try {
+    private fun promoteToForeground(statusText: String): Boolean {
+        return try {
+            val notification = buildNotification(statusText)
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
+            true
         } catch (e: Exception) {
             if (Build.VERSION.SDK_INT >= 31 && e is ForegroundServiceStartNotAllowedException) {
                 Log.w(TAG, "Foreground service start not allowed: ${e.message}")
             } else {
                 Log.w(TAG, "Failed to enter foreground: ${e.message}")
             }
+            false
         }
     }
 
@@ -115,7 +123,7 @@ class LanternForegroundService : Service() {
                 }
             }
             if (wakeLock?.isHeld != true) {
-                wakeLock?.acquire(30 * 60 * 1000L)
+                wakeLock?.acquire()
             }
         }
         runCatching {

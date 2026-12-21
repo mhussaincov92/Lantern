@@ -135,6 +135,12 @@ The versioned release artifact and SHA-256 checksum are published on the [latest
 sha256sum -c Lantern-v<version>-android.apk.sha256
 ```
 
+## Reuse, modification and derivatives
+
+Lantern is shared in the hope that it will be useful beyond its original purpose. Use it, study it, modify it, fork it, and build something new from it. If you make improvements or create a derivative project, you're welcome to carry the work in a direction that meets needs I haven't anticipated.
+
+Please do so responsibly: respect other people's rights, preserve the copyright and licence notices required by the MIT License, and make your own changes clear. The aim is to give people a useful foundation, not to put the project behind glass.
+
 ## License
 
 Lantern is distributed under the MIT License. See [LICENSE](LICENSE).

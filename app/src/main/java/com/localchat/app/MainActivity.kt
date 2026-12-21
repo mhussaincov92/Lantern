@@ -69,6 +69,7 @@ import org.json.*
 import java.io.*
 import java.net.*
 import java.util.Locale
+import java.util.UUID
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -76,16 +77,22 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.MediaType.Companion.toMediaType
 import java.util.concurrent.TimeUnit
 
-private data class ModelOption(val id:String,val isDownloaded:Boolean=true)
-private data class SavedServer(val name:String,val base:String,val key:String="",val backend:String="",val isCustomName:Boolean=false)
-private data class Server(val name:String,val base:String,val models:List<ModelOption>)
-private data class Turn(val user:String,val answer:String="",val image:String?=null,val tokenCount:Int=0,val speedTps:Double=0.0,val images:List<String> = image?.let(::listOf) ?: emptyList(),val audio:String?=null)
+private data class ModelOption(val id:String,val isDownloaded:Boolean=true,val availabilityLabel:String?=null,val unavailableMessage:String?=null,val displayName:String?=null)
+private data class SavedServer(val name:String,val base:String,val key:String="",val backend:String="",val isCustomName:Boolean=false,val apiProtocol:String="",val serverType:String="")
+private data class Server(val name:String,val base:String,val models:List<ModelOption>,val apiProtocol:String,val hasCacheMetadata:Boolean=false,val serverType:String="",val serverVersion:String="")
+private data class FetchedModels(val models:List<ModelOption>,val apiProtocol:String,val serverVersion:String="",val runningModels:List<String> = emptyList(),val serverType:String="")
+private data class Turn(val user:String,val answer:String="",val image:String?=null,val tokenCount:Int=0,val speedTps:Double=0.0,val images:List<String> = image?.let(::listOf) ?: emptyList(),val audio:String?=null,val id:String=java.util.UUID.randomUUID().toString(),val createdAt:Long=System.currentTimeMillis(),val imageReferences:List<StoredAttachmentReference> = emptyList(),val audioReference:StoredAttachmentReference?=null)
 data class TtsVoiceOption(val name:String,val label:String,val searchText:String=label)
+private const val MAX_PROMPT_IMPORT_BYTES = 1L * 1024L * 1024L
+private const val MAX_SETTINGS_IMPORT_BYTES = 10L * 1024L * 1024L
 private val settingsBackupKeys=setOf("url","model","key","saved_servers","auto_start","auto_read","speech_rate","system_prompt","trim_context","omit_images","ultra_low_ram","show_speed","speak_speed","show_ocr","keep_awake","audio_cues","camera_countdown","camera_haptics","volume_shutter","single_image_openai","selected_prompt","system_prompts","tts_engine","tts_voice","guided_focus_cues","focus_lock_haptic","focus_lock_speech","auto_torch_low_light","handsfree_loop","quick_chat","volume_down_voice","ollama_num_ctx","ollama_keep_alive","strip_think_tts","no_think_mode","stream_tts","combine_tts_screens")
 
 class MainActivity:ComponentActivity(){
+  private lateinit var conversationDatabase:LanternDatabase
+  private lateinit var attachmentStore:AttachmentStore
+  internal lateinit var conversationRepository:ConversationRepository
  var onImage:((String)->Unit)?=null;var onImages:((List<String>)->Unit)?=null;var onImageBatchState:((Boolean,Int)->Unit)?=null;var onQuickImage:((String)->Unit)?=null;var onQuickImages:((List<String>)->Unit)?=null;var quickPrompt:String?=null;var onSpeakingState:((Boolean)->Unit)?=null;var onTtsFinished:(()->Unit)?=null;var onTextFile:((String)->Unit)?=null;var onAudioClip:((String,Int)->Unit)?=null;var onAudioRecordingState:((Boolean)->Unit)?=null;var onHandsFreeVoice:((String)->Unit)?=null;var onTtsError:(()->Unit)?=null;var onPermissionIssue:((String)->Unit)?=null;var initialText:String?=null;var initialImage:Uri?=null;var initialImages:List<Uri> = emptyList();var isIncomingShare=false;var exportText=""
- private lateinit var tts:TextToSpeech;var isTtsReady=false;private var ttsGeneration=0;private var activeVoiceName:String?=null;private var queuedSpeech:String?=null;private val ttsQueue=ArrayDeque<String>();private var isQueueActive=false;private var streamSessionOpen=false;private var utteranceSequence=0L;private var speechRateValue=1f;private val toneGenerator by lazy{ToneGenerator(AudioManager.STREAM_NOTIFICATION,45)}
+ private lateinit var tts:TextToSpeech;var isTtsReady=false;private var ttsGeneration=0;private var activeVoiceName:String?=null;private var queuedSpeech:String?=null;private val ttsQueue=ArrayDeque<String>();private var isQueueActive=false;private var streamSessionOpen=false;private var utteranceSequence=0L;private var activeUtteranceId:String?=null;private var speechRateValue=1f;private val toneGenerator by lazy{ToneGenerator(AudioManager.STREAM_NOTIFICATION,45)}
  var includeHistoryInBackup=false
  private val imageDecodePermit=Semaphore(1)
  var activeStreamingCall:Call?=null
@@ -104,9 +111,101 @@ class MainActivity:ComponentActivity(){
   val export=registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")){uri->if(uri!=null)runCatching{contentResolver.openOutputStream(uri)?.use{it.write(exportText.toByteArray())}}.onFailure{onPermissionIssue?.invoke("Export failed: ${it.message}")}}
   var transferText:String=""
   val exportPrompt=registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")){uri->if(uri!=null)runCatching{contentResolver.openOutputStream(uri)?.bufferedWriter()?.use{it.write(transferText)}}.onFailure{onPermissionIssue?.invoke("Prompt export failed: ${it.message}")}}
-  val importPrompt=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)runCatching{contentResolver.openInputStream(uri)?.bufferedReader()?.use{it.readText()}?:error("File could not be opened")}.onSuccess{transferText=it;onPromptImported?.invoke(it)}.onFailure{onPermissionIssue?.invoke("Prompt import failed: ${it.message}")}}
-  val exportBackup=registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->if(uri!=null)runCatching{val prefs=getSharedPreferences("settings",0);val all=prefs.all.filterKeys{it in settingsBackupKeys};val json=JSONObject();all.forEach{(k,v)->json.put(k,when(v){is Set<*>->JSONArray(v.toList());else->v})};if(includeHistoryInBackup){val rawHist=runCatching{JSONObject(prefs.getString("history","{}"))}.getOrDefault(JSONObject());val textOnlyHist=JSONObject();rawHist.keys().forEach{title->val turnsArr=historyArray(rawHist.opt(title));val cleanArr=JSONArray();for(i in 0 until turnsArr.length()){val o=turnsArr.optJSONObject(i)?:continue;cleanArr.put(JSONObject().put("user",o.optString("user")).put("answer",o.optString("answer")).put("tokens",o.optInt("tokens")).put("speed",o.optDouble("speed")))};textOnlyHist.put(title,cleanArr)};json.put("history",textOnlyHist);json.put("history_times",runCatching{JSONObject(prefs.getString("history_times","{}"))}.getOrDefault(JSONObject()))};contentResolver.openOutputStream(uri)?.bufferedWriter()?.use{it.write(json.toString(2))}?:error("File could not be opened")}.onFailure{onPermissionIssue?.invoke("Settings export failed: ${it.message}")}}
-  val importBackup=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)runCatching{val json=contentResolver.openInputStream(uri)?.bufferedReader()?.use{JSONObject(it.readText())}?:error("File could not be opened");val prefs=getSharedPreferences("settings",0);val editor=prefs.edit();settingsBackupKeys.forEach{editor.remove(it)};json.keys().asSequence().filter{it in settingsBackupKeys}.forEach{key->val value=json.get(key);when(value){JSONObject.NULL->Unit;is Boolean->editor.putBoolean(key,value);is Int->editor.putInt(key,value);is Long->editor.putLong(key,value);is Double->editor.putFloat(key,value.toFloat());is String->editor.putString(key,value);is JSONArray->editor.putStringSet(key,(0 until value.length()).map{value.getString(it)}.toSet())}};json.optJSONObject("history")?.let{editor.putString("history",it.toString())};json.optJSONObject("history_times")?.let{editor.putString("history_times",it.toString())};editor.apply()}.onSuccess{announce("Settings restored successfully");recreate()}.onFailure{onPermissionIssue?.invoke("Settings restore failed: ${it.message}")}}
+  val importPrompt=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)runCatching{contentResolver.openInputStream(uri)?.let{BoundedTextImport.read(it,MAX_PROMPT_IMPORT_BYTES)}?:error("File could not be opened")}.onSuccess{transferText=it;onPromptImported?.invoke(it)}.onFailure{onPermissionIssue?.invoke("Prompt import failed: ${it.message}")}}
+  val exportBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+   if (uri != null) lifecycleScope.launch(Dispatchers.IO) {
+    val result = runCatching {
+     val prefs = getSharedPreferences("settings", 0)
+     val all = prefs.all.filterKeys {
+      it in settingsBackupKeys || it.startsWith("server_settings_")
+     }
+     val json = JSONObject()
+     all.forEach { (key, value) ->
+      json.put(key, when (value) {
+       is Set<*> -> JSONArray(value.toList())
+       else -> value
+      })
+     }
+     if (includeHistoryInBackup) {
+      val (history, historyTimes) = conversationRepository.exportTextHistory()
+      json.put("history", history)
+      json.put("history_times", historyTimes)
+     }
+     val backupText = json.toString(2)
+     require(backupText.toByteArray(Charsets.UTF_8).size.toLong() <= MAX_SETTINGS_IMPORT_BYTES) {
+      "Backup exceeds the 10 MiB import limit; disable chat history or reduce the amount of saved history."
+     }
+     contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
+      it.write(backupText)
+     } ?: error("File could not be opened")
+    }
+    withContext(Dispatchers.Main) {
+     result.onSuccess { announce("Settings backup exported successfully") }
+      .onFailure { onPermissionIssue?.invoke("Settings export failed: ${it.message}") }
+    }
+   }
+  }
+   val importBackup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    if (uri != null) lifecycleScope.launch(Dispatchers.IO) {
+     var restoredHistoryCount = 0
+     val result = runCatching {
+      val json = contentResolver.openInputStream(uri)?.use { stream ->
+       JSONObject(BoundedTextImport.read(stream, MAX_SETTINGS_IMPORT_BYTES))
+      } ?: error("File could not be opened")
+      validateSettingsBackup(json, settingsBackupKeys)
+      val prefs = getSharedPreferences("settings", 0)
+      // Merge only values present in the backup. Older or partial backups must
+      // never erase newer settings that they do not know about.
+      val editor = prefs.edit()
+      json.keys().asSequence()
+       .filter { it in settingsBackupKeys || it.startsWith("server_settings_") }
+       .forEach { key ->
+        val value = json.get(key)
+        when (value) {
+         JSONObject.NULL -> editor.remove(key)
+         is Boolean -> editor.putBoolean(key, value)
+         is Int -> editor.putInt(key, value)
+         is Long -> editor.putLong(key, value)
+         is Double -> editor.putFloat(key, value.toFloat())
+         is String -> editor.putString(key, value)
+         is JSONArray -> editor.putStringSet(
+          key,
+          (0 until value.length()).map { value.getString(it) }.toSet()
+         )
+        }
+       }
+
+      // SQLite is the canonical conversation store. Restoring only the legacy
+      // SharedPreferences mirror would appear to succeed but remain invisible
+      // after the one-time migration marker has been written.
+      val history = json.optJSONObject("history")
+      if (history != null) {
+       restoredHistoryCount = conversationRepository.restoreBackupHistory(
+        history,
+        json.optJSONObject("history_times") ?: JSONObject()
+       )
+      }
+      check(editor.commit()) { "Settings could not be written to storage" }
+      restoredHistoryCount
+     }
+     withContext(Dispatchers.Main) {
+      result.onSuccess { count ->
+       announce(
+        if (count > 0) "Settings restored successfully. $count conversations imported or updated."
+        else "Settings restored successfully"
+       )
+       recreate()
+      }.onFailure { error ->
+       val detail = if (restoredHistoryCount > 0) {
+        "Chat history was imported ($restoredHistoryCount conversations), but the settings could not be fully restored. "
+       } else {
+        "Settings restore failed: "
+       }
+       onPermissionIssue?.invoke(detail + error.message)
+      }
+     }
+    }
+   }
   var onPromptImported:((String)->Unit)?=null
  private val cameraPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok)launchCamera()else onPermissionIssue?.invoke("Camera access is needed to capture a photo. You can grant it in Lantern app settings.")}
  private val microphonePermission=registerForActivityResult(ActivityResultContracts.RequestPermission()){ok->
@@ -121,10 +220,36 @@ class MainActivity:ComponentActivity(){
  private val wifiPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok)pendingScan?.invoke()else onPermissionIssue?.invoke("Nearby devices access is needed to discover local Wi-Fi servers. You can grant it in Lantern app settings.");pendingScan=null}
  private val voice=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){r->r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let{pendingVoice?.invoke(it)}}
  override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);isIncomingShare=intent.action==Intent.ACTION_SEND||intent.action==Intent.ACTION_SEND_MULTIPLE;if(intent.action==Intent.ACTION_SEND){if(intent.type?.startsWith("text/")==true)initialText=intent.getStringExtra(Intent.EXTRA_TEXT);if(intent.type?.startsWith("image/")==true)initialImage=intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?:intent.clipData?.takeIf{it.itemCount>0}?.getItemAt(0)?.uri};if(intent.action==Intent.ACTION_SEND_MULTIPLE&&intent.type?.startsWith("image/")==true)initialImages=(intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?:intent.clipData?.let{clip->(0 until clip.itemCount).mapNotNull{clip.getItemAt(it).uri}}?:emptyList())
-  speechRateValue=getSharedPreferences("settings",0).getFloat("speech_rate",1f)
-  activeVoiceName=getSharedPreferences("settings",0).getString("tts_voice",null)
-  initializeTts(getSharedPreferences("settings",0).getString("tts_engine",null))
-  setContent{App(this)}
+  val migrationPreferences=getSharedPreferences("settings",0)
+  speechRateValue=migrationPreferences.getFloat("speech_rate",1f)
+  activeVoiceName=migrationPreferences.getString("tts_voice",null)
+  initializeTts(migrationPreferences.getString("tts_engine",null))
+  val legacyConversationSnapshot=migrationPreferences.all.toMap()
+  // Durable storage is owned by the Application, not this Activity. Android
+  // may destroy the Activity while a cancelled generation is saving its final checkpoint.
+  val storage = application as LanternApplication
+  conversationDatabase = storage.conversationDatabase
+  attachmentStore = storage.attachmentStore
+  conversationRepository = storage.conversationRepository
+  lifecycleScope.launch(Dispatchers.IO){
+   try{
+    val result=LegacyConversationMigration.migrate(conversationDatabase,legacyConversationSnapshot,attachmentStore)
+    Log.i("LanternStorage","legacy migration alreadyMigrated=${result.alreadyMigrated} conversations=${result.conversationsImported} messages=${result.messagesImported} attachments=${result.attachmentsPreserved}")
+   }catch(error:Exception){
+    Log.e("LanternStorage","Legacy conversation migration failed; original preferences were retained",error)
+   }finally{
+    // The Application owns this database; it remains available across Activity recreation.
+   }
+   runCatching {
+    val removed=conversationRepository.cleanupUnreferencedAttachments()
+    if(removed>0)Log.i("LanternStorage","Removed $removed unreferenced attachment files")
+   }.onFailure { error ->
+    Log.e("LanternStorage","Attachment orphan cleanup failed; files were left for a later retry",error)
+   }
+   withContext(Dispatchers.Main){
+    setContent{App(this@MainActivity)}
+   }
+  }
  }
  private fun initializeTts(enginePackage:String?){
   val generation=++ttsGeneration
@@ -139,7 +264,7 @@ class MainActivity:ComponentActivity(){
     availableTtsEngines=runCatching{val engines=tts.engines.distinctBy{it.name};val labels=engines.groupingBy{it.label?.takeIf(String::isNotBlank)?:it.name}.eachCount();engines.map{engine->val label=engine.label?.takeIf(String::isNotBlank)?:engine.name;engine.name to if((labels[label]?:0)>1)"$label (${engine.name.substringAfterLast('.')})" else label}}.getOrDefault(emptyList())
     availableTtsVoices=runCatching{tts.voices.orEmpty().sortedWith(compareBy<Voice>{it.locale.displayName}.thenBy{it.name}).map{val extra=if(it.locale.country.equals("GB",ignoreCase=true))" UK" else "";TtsVoiceOption(it.name,"${it.locale.displayName} · ${it.name}","${it.locale.displayName} ${it.locale.toLanguageTag()}$extra ${it.name}")}}.getOrDefault(emptyList())
     isTtsReady=true;ttsInitializationError=false
-    tts.setOnUtteranceProgressListener(object:UtteranceProgressListener(){override fun onStart(id:String?){runOnUiThread{onSpeakingState?.invoke(true)}};override fun onDone(id:String?){runOnUiThread{isQueueActive=false;pumpTtsQueue()}};override fun onError(id:String?){runOnUiThread{ttsQueue.clear();isQueueActive=false;streamSessionOpen=false;onSpeakingState?.invoke(false);onTtsError?.invoke()}}})
+    tts.setOnUtteranceProgressListener(object:UtteranceProgressListener(){override fun onStart(id:String?){runOnUiThread{if(id==activeUtteranceId)onSpeakingState?.invoke(true)}};override fun onDone(id:String?){runOnUiThread{if(id==activeUtteranceId){activeUtteranceId=null;isQueueActive=false;pumpTtsQueue()}}};override fun onError(id:String?){runOnUiThread{if(id==activeUtteranceId){activeUtteranceId=null;ttsQueue.clear();isQueueActive=false;streamSessionOpen=false;onSpeakingState?.invoke(false);onTtsError?.invoke()}}};override fun onStop(id:String?,interrupted:Boolean){runOnUiThread{if(id==activeUtteranceId){activeUtteranceId=null;ttsQueue.clear();isQueueActive=false;streamSessionOpen=false;onSpeakingState?.invoke(false)}}}})
     runOnUiThread{onTtsCatalogChanged?.invoke();queuedSpeech?.also{queuedSpeech=null;speakReady(it)};if(ttsQueue.isNotEmpty()&&!isQueueActive)pumpTtsQueue()}
    }else{isTtsReady=false;ttsInitializationError=true;queuedSpeech=null;runOnUiThread{onSpeakingState?.invoke(false);onTtsError?.invoke();onTtsCatalogChanged?.invoke()}}
   }
@@ -257,6 +382,10 @@ class MainActivity:ComponentActivity(){
   header.putInt(pcm.size)
   return header.array()+pcm
  }
+ internal fun readAttachmentBytes(reference:StoredAttachmentReference):ByteArray =
+  attachmentStore.readBytes(reference.relativePath,reference.sha256,reference.byteSize)
+ internal fun readAttachmentBase64(reference:StoredAttachmentReference):String =
+  attachmentStore.readBase64(reference.relativePath,reference.sha256,reference.byteSize)
  fun requestNetworkScan(action:()->Unit){if(android.os.Build.VERSION.SDK_INT<33||ContextCompat.checkSelfPermission(this,Manifest.permission.NEARBY_WIFI_DEVICES)==PackageManager.PERMISSION_GRANTED)action()else{pendingScan=action;announce("Lantern needs nearby devices permission to scan your Wi-Fi network.");wifiPermission.launch(Manifest.permission.NEARBY_WIFI_DEVICES)}}
  fun openCamera(prompt:String?=null)=requestCamera(prompt)
  fun playCue(kind:String){if(!getSharedPreferences("settings",0).getBoolean("audio_cues",true))return;runCatching{toneGenerator.startTone(when(kind){"photo"->ToneGenerator.TONE_PROP_BEEP;"start"->ToneGenerator.TONE_PROP_PROMPT;else->ToneGenerator.TONE_PROP_ACK},110)}}
@@ -340,10 +469,11 @@ class MainActivity:ComponentActivity(){
   isQueueActive=true
   onSpeakingState?.invoke(true)
   val id="lantern-tts-${++utteranceSequence}"
+  activeUtteranceId=id
   val result=tts.speak(next,TextToSpeech.QUEUE_FLUSH,Bundle(),id)
-  if(result==TextToSpeech.ERROR){ttsQueue.clear();isQueueActive=false;streamSessionOpen=false;onSpeakingState?.invoke(false);onTtsError?.invoke()}
+  if(result==TextToSpeech.ERROR){activeUtteranceId=null;ttsQueue.clear();isQueueActive=false;streamSessionOpen=false;onSpeakingState?.invoke(false);onTtsError?.invoke()}
  }
- fun stopSpeak(){queuedSpeech=null;ttsQueue.clear();isQueueActive=false;streamSessionOpen=false;if(::tts.isInitialized)tts.stop();onSpeakingState?.invoke(false)}
+ fun stopSpeak(){queuedSpeech=null;ttsQueue.clear();isQueueActive=false;streamSessionOpen=false;activeUtteranceId=null;if(::tts.isInitialized)tts.stop();onSpeakingState?.invoke(false)}
  fun speechRate(rate:Float){speechRateValue=rate;if(isTtsReady)tts.setSpeechRate(rate)}
   fun cancelHandsFreePending(){handsFreeJob?.cancel();handsFreeJob=null}
  fun announce(message:String){window.decorView.announceForAccessibility(message)}
@@ -351,14 +481,128 @@ class MainActivity:ComponentActivity(){
  fun openAppSettings(){startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName")))}
   override fun onDestroy(){handsFreeJob?.cancel();voiceLaunchJob?.cancel();isRecordingAudioFlag=false;audioRecordJob?.cancel();activeStreamingCall?.cancel();activeStreamingCall=null;LanternForegroundService.sync(this,false,false);ttsGeneration++;if(::tts.isInitialized){tts.stop();tts.shutdown()};toneGenerator.release();super.onDestroy()}
 }
-private enum class LanternScreen { CHAT, HISTORY, SERVER_SETUP, SAVED_SERVERS, SELECT_MODEL, SETTINGS, CAMERA_SETTINGS, TTS, TTS_ENGINE, TTS_VOICE, PROMPTS, BACKUP, FOCUS_ASSIST, VOICE_SETTINGS, ASSISTANT_SETTINGS, OLLAMA_SETTINGS, RAM_SAVER }
-private data class PromptPreset(val title:String,val text:String,val isImported:Boolean=false)
+private enum class LanternScreen { CHAT, HISTORY, SERVER_SETUP, SAVED_SERVERS, SELECT_MODEL, SETTINGS, CAMERA_SETTINGS, TTS, TTS_ENGINE, TTS_VOICE, PROMPTS, BACKUP, FOCUS_ASSIST, VOICE_SETTINGS, ASSISTANT_SETTINGS, OLLAMA_SETTINGS, LM_STUDIO_SETTINGS, KOBOLDCPP_SETTINGS, RAM_SAVER }
+private fun validateSettingsBackup(json:JSONObject,allowedKeys:Set<String>){
+ val keys=json.keys().asSequence().toList()
+ val serverSettingKeys=keys.filter{it.startsWith("server_settings_")}
+ val recognized=keys.filter{it in allowedKeys||it=="history"||it=="history_times"||it in serverSettingKeys}
+ require(recognized.isNotEmpty()){"This file does not contain Lantern backup data."}
+
+ val history=json.opt("history")
+ require(history==null||history is JSONObject){"Backup history data is invalid."}
+ if(history is JSONObject){
+  val titles=history.keys()
+  while(titles.hasNext()){
+   val title=titles.next()
+   val entry=history.opt(title)
+   val turns=when(entry){
+    is JSONArray->entry
+    is JSONObject->{
+     require(entry.opt("title")==null||entry.opt("title") is String) {
+      "Backup history entry '$title' has an invalid title."
+     }
+     entry.opt("turns") as? JSONArray
+      ?:throw IllegalArgumentException("Backup history entry '$title' has no valid turns array.")
+    }
+    else->throw IllegalArgumentException("Backup history entry '$title' is invalid.")
+   }
+   for(index in 0 until turns.length()){
+    val turn=turns.opt(index) as? JSONObject
+     ?:throw IllegalArgumentException("Backup history entry '$title' contains an invalid turn.")
+    require((turn.opt("user")==null||turn.opt("user") is String)&&
+      (turn.opt("answer")==null||turn.opt("answer") is String)) {
+      "Backup history entry '$title' contains invalid message text."
+    }
+    require((turn.opt("tokens")==null||turn.opt("tokens") is Number)&&
+      (turn.opt("speed")==null||turn.opt("speed") is Number)) {
+      "Backup history entry '$title' contains invalid response statistics."
+    }
+    val images=turn.opt("images")
+    require(images==null||images is JSONArray){"Backup history entry '$title' has invalid image data."}
+    if(images is JSONArray){
+     for(imageIndex in 0 until images.length()){
+      require(images.opt(imageIndex) is String) {
+       "Backup history entry '$title' contains an invalid image attachment."
+      }
+     }
+    }
+    require(turn.opt("image")==null||turn.opt("image") is String) {
+     "Backup history entry '$title' has invalid image data."
+    }
+   }
+  }
+ }
+
+ val historyTimes=json.opt("history_times")
+ require(historyTimes==null||historyTimes is JSONObject){"Backup history timestamps are invalid."}
+ if(historyTimes is JSONObject){
+  val timestamps=historyTimes.keys()
+  while(timestamps.hasNext()){
+   val title=timestamps.next()
+   require(historyTimes.opt(title) is Number){"Backup timestamp for '$title' is invalid."}
+  }
+ }
+
+ val serverSettingPattern=Regex("^server_settings_[A-Za-z0-9_-]+_(?:ollama_num_ctx|ollama_keep_alive|lmstudio_[A-Za-z0-9_-]+)$")
+ serverSettingKeys.forEach{key->
+  require(serverSettingPattern.matches(key)){"Backup contains an unsupported server-specific setting key."}
+ }
+
+ val stringKeys=setOf("url","model","key","saved_servers","system_prompt","selected_prompt","system_prompts","tts_engine","tts_voice","ollama_num_ctx","ollama_keep_alive")
+ val booleanKeys=setOf("auto_start","auto_read","trim_context","omit_images","ultra_low_ram","show_speed","speak_speed","show_ocr","keep_awake","audio_cues","camera_haptics","volume_shutter","single_image_openai","guided_focus_cues","focus_lock_haptic","focus_lock_speech","auto_torch_low_light","handsfree_loop","quick_chat","volume_down_voice","strip_think_tts","no_think_mode","stream_tts","combine_tts_screens")
+ recognized.filter{it!="history"&&it!="history_times"}.forEach{key->
+  val value=json.get(key)
+  val valid=when{
+   value===JSONObject.NULL->true
+   key.startsWith("server_settings_")->value is String
+   key in stringKeys->value is String
+   key in booleanKeys->value is Boolean
+   key=="camera_countdown"->value is Int
+   key=="speech_rate"->value is Number
+   else->false
+  }
+  require(valid){"Backup setting '$key' has the wrong data type."}
+ }
+}
+
+private data class PromptPreset(val id:String,val title:String,val text:String,val isImported:Boolean=false)
 private fun loadPromptPresets(prefs:android.content.SharedPreferences):List<PromptPreset>{
  val stored=runCatching{JSONArray(prefs.getString("system_prompts","[]"))}.getOrNull()
- val parsed=stored?.let{arr->(0 until arr.length()).mapNotNull{i->arr.optJSONObject(i)?.let{PromptPreset(it.optString("title"),it.optString("text"),it.optBoolean("imported",false))}}}.orEmpty()
- return parsed.ifEmpty{listOf(PromptPreset("General",prefs.getString("system_prompt","Answer clearly and concisely in natural spoken language. Avoid heavy markdown and symbols.")?:"Answer clearly and concisely in natural spoken language. Avoid heavy markdown and symbols."))}
+ val parsed=mutableListOf<PromptPreset>()
+ val usedIds=mutableSetOf<String>()
+ var idsChanged=false
+ if(stored!=null){
+  for(index in 0 until stored.length()){
+   val item=stored.optJSONObject(index)
+   if(item==null||item.opt("title") !is String||item.opt("text") !is String||
+     (item.has("imported")&&item.opt("imported") !is Boolean)){
+    idsChanged=true
+    parsed+=PromptPreset(UUID.randomUUID().toString(),"Unavailable prompt ${index+1}","",true)
+    continue
+   }
+   val savedId=item.optString("id").takeIf{it.isNotBlank()&&it!="null"}
+   val id=if(savedId==null||!usedIds.add(savedId)){
+    idsChanged=true
+    UUID.randomUUID().toString().also{usedIds.add(it)}
+   }else savedId
+   parsed+=PromptPreset(id,item.optString("title"),item.optString("text"),item.optBoolean("imported",false))
+  }
+ }
+ val result=parsed.ifEmpty{
+  listOf(PromptPreset(UUID.randomUUID().toString(),"General",prefs.getString("system_prompt","Answer clearly and concisely in natural spoken language. Avoid heavy markdown and symbols.")?:"Answer clearly and concisely in natural spoken language. Avoid heavy markdown and symbols."))
+ }
+ if(idsChanged||parsed.isEmpty())savePromptPresets(prefs,result)
+ return result
 }
-private fun savePromptPresets(prefs:android.content.SharedPreferences,prompts:List<PromptPreset>){val arr=JSONArray();prompts.forEach{arr.put(JSONObject().put("title",it.title).put("text",it.text).put("imported",it.isImported))};prefs.edit().putString("system_prompts",arr.toString()).apply()}
+private fun loadSelectedPromptId(prefs:android.content.SharedPreferences,prompts:List<PromptPreset>):String{
+ val saved=prefs.getString("selected_prompt","general")?:"general"
+ if(prompts.any{it.id==saved})return saved
+ val legacyIndex=saved.toIntOrNull()
+ val selected=legacyIndex?.takeIf{it in prompts.indices}?.let{prompts[it]}?:prompts.first()
+ prefs.edit().putString("selected_prompt",selected.id).apply()
+ return selected.id
+}
+private fun savePromptPresets(prefs:android.content.SharedPreferences,prompts:List<PromptPreset>){val arr=JSONArray();prompts.forEach{arr.put(JSONObject().put("id",it.id).put("title",it.title).put("text",it.text).put("imported",it.isImported))};check(prefs.edit().putString("system_prompts",arr.toString()).commit()){"Prompt presets could not be saved."}}
 
 private data class ThinkParseResult(val isThinking:Boolean,val visibleText:String,val thinkText:String)
 private fun parseThink(text:String):ThinkParseResult{
@@ -405,22 +649,7 @@ private fun findSentenceBoundary(text:String):Int{
  return if(paragraph>=0)paragraph+1 else -1
 }
 
-private fun normalizeServerUrl(raw:String):String{
- val trimmed=raw.trim().trimEnd('/')
- if(trimmed.isBlank())return ""
- val withScheme=if("://" in trimmed)trimmed else "http://$trimmed"
- return runCatching{
-  val u=URI(withScheme)
-  val scheme=(u.scheme?:"http").lowercase(Locale.ROOT)
-  val host=(u.host?:"").lowercase(Locale.ROOT)
-  if(host.isBlank())trimmed else buildString{
-   append(scheme).append("://").append(host)
-   if(u.port!=-1)append(":").append(u.port)
-   val path=u.rawPath?.trimEnd('/').orEmpty()
-   if(path.isNotBlank())append(path)
-  }
- }.getOrDefault(trimmed)
-}
+private fun normalizeServerUrl(raw:String):String=ServerUrlValidator.normalize(raw)
 
 private fun serverDedupeKey(raw:String):String{
  val norm=normalizeServerUrl(raw)
@@ -430,20 +659,37 @@ private fun serverDedupeKey(raw:String):String{
   val scheme=(u.scheme?:"http").lowercase(Locale.ROOT)
   val host=(u.host?:norm).lowercase(Locale.ROOT)
   val port=if(u.port!=-1)u.port else if(scheme=="https")443 else 80
-  "$scheme://$host:$port"
+  val path=u.rawPath?.trimEnd('/').orEmpty()
+  "$scheme://$host:$port$path"
  }.getOrDefault(norm.lowercase(Locale.ROOT))
 }
 
-private fun detectBackendType(base:String):String{
- val port=runCatching{URI(normalizeServerUrl(base)).port}.getOrDefault(-1)
- return when(port){
-  11434->"Ollama"
-  5272->"Foundry Local"
-  5001->"KoboldCpp"
-  1234->"LM Studio"
-  else->"llama.cpp / OpenAI"
+private fun detectBackendType(base:String):String="API server"
+
+private fun migrateServerSettings(prefs:android.content.SharedPreferences,oldBase:String,newBase:String){
+ val oldPrefix=serverSettingsKey(oldBase)+"_"
+ val newPrefix=serverSettingsKey(newBase)+"_"
+ val editor=prefs.edit()
+ prefs.all.forEach{(key,value)->
+  if(key.startsWith(oldPrefix)&&value is String){
+   val newKey=newPrefix+key.removePrefix(oldPrefix)
+   if(!prefs.contains(newKey))editor.putString(newKey,value)
+  }
  }
+ editor.apply()
 }
+private fun lmStudioContextKey(base:String,model:String):String{
+ val identity=model
+ val encoded=Base64.encodeToString(identity.toByteArray(Charsets.UTF_8),Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+ return "${serverSettingsKey(base)}_lmstudio_${encoded}"
+}
+private fun serverSettingsKey(base:String):String{
+ val identity=serverDedupeKey(base)
+ val encoded=Base64.encodeToString(identity.toByteArray(Charsets.UTF_8),Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+ return "server_settings_${encoded}"
+}
+
+
 
 private fun defaultServerName(base:String,backend:String=detectBackendType(base)):String{
  val norm=normalizeServerUrl(base)
@@ -464,7 +710,9 @@ private fun loadSavedServers(prefs:android.content.SharedPreferences):List<Saved
     val backend=o.optString("backend").ifBlank{detectBackendType(b)}
     val isCustom=o.optBoolean("custom",false)
     val name=o.optString("name").ifBlank{defaultServerName(b,backend)}
-    SavedServer(name=name,base=b,key=o.optString("key"),backend=backend,isCustomName=isCustom)
+    val legacyProtocol=when(backend.lowercase(Locale.ROOT)){"ollama api"->"ollama";"openai-compatible api"->"openai";else->""}
+    val legacyType=when(legacyProtocol){"ollama"->"ollama";"openai"->"openai_compatible";else->""}
+    SavedServer(name=name,base=b,key=o.optString("key"),backend=backend,isCustomName=isCustom,apiProtocol=o.optString("api_protocol").ifBlank{legacyProtocol},serverType=o.optString("server_type").ifBlank{legacyType})
    }
   }
  }
@@ -475,12 +723,12 @@ private fun loadSavedServers(prefs:android.content.SharedPreferences):List<Saved
 private fun saveSavedServers(prefs:android.content.SharedPreferences,list:List<SavedServer>){
  val arr=JSONArray()
  list.forEach{s->
-  arr.put(JSONObject().put("name",s.name).put("base",s.base).put("key",s.key).put("backend",s.backend).put("custom",s.isCustomName))
+  arr.put(JSONObject().put("name",s.name).put("base",s.base).put("key",s.key).put("backend",s.backend).put("custom",s.isCustomName).put("api_protocol",s.apiProtocol).put("server_type",s.serverType))
  }
  prefs.edit().putString("saved_servers",arr.toString()).apply()
 }
 
-private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,backend:String=detectBackendType(base)):List<SavedServer>{
+private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,backend:String=detectBackendType(base),apiProtocol:String="",serverType:String=""):List<SavedServer>{
  val norm=normalizeServerUrl(base)
  if(norm.isBlank())return list
  val dedupe=serverDedupeKey(norm)
@@ -491,11 +739,13 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    base=norm,
    key=key.ifBlank{existing.key},
    backend=backend,
+   apiProtocol=apiProtocol.ifBlank{existing.apiProtocol},
+   serverType=serverType.ifBlank{existing.serverType},
    name=if(existing.isCustomName&&existing.name.isNotBlank())existing.name else defaultServerName(norm,backend)
   )
   list.toMutableList().apply{set(existingIndex,updated)}
  }else{
-  listOf(SavedServer(name=defaultServerName(norm,backend),base=norm,key=key,backend=backend,isCustomName=false))+list
+  listOf(SavedServer(name=defaultServerName(norm,backend),base=norm,key=key,backend=backend,isCustomName=false,apiProtocol=apiProtocol,serverType=serverType))+list
  }
 }
 
@@ -505,47 +755,82 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
  var screen by remember{mutableStateOf(LanternScreen.CHAT)}
  var base by remember{mutableStateOf(prefs.getString("url","http://192.168.1.1:11434")!!)};var model by remember{mutableStateOf(prefs.getString("model","")!!)};var key by remember{mutableStateOf(prefs.getString("key","")!!)}
  var autoStart by remember{mutableStateOf(prefs.getBoolean("auto_start",false))};var autoRead by remember{mutableStateOf(prefs.getBoolean("auto_read",false))};var speechRate by remember{mutableFloatStateOf(prefs.getFloat("speech_rate",1f))};var systemPrompt by remember{mutableStateOf(prefs.getString("system_prompt","Answer clearly and concisely in natural spoken language. Avoid heavy markdown and symbols.")!!)}
- var cameraCountdown by remember{mutableIntStateOf(prefs.getInt("camera_countdown",0))};var cameraHaptics by remember{mutableStateOf(prefs.getBoolean("camera_haptics",true))};var volumeShutter by remember{mutableStateOf(prefs.getBoolean("volume_shutter",true))};var focusCues by remember{mutableStateOf(prefs.getBoolean("guided_focus_cues",true))};var focusHaptic by remember{mutableStateOf(prefs.getBoolean("focus_lock_haptic",true))};var focusSpeech by remember{mutableStateOf(prefs.getBoolean("focus_lock_speech",true))};var autoTorch by remember{mutableStateOf(prefs.getBoolean("auto_torch_low_light",false))};var handsfreeLoop by remember{mutableStateOf(prefs.getBoolean("handsfree_loop",false))};var quickChat by remember{mutableStateOf(prefs.getBoolean("quick_chat",false))};var volumeDownVoice by remember{mutableStateOf(prefs.getBoolean("volume_down_voice",true))};var ollamaContext by remember{mutableStateOf(prefs.getString("ollama_num_ctx","Auto")?:"Auto")};var ollamaKeepAlive by remember{mutableStateOf(prefs.getString("ollama_keep_alive","2h")?:"2h")};var ramInfo by remember{mutableStateOf("")};var ramBusy by remember{mutableStateOf(false)}
- var prompts by remember{mutableStateOf(loadPromptPresets(prefs))};var promptTitle by remember{mutableStateOf("")};var promptDraft by remember{mutableStateOf("")};var promptImported by remember{mutableStateOf(false)};var selectedPrompt by remember{mutableStateOf(prefs.getString("selected_prompt","general")?:"general")};var ttsRefresh by remember{mutableIntStateOf(0)};var ttsReturnScreen by remember{mutableStateOf(LanternScreen.VOICE_SETTINGS)}
+ var cameraCountdown by remember{mutableIntStateOf(prefs.getInt("camera_countdown",0))};var cameraHaptics by remember{mutableStateOf(prefs.getBoolean("camera_haptics",true))};var volumeShutter by remember{mutableStateOf(prefs.getBoolean("volume_shutter",true))};var focusCues by remember{mutableStateOf(prefs.getBoolean("guided_focus_cues",true))};var focusHaptic by remember{mutableStateOf(prefs.getBoolean("focus_lock_haptic",true))};var focusSpeech by remember{mutableStateOf(prefs.getBoolean("focus_lock_speech",true))};var autoTorch by remember{mutableStateOf(prefs.getBoolean("auto_torch_low_light",false))};var handsfreeLoop by remember{mutableStateOf(prefs.getBoolean("handsfree_loop",false))};var quickChat by remember{mutableStateOf(prefs.getBoolean("quick_chat",false))};var volumeDownVoice by remember{mutableStateOf(prefs.getBoolean("volume_down_voice",true))};var ollamaContext by remember{mutableStateOf(prefs.getString("ollama_num_ctx","Auto")?:"Auto")};var ollamaKeepAlive by remember{mutableStateOf(prefs.getString("ollama_keep_alive","2h")?:"2h")};var koboldVersion by remember{mutableStateOf("")};var lmStudioContext by remember{mutableStateOf("")};var lmStudioStatus by remember{mutableStateOf("")};var lmStudioBusy by remember{mutableStateOf(false)};var ramInfo by remember{mutableStateOf("")};var ramBusy by remember{mutableStateOf(false)}
+ var prompts by remember{mutableStateOf(loadPromptPresets(prefs))};var promptTitle by remember{mutableStateOf("")};var promptDraft by remember{mutableStateOf("")};var promptImported by remember{mutableStateOf(false)};var editingPromptId by remember{mutableStateOf<String?>(null)};var selectedPrompt by remember{mutableStateOf(loadSelectedPromptId(prefs,prompts))};var ttsRefresh by remember{mutableIntStateOf(0)};var ttsReturnScreen by remember{mutableStateOf(LanternScreen.VOICE_SETTINGS)}
  var trimContext by remember{mutableStateOf(prefs.getBoolean("trim_context",true))};var omitImages by remember{mutableStateOf(prefs.getBoolean("omit_images",true))};var ultraLowRam by remember{mutableStateOf(prefs.getBoolean("ultra_low_ram",false))};var showSpeed by remember{mutableStateOf(prefs.getBoolean("show_speed",true))};var speakSpeed by remember{mutableStateOf(prefs.getBoolean("speak_speed",false))};var showOcr by remember{mutableStateOf(prefs.getBoolean("show_ocr",true))};var keepAwake by remember{mutableStateOf(prefs.getBoolean("keep_awake",true))};var audioCues by remember{mutableStateOf(prefs.getBoolean("audio_cues",true))};var singleImageOpenAi by remember{mutableStateOf(prefs.getBoolean("single_image_openai",false))}
  var stripThinkFromTts by remember{mutableStateOf(prefs.getBoolean("strip_think_tts",true))};var noThinkMode by remember{mutableStateOf(prefs.getBoolean("no_think_mode",false))};var streamTts by remember{mutableStateOf(prefs.getBoolean("stream_tts",true))};var combineTtsScreens by remember{mutableStateOf(prefs.getBoolean("combine_tts_screens",false))};var includeChatHistoryBackup by remember{mutableStateOf(false)}
-  var turns by remember{mutableStateOf(if(a.isIncomingShare)emptyList()else loadCurrentTurns(prefs))};var imageBatchCount by remember{mutableIntStateOf(0)};var shareAutoRead by remember{mutableStateOf(a.initialImage!=null||a.initialImages.isNotEmpty())};var input by remember{mutableStateOf("")};var images by remember{mutableStateOf(emptyList<String>())};var attachedAudio by remember{mutableStateOf<String?>(null)};var attachedAudioSecs by remember{mutableIntStateOf(0)};var recordingAudio by remember{mutableStateOf(false)};var servers by remember{mutableStateOf(listOf<Server>())};var savedServers by remember{mutableStateOf(loadSavedServers(prefs))};var models by remember{mutableStateOf(emptyList<ModelOption>())};var modelReturnScreen by remember{mutableStateOf(LanternScreen.SERVER_SETUP)};var scanning by remember{mutableStateOf(false)};var testing by remember{mutableStateOf(false)};var serverStatus by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)};var speaking by remember{mutableStateOf(false)};var liveStatus by remember{mutableStateOf("")};var liveSpeed by remember{mutableStateOf("")};var requestError by remember{mutableStateOf<String?>(null)};var permissionIssue by remember{mutableStateOf<String?>(null)};var conn by remember{mutableStateOf<Call?>(null)};var work by remember{mutableStateOf<Job?>(null)};var livenessJob by remember{mutableStateOf<Job?>(null)};var reconnectJob by remember{mutableStateOf<Job?>(null)};var disconnected by remember{mutableStateOf(false)};var connectionBanner by remember{mutableStateOf("")};var wifiConnected by remember{mutableStateOf(isWifiCurrentlyConnected(ctx))};var reconnectTrigger by remember{mutableIntStateOf(0)};var menuIndex by remember{mutableIntStateOf(-1)}
+  var turns by remember{mutableStateOf(if(a.isIncomingShare)emptyList()else loadCurrentTurns(prefs))};var activeConversationId by remember{mutableStateOf<String?>(null)};var activeConversationSelection by remember{mutableIntStateOf(0)};var storedHistory by remember{mutableStateOf(emptyList<StoredConversationSummary>())};var imageBatchCount by remember{mutableIntStateOf(0)};var shareAutoRead by remember{mutableStateOf(a.initialImage!=null||a.initialImages.isNotEmpty())};var input by remember{mutableStateOf("")};var images by remember{mutableStateOf(emptyList<String>())};var attachedAudio by remember{mutableStateOf<String?>(null)};var attachedAudioSecs by remember{mutableIntStateOf(0)};var recordingAudio by remember{mutableStateOf(false)};var servers by remember{mutableStateOf(listOf<Server>())};var savedServers by remember{mutableStateOf(loadSavedServers(prefs))};var models by remember{mutableStateOf(emptyList<ModelOption>())};var modelReturnScreen by remember{mutableStateOf(LanternScreen.SERVER_SETUP)};var scanning by remember{mutableStateOf(false)};var testing by remember{mutableStateOf(false)};var serverStatus by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)};var speaking by remember{mutableStateOf(false)};var liveStatus by remember{mutableStateOf("")};var liveSpeed by remember{mutableStateOf("")};var requestError by remember{mutableStateOf<String?>(null)};var permissionIssue by remember{mutableStateOf<String?>(null)};var conn by remember{mutableStateOf<Call?>(null)};var work by remember{mutableStateOf<Job?>(null)};var activePointerUpdate by remember{mutableStateOf<Job?>(null)};var livenessJob by remember{mutableStateOf<Job?>(null)};var reconnectJob by remember{mutableStateOf<Job?>(null)};var disconnected by remember{mutableStateOf(false)};var connectionBanner by remember{mutableStateOf("")};var wifiConnected by remember{mutableStateOf(isWifiCurrentlyConnected(ctx))};var reconnectTrigger by remember{mutableIntStateOf(0)};var menuIndex by remember{mutableIntStateOf(-1)}
  fun announce(text:String){a.announce(text)}
-  fun saveSettings(){prefs.edit().putString("url",base).putString("model",model).putString("key",key).putBoolean("auto_start",autoStart).putBoolean("auto_read",autoRead).putFloat("speech_rate",speechRate).putString("system_prompt",systemPrompt).putBoolean("trim_context",trimContext).putBoolean("omit_images",omitImages).putBoolean("ultra_low_ram",ultraLowRam).putBoolean("show_speed",showSpeed).putBoolean("speak_speed",speakSpeed).putBoolean("show_ocr",showOcr).putBoolean("keep_awake",keepAwake).putBoolean("audio_cues",audioCues).putInt("camera_countdown",cameraCountdown).putBoolean("camera_haptics",cameraHaptics).putBoolean("volume_shutter",volumeShutter).putBoolean("single_image_openai",singleImageOpenAi).putBoolean("guided_focus_cues",focusCues).putBoolean("focus_lock_haptic",focusHaptic).putBoolean("focus_lock_speech",focusSpeech).putBoolean("auto_torch_low_light",autoTorch).putBoolean("handsfree_loop",handsfreeLoop).putBoolean("quick_chat",quickChat).putBoolean("volume_down_voice",volumeDownVoice).putString("ollama_num_ctx",ollamaContext).putString("ollama_keep_alive",ollamaKeepAlive).putString("selected_prompt",selectedPrompt).putBoolean("strip_think_tts",stripThinkFromTts).putBoolean("no_think_mode",noThinkMode).putBoolean("stream_tts",streamTts).putBoolean("combine_tts_screens",combineTtsScreens).apply()}
-  fun saveHistory(){if(turns.isEmpty())return;val title=turns.first().user.lineSequence().first().take(48).ifBlank{"New chat"};val arr=JSONArray();turns.forEach{t->val attached=t.images.ifEmpty{t.image?.let(::listOf).orEmpty()};val userLabel=buildString{append(t.user);if(omitImages&&attached.isNotEmpty())append(" [Photo attached]");if(t.audio!=null)append(" [Audio attached]")};val item=JSONObject().put("user",userLabel).put("answer",t.answer).put("tokens",t.tokenCount).put("speed",t.speedTps);if(!omitImages)item.put("images",JSONArray(attached));arr.put(item)};val history=runCatching{JSONObject(prefs.getString("history","{}"))}.getOrDefault(JSONObject());val times=runCatching{JSONObject(prefs.getString("history_times","{}"))}.getOrDefault(JSONObject());history.put(title,arr);times.put(title,System.currentTimeMillis());prefs.edit().putString("history",history.toString()).putString("history_times",times.toString()).putString("current_chat",arr.toString()).apply()}
+  fun saveSettings(){prefs.edit().putString("url",base).putString("model",model).putString("key",key).putBoolean("auto_start",autoStart).putBoolean("auto_read",autoRead).putFloat("speech_rate",speechRate).putString("system_prompt",systemPrompt).putBoolean("trim_context",trimContext).putBoolean("omit_images",omitImages).putBoolean("ultra_low_ram",ultraLowRam).putBoolean("show_speed",showSpeed).putBoolean("speak_speed",speakSpeed).putBoolean("show_ocr",showOcr).putBoolean("keep_awake",keepAwake).putBoolean("audio_cues",audioCues).putInt("camera_countdown",cameraCountdown).putBoolean("camera_haptics",cameraHaptics).putBoolean("volume_shutter",volumeShutter).putBoolean("single_image_openai",singleImageOpenAi).putBoolean("guided_focus_cues",focusCues).putBoolean("focus_lock_haptic",focusHaptic).putBoolean("focus_lock_speech",focusSpeech).putBoolean("auto_torch_low_light",autoTorch).putBoolean("handsfree_loop",handsfreeLoop).putBoolean("quick_chat",quickChat).putBoolean("volume_down_voice",volumeDownVoice).putString("selected_prompt",selectedPrompt).putBoolean("strip_think_tts",stripThinkFromTts).putBoolean("no_think_mode",noThinkMode).putBoolean("stream_tts",streamTts).putBoolean("combine_tts_screens",combineTtsScreens).apply()}
+  fun saveHistory(){if(turns.isEmpty())return;val title=turns.first().user.lineSequence().first().take(48).ifBlank{"New chat"};val arr=JSONArray();turns.forEach{t->val attached=t.images.ifEmpty{t.image?.let(::listOf).orEmpty()};val hasImages=attached.isNotEmpty()||t.imageReferences.isNotEmpty();val userLabel=buildString{append(t.user);if(omitImages&&hasImages)append(" [Photo attached]");if(t.audio!=null||t.audioReference!=null)append(" [Audio attached]")};val item=JSONObject().put("user",userLabel).put("answer",t.answer).put("tokens",t.tokenCount).put("speed",t.speedTps);if(!omitImages&&attached.isNotEmpty())item.put("images",JSONArray(attached));arr.put(item)};val history=runCatching{JSONObject(prefs.getString("history","{}"))}.getOrDefault(JSONObject());val times=runCatching{JSONObject(prefs.getString("history_times","{}"))}.getOrDefault(JSONObject());history.put(title,arr);times.put(title,System.currentTimeMillis());prefs.edit().putString("history",history.toString()).putString("history_times",times.toString()).putString("current_chat",arr.toString()).apply()}
+ fun activeApiProtocol():String=savedServers.firstOrNull{serverDedupeKey(it.base)==serverDedupeKey(base)}?.apiProtocol.orEmpty()
+ fun activeServerType():String=savedServers.firstOrNull{serverDedupeKey(it.base)==serverDedupeKey(base)}?.serverType.orEmpty()
+ fun saveActiveOllamaSettings(){
+  if(activeServerType()!="ollama"||base.isBlank())return
+  val prefix=serverSettingsKey(base)
+  prefs.edit().putString("${prefix}_ollama_num_ctx",ollamaContext).putString("${prefix}_ollama_keep_alive",ollamaKeepAlive).apply()
+ }
+ fun saveActiveLmStudioSettings(){
+  if(activeServerType()!="lm_studio"||base.isBlank()||model.isBlank())return
+  prefs.edit().putString(lmStudioContextKey(base,model),lmStudioContext).apply()
+ }
  fun activeServerDisplayName():String{
   val dedupe=serverDedupeKey(base)
   return savedServers.firstOrNull{serverDedupeKey(it.base)==dedupe}?.name?:detectBackendType(base)
  }
- fun connectAndLoadModels(targetUrl:String=base,targetKey:String=key,navigateOnSuccess:Boolean=false,fromScreen:LanternScreen=screen){
-  val norm=normalizeServerUrl(targetUrl).ifBlank{targetUrl.trim().trimEnd('/')}
+ fun connectAndLoadModels(targetUrl:String=base,targetKey:String=key,navigateOnSuccess:Boolean=false,fromScreen:LanternScreen=screen,knownProtocol:String="",knownServerType:String=""){
+  val norm=normalizeServerUrl(targetUrl)
+  if(norm.isBlank()){announce("Enter a valid HTTP or HTTPS server URL without credentials, query parameters or fragments.");return}
   base=norm;key=targetKey;saveSettings()
   testing=true
   a.lifecycleScope.launch(Dispatchers.IO){
-   val result=runCatching{fetchModels(norm,targetKey)}
+   val savedServer=savedServers.firstOrNull{serverDedupeKey(it.base)==serverDedupeKey(norm)}
+   val protocolHint=knownProtocol.ifBlank{savedServer?.apiProtocol.orEmpty()}
+   Log.i("LanternNetwork","connect start serverTypeHint=${knownServerType.ifBlank{savedServer?.serverType.orEmpty()}.ifBlank{"unknown"}} protocolHint=${protocolHint.ifBlank{"auto"}}")
+   val result=runCatching{fetchModels(norm,targetKey,protocolHint,knownServerType.ifBlank{savedServer?.serverType.orEmpty()})}
    withContext(Dispatchers.Main){
     testing=false
     result.onSuccess{fetched->
-     models=fetched
-     val updatedSaved=upsertSavedServer(savedServers,norm,targetKey,detectBackendType(norm))
+     Log.i("LanternNetwork","connect success type=${fetched.serverType} protocol=${fetched.apiProtocol} models=${fetched.models.size} ready=${fetched.models.count{it.isDownloaded}}")
+     koboldVersion=if(fetched.serverType=="koboldcpp")fetched.serverVersion else ""
+     models=fetched.models
+     val settingsPrefix=serverSettingsKey(norm)
+     if(fetched.apiProtocol=="ollama"){
+      val legacyContext=prefs.getString("ollama_num_ctx","Auto")?:"Auto"
+      val legacyKeepAlive=prefs.getString("ollama_keep_alive","2h")?:"2h"
+      val migrated=!prefs.contains("${settingsPrefix}_ollama_num_ctx")&&!prefs.contains("${settingsPrefix}_ollama_keep_alive")
+      ollamaContext=prefs.getString("${settingsPrefix}_ollama_num_ctx",if(migrated)legacyContext else "Auto")?:"Auto"
+      ollamaKeepAlive=prefs.getString("${settingsPrefix}_ollama_keep_alive",if(migrated)legacyKeepAlive else "2h")?:"2h"
+      if(migrated)prefs.edit().putString("${settingsPrefix}_ollama_num_ctx",ollamaContext).putString("${settingsPrefix}_ollama_keep_alive",ollamaKeepAlive).apply()
+     }
+     val protocolLabel=when(fetched.serverType){"ollama"->"Ollama API";"lm_studio"->"LM Studio";"koboldcpp"->"KoboldCpp";else->"OpenAI-compatible API"}
+      val updatedSaved=upsertSavedServer(savedServers,norm,targetKey,protocolLabel,fetched.apiProtocol,fetched.serverType)
      savedServers=updatedSaved
      saveSavedServers(prefs,updatedSaved)
-     val ready=fetched.filter{it.isDownloaded}
+     val ready=fetched.models.filter{it.isDownloaded}
      val serverLabel=updatedSaved.firstOrNull{serverDedupeKey(it.base)==serverDedupeKey(norm)}?.name?:detectBackendType(norm)
-     if(fetched.isEmpty()){
+     if(fetched.models.isEmpty()){
       serverStatus="Server found, but no models are currently loaded."
      }else{
       if(model.isBlank()||ready.none{it.id==model}){model=ready.firstOrNull()?.id?:""}
-      serverStatus="Connected to $serverLabel, ${ready.size} ${if(ready.size==1)"model" else "models"} available."
+      if(fetched.serverType=="lm_studio")lmStudioContext=prefs.getString(lmStudioContextKey(norm,model),"")?:""
+      val runtimeSummary=if(fetched.apiProtocol=="ollama"){
+       buildString{
+        if(fetched.serverVersion.isNotBlank())append(", Ollama ").append(fetched.serverVersion)
+        if(fetched.runningModels.isNotEmpty())append(", ").append(fetched.runningModels.size).append(" currently running")
+       }
+      }else""
+      serverStatus=if(fetched.serverType=="lm_studio"&&ready.isEmpty())"Connected to LM Studio. ${fetched.models.size} installed language models found; none are loaded yet. Open LM Studio Model Settings to load one." else "Connected to $serverLabel, ${ready.size} ${if(ready.size==1)"model" else "models"} available$runtimeSummary."
       if(navigateOnSuccess){
        modelReturnScreen=fromScreen
-       screen=LanternScreen.SELECT_MODEL
+       screen=if(fetched.serverType=="lm_studio"&&ready.isEmpty())LanternScreen.LM_STUDIO_SETTINGS else LanternScreen.SELECT_MODEL
       }
      }
      disconnected=false;connectionBanner=""
      saveSettings()
      announce(serverStatus)
     }.onFailure{err->
+     Log.e("LanternNetwork","connect failed: ${err.message}",err)
      models=emptyList()
      serverStatus="Connection failed: ${err.message}"
      saveSettings()
@@ -563,50 +848,60 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   if(shouldAnnounce)announce(message)
   reconnectTrigger++
  }
- suspend fun handleReconnected(newBase:String){
-  val norm=normalizeServerUrl(newBase).ifBlank{newBase}
+ suspend fun handleReconnected(newBase:String,detectedProtocol:String="",detectedServerType:String=""):Boolean{
+  val norm=normalizeServerUrl(newBase)
+  if(norm.isBlank()){Log.w("LanternNetwork","Rejected invalid server URL during reconnect");return false}
   val oldDedupe=serverDedupeKey(base)
   val newDedupe=serverDedupeKey(norm)
-  val fetched=runCatching{fetchModels(norm,key)}.getOrNull()
-  withContext(Dispatchers.Main){
+  val protocolHint=detectedProtocol.ifBlank{savedServers.firstOrNull{serverDedupeKey(it.base)==newDedupe}?.apiProtocol?:savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}?.apiProtocol.orEmpty()}
+  val serverTypeHint=detectedServerType.ifBlank{savedServers.firstOrNull{serverDedupeKey(it.base)==newDedupe}?.serverType?:savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}?.serverType.orEmpty()}
+  Log.i("LanternNetwork","reconnect attempt serverTypeHint=${serverTypeHint.ifBlank{"unknown"}} protocolHint=${protocolHint.ifBlank{"auto"}}")
+  val fetchResult=runCatching{fetchModels(norm,key,protocolHint,serverTypeHint)}
+  val fetched=fetchResult.getOrNull()
+  return withContext(Dispatchers.Main){
+   if(fetched==null){
+    val message="Server is reachable, but model discovery failed: ${fetchResult.exceptionOrNull()?.message?:"unknown error"}"
+    Log.w("LanternNetwork",message)
+    serverStatus=message;connectionBanner=message
+    announce(message)
+    return@withContext false
+   }
    if(norm!=base&&oldDedupe!=newDedupe){
     val oldEntry=savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}
-    val backend=detectBackendType(norm)
+    if(oldEntry!=null)migrateServerSettings(prefs,oldEntry.base,norm)
+    val backend=when(fetched.serverType){ "ollama"->"Ollama API"; "lm_studio"->"LM Studio"; "koboldcpp"->"KoboldCpp"; else->"OpenAI-compatible API" }
     val migrated=if(oldEntry!=null){
      val updatedName=if(oldEntry.isCustomName&&oldEntry.name.isNotBlank())oldEntry.name else defaultServerName(norm,backend)
-     savedServers.filterNot{serverDedupeKey(it.base)==newDedupe}.map{if(serverDedupeKey(it.base)==oldDedupe)it.copy(base=norm,backend=backend,name=updatedName) else it}
-    }else upsertSavedServer(savedServers,norm,key,backend)
+     savedServers.filterNot{serverDedupeKey(it.base)==newDedupe}.map{if(serverDedupeKey(it.base)==oldDedupe)it.copy(base=norm,backend=backend,apiProtocol=fetched.apiProtocol,serverType=fetched.serverType,name=updatedName) else it}
+    }else upsertSavedServer(savedServers,norm,key,backend,fetched.apiProtocol,fetched.serverType)
     savedServers=migrated;saveSavedServers(prefs,migrated)
    }
+   val refreshedBackend=when(fetched.serverType){"ollama"->"Ollama API";"lm_studio"->"LM Studio";"koboldcpp"->"KoboldCpp";else->"OpenAI-compatible API"}
+   savedServers=upsertSavedServer(savedServers,norm,key,refreshedBackend,fetched.apiProtocol,fetched.serverType)
+   saveSavedServers(prefs,savedServers)
    base=norm
-   if(fetched!=null){
-    models=fetched
-    val ready=fetched.filter{it.isDownloaded}
-    if(model.isBlank()||ready.none{it.id==model}){model=ready.firstOrNull()?.id?:""}
-   }
+   koboldVersion=if(fetched.serverType=="koboldcpp")fetched.serverVersion else ""
+   models=fetched.models
+   val ready=fetched.models.filter{it.isDownloaded}
+   if(model.isBlank()||ready.none{it.id==model}){model=ready.firstOrNull()?.id?:""}
    saveSettings()
    disconnected=false
    connectionBanner=""
    serverStatus="Connected"
+   Log.i("LanternNetwork","reconnect success type=${fetched.serverType} protocol=${fetched.apiProtocol} models=${fetched.models.size}")
    announce("Server reconnected")
+   true
   }
  }
  fun reconnectNow(){
-  if(base.isBlank()||!wifiConnected){
-   if(!wifiConnected)announce("Wi-Fi disconnected")
+  if(base.isBlank())return
+  if(!wifiConnected){
+   announce("Wi-Fi disconnected")
    return
   }
-  reconnectJob?.cancel()
-  reconnectJob=a.lifecycleScope.launch(Dispatchers.IO){
-   if(checkServerLiveness(base,key)){
-    handleReconnected(base)
-   }else{
-    val port=runCatching{URI(normalizeServerUrl(base)).port}.getOrDefault(-1).let{if(it>0)it else 11434}
-    val found=discoverSinglePort(ctx,port).firstOrNull()
-    if(found!=null)handleReconnected(found.base)
-    else withContext(Dispatchers.Main){announce("Server still unreachable")}
-   }
-  }
+  if(!disconnected)return
+  announce("Retrying connection")
+  reconnectTrigger++
  }
  fun scan(){
   scanning=true;serverStatus="Scanning local Wi-Fi network…"
@@ -620,7 +915,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      found.forEach{s->
       val dedupe=serverDedupeKey(s.base)
       if(updated.any{serverDedupeKey(it.base)==dedupe}){
-       updated=upsertSavedServer(updated,s.base,"",detectBackendType(s.base))
+       updated=upsertSavedServer(updated,s.base,"",s.name,s.apiProtocol,s.serverType)
       }
      }
      if(updated!=savedServers){savedServers=updated;saveSavedServers(prefs,updated)}
@@ -631,65 +926,313 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   }
  }
  fun useServer(server:Server){
-  connectAndLoadModels(server.base,key,navigateOnSuccess=true,fromScreen=LanternScreen.SERVER_SETUP)
+  connectAndLoadModels(server.base,key,navigateOnSuccess=true,fromScreen=LanternScreen.SERVER_SETUP,knownProtocol=server.apiProtocol,knownServerType=server.serverType)
  }
  fun send(){
-   if(busy){livenessJob?.cancel();livenessJob=null;a.cancelHandsFreePending();a.stopSpeak();conn?.cancel();a.activeStreamingCall?.cancel();work?.cancel();busy=false;liveStatus="Generation stopped";LanternForegroundService.sync(a,false,false);return};if(imageBatchCount>0){announce("Please wait. Photos are still being prepared.");return};if(recordingAudio){a.stopWavRecording();return};Log.i("LanternPhotoFlow","send imageCount=${images.size} audioPresent=${attachedAudio!=null} textPresent=${input.isNotBlank()}");if(speaking)a.stopSpeak();if(input.isBlank()&&images.isEmpty()&&attachedAudio==null)return
+   if(!busy&&activeServerType()=="lm_studio"&&models.none{it.id==model&&it.isDownloaded}){announce("The selected LM Studio model is not loaded. Open LM Studio Model Settings and load it before chatting.");return}
+   if(!busy&&models.none{it.id==model&&it.isDownloaded}){announce("No available model is selected. Connect to a server and select an available model before chatting.");return}
+   if(busy){livenessJob?.cancel();livenessJob=null;a.cancelHandsFreePending();a.stopSpeak();conn?.cancel();a.activeStreamingCall?.cancel();work?.cancel();busy=false;liveStatus="Generation stopped";LanternForegroundService.sync(a,false,false);return}
+   if(imageBatchCount>0){announce("Please wait. Photos are still being prepared.");return}
+   if(recordingAudio){a.stopWavRecording();return}
+   Log.i("LanternPhotoFlow","send imageCount=${images.size} audioPresent=${attachedAudio!=null} textPresent=${input.isNotBlank()}")
+   if(speaking)a.stopSpeak()
+   if(input.isBlank()&&images.isEmpty()&&attachedAudio==null)return
    a.ensureNotificationPermissionIfNeeded()
-   val prompt=input.trim();val attached=images.toList();val audioData=attachedAudio;input="";images=emptyList();attachedAudio=null;attachedAudioSecs=0;requestError=null;turns=turns+Turn(prompt,"",attached.firstOrNull(),images=attached,audio=audioData);busy=true;liveStatus=if(attached.isNotEmpty())"Analyzing image…" else if(audioData!=null)"Analyzing audio…" else "Working…";liveSpeed="";val started=System.currentTimeMillis();var firstToken=0L;if(audioCues)a.playCue("start")
+   // A user-initiated turn supersedes any startup/history restore still in flight.
+   activeConversationSelection++
+
+   val prompt=input.trim()
+   val attached=images.toList()
+   val audioData=attachedAudio
+   val previousTurns=turns.toList()
+   val newTurn=Turn(prompt,"",attached.firstOrNull(),images=attached,audio=audioData)
+   val requestTurns=previousTurns+newTurn
+   val conversationIdAtSend=activeConversationId
+   // Snapshot request configuration on the main thread. Later UI changes must
+   // not redirect an in-flight request or its liveness probe.
+   val requestBase=base
+   val requestModel=model
+   val requestKey=key
+   val requestApiProtocol=activeApiProtocol()
+   val requestServerType=activeServerType()
+   val requestSystemPrompt=systemPrompt
+   val requestPromptPresetId=selectedPrompt
+   val requestTrimContext=trimContext
+   val requestNoThinkMode=noThinkMode
+   val requestSingleImageOpenAi=singleImageOpenAi
+   val requestOllamaContext=ollamaContext
+   val requestOllamaKeepAlive=ollamaKeepAlive
+   val pendingActivePointerUpdate=activePointerUpdate
+   input=""
+   images=emptyList()
+   attachedAudio=null
+   attachedAudioSecs=0
+   requestError=null
+   turns=requestTurns
+   busy=true
+   liveStatus=if(attached.isNotEmpty())"Analyzing image…" else if(audioData!=null)"Analyzing audio…" else "Working…"
+   liveSpeed=""
+   val started=System.currentTimeMillis()
+   var firstToken=0L
+   if(audioCues)a.playCue("start")
    LanternForegroundService.sync(a,true,speaking)
+
    val useStreamingTts=(autoRead||shareAutoRead)&&streamTts
    if(useStreamingTts)a.startStreamingSpeech()
    var announcedThinking=false
    var spokenVisibleOffset=0
-   livenessJob?.cancel()
-   livenessJob=a.lifecycleScope.launch(Dispatchers.IO){
-    var consecutiveFailures=0
-    while(isActive&&busy){
-     delay(5000)
-     if(!busy)break
-     val alive=checkServerLiveness(base,key)
-     if(alive){
-      consecutiveFailures=0
-      if(firstToken==0L&&System.currentTimeMillis()-started>=15_000L){
-       withContext(Dispatchers.Main){if(busy&&firstToken==0L&&liveStatus!="Model loading or analyzing…")liveStatus="Model loading or analyzing…"}
+   var latestAssistantText=""
+   var latestTokenCount=0
+   var lastCheckpointLength=0
+   var finalSpeedTps=0.0
+   var requestFailure:String?=null
+
+
+   work=a.lifecycleScope.launch(Dispatchers.IO){
+    var succeeded=false
+    var ioDisconnected=false
+    try{
+     // Make the user's turn durable before allowing cancellation to finish.
+     // History switching/New Chat can cancel this job while it is waiting for a
+     // preceding pointer reset; this section waits, then commits the user message
+     // before the final assistant checkpoint runs.
+     val conversationId=withContext(NonCancellable + Dispatchers.IO){
+      // Wait for a preceding New Chat reset so its asynchronous clear cannot erase
+      // the active pointer written by this message checkpoint.
+      pendingActivePointerUpdate?.join()
+      // Preserve any in-memory legacy turns before starting a new SQLite-backed chat.
+      // Normally startup migration or history-open has already supplied this ID.
+      val id=conversationIdAtSend?:java.util.UUID.randomUUID().toString()
+      val titleSource=requestTurns.firstOrNull()?.user?:newTurn.user
+      val conversationTitle=titleSource.lineSequence().firstOrNull().orEmpty().take(48).ifBlank{"New chat"}
+      if(conversationIdAtSend==null&&previousTurns.isNotEmpty()){
+       a.conversationRepository.saveConversation(
+        StoredConversation(
+         id=id,
+         title=conversationTitle,
+         createdAt=previousTurns.first().createdAt,
+         updatedAt=System.currentTimeMillis(),
+         systemPrompt=requestSystemPrompt,
+         promptPresetId=requestPromptPresetId,
+         turns=previousTurns.map{turn->
+          StoredTurn(turn.user,turn.answer,turn.tokenCount,turn.speedTps,turn.images,turn.audio,turn.createdAt,turn.id,turn.imageReferences,turn.audioReference)
+         }
+        )
+       )
       }
-     }else{
-      consecutiveFailures++
-      if(consecutiveFailures>=2){
-       withContext(Dispatchers.Main){triggerDisconnect("Server disconnected")}
-       break
+      // This transaction inserts the user turn and atomically selects its conversation.
+      a.conversationRepository.checkpointNewTurn(
+       conversationId=id,
+       title=conversationTitle,
+       createdAt=newTurn.createdAt,
+       systemPrompt=requestSystemPrompt,
+       promptPresetId=requestPromptPresetId,
+       position=previousTurns.size,
+       messageId=newTurn.id,
+       userText=newTurn.user,
+       images=newTurn.images,
+       audio=newTurn.audio
+      )
+      id
+     }
+     withContext(Dispatchers.Main){
+      activeConversationId=conversationId
+      livenessJob?.cancel()
+      livenessJob=a.lifecycleScope.launch(Dispatchers.IO){
+       var consecutiveFailures=0
+       while(isActive&&busy){
+        delay(5000)
+        if(!busy)break
+        val alive=checkServerLiveness(requestBase,requestKey,requestApiProtocol,requestServerType)
+        if(alive){
+         consecutiveFailures=0
+         if(firstToken==0L&&System.currentTimeMillis()-started>=15_000L){
+          withContext(Dispatchers.Main){if(busy&&firstToken==0L&&liveStatus!="Model loading or analyzing…")liveStatus="Model loading or analyzing…"}
+         }
+        }else{
+         consecutiveFailures++
+         if(consecutiveFailures>=2){
+          withContext(Dispatchers.Main){triggerDisconnect("Server disconnected")}
+          break
+         }
+        }
+       }
       }
+
+     }
+
+     chat(requestBase,requestModel,requestKey,requestApiProtocol,requestTurns,requestSystemPrompt,requestTrimContext,requestNoThinkMode,requestSingleImageOpenAi,requestOllamaContext,requestOllamaKeepAlive,{reference->a.readAttachmentBase64(reference)},{call->conn=call;a.activeStreamingCall=call},{piece->
+      val checkpoint=withContext(Dispatchers.Main){
+       if(firstToken==0L)firstToken=System.currentTimeMillis()
+       val last=turns.lastOrNull()?.takeIf{it.id==newTurn.id}?:newTurn.copy(answer=latestAssistantText,tokenCount=latestTokenCount)
+       val newAnswer=last.answer+piece
+       val count=estimateTokens(newAnswer)
+       if(turns.lastOrNull()?.id==newTurn.id)turns=turns.dropLast(1)+last.copy(answer=newAnswer,tokenCount=count)
+       val parsed=parseThink(newAnswer)
+       if(parsed.isThinking&&!announcedThinking){announcedThinking=true;liveStatus="Thinking…";announce("Thinking…")}
+       else if(!parsed.isThinking&&parsed.visibleText.isNotBlank()){
+        liveStatus="Generating…"
+        if(useStreamingTts){
+         while(true){
+          val pending=parsed.visibleText.substring(spokenVisibleOffset.coerceAtMost(parsed.visibleText.length))
+          val boundary=findSentenceBoundary(pending)
+          if(boundary<0)break
+          val sentence=pending.substring(0,boundary+1).trim()
+          spokenVisibleOffset+=boundary+1
+          if(sentence.isNotBlank())a.enqueueStreamingSentence(sentence)
+         }
+        }
+       }
+       val secs=((System.currentTimeMillis()-started).coerceAtLeast(1))/1000.0
+       liveSpeed=if(showSpeed)"${"%.1f".format(count/secs)} estimated tokens per second" else ""
+       newAnswer to count
+      }
+      latestAssistantText=checkpoint.first
+      latestTokenCount=checkpoint.second
+      // Bound write frequency while ensuring a long response is regularly durable.
+      if(latestAssistantText.length-lastCheckpointLength>=1024){
+       a.conversationRepository.checkpointAssistantResponse(newTurn.id,latestAssistantText,latestTokenCount,0.0)
+       lastCheckpointLength=latestAssistantText.length
+      }
+     })
+     succeeded=true
+    }catch(e:CancellationException){
+     Log.i("LanternStorage","Generation cancelled; preserving the latest assistant checkpoint")
+    }catch(e:IOException){
+     // Defer UI work until after the final SQLite checkpoint. An Activity can
+     // be destroyed while this coroutine is handling the network failure.
+     ioDisconnected=true
+    }catch(e:Exception){
+     // Do not suspend back to Main before the final checkpoint: lifecycle
+     // cancellation during that dispatch must not skip the durable save.
+     requestFailure=e.message?:e.toString()
+    }
+
+    val elapsedForSpeed=((System.currentTimeMillis()-(if(firstToken>0)firstToken else started)).coerceAtLeast(1))/1000.0
+    finalSpeedTps=if(succeeded)latestTokenCount/elapsedForSpeed else 0.0
+    val finalCheckpoint=withContext(NonCancellable + Dispatchers.IO){
+     runCatching{
+      a.conversationRepository.checkpointAssistantResponse(newTurn.id,latestAssistantText,latestTokenCount,finalSpeedTps)
+     }
+    }
+    if(finalCheckpoint.isFailure){
+     Log.e("LanternStorage","Final assistant checkpoint failed for message ${newTurn.id}",finalCheckpoint.exceptionOrNull())
+    }
+
+    withContext(Dispatchers.Main){
+     if(finalCheckpoint.isFailure){
+      requestError=requestError?: "The response could not be fully saved."
+      announce("Warning. The latest response could not be fully saved.")
+     }
+     if(ioDisconnected){
+      if(useStreamingTts)a.stopSpeak()
+      shareAutoRead=false
+      triggerDisconnect("Server disconnected")
+     }
+     if(!ioDisconnected){
+      if(requestFailure!=null){
+       if(useStreamingTts)a.stopSpeak()
+       requestError=requestFailure
+       shareAutoRead=false
+       liveStatus="Request failed"
+       announce("Request failed. ${requestFailure}")
+      }
+      livenessJob?.cancel()
+      livenessJob=null
+      busy=false
+      liveSpeed=""
+      if(succeeded){
+       disconnected=false
+       connectionBanner=""
+       val last=turns.lastOrNull()?.takeIf{it.id==newTurn.id}
+       if(last!=null)turns=turns.dropLast(1)+last.copy(speedTps=finalSpeedTps)
+       liveStatus="Response complete"
+       if(audioCues)a.playCue("done")
+       saveHistory()
+       val completed=turns.lastOrNull()?.takeIf{it.id==newTurn.id}
+       if(useStreamingTts){
+        shareAutoRead=false
+        if(completed!=null){
+         val finalVisible=if(stripThinkFromTts)parseThink(completed.answer).visibleText else completed.answer
+         val tail=if(spokenVisibleOffset<finalVisible.length)finalVisible.substring(spokenVisibleOffset).trim() else ""
+         if(tail.isNotBlank())a.enqueueStreamingSentence(tail)
+         if(speakSpeed)a.enqueueStreamingSentence("${completed.tokenCount} estimated tokens, ${"%.1f".format(completed.speedTps)} tokens per second.")
+        }
+        a.finishStreamingSpeech()
+       }else{
+        announce("Response complete")
+        if(autoRead||shareAutoRead){
+         shareAutoRead=false
+         completed?.answer?.takeIf{it.isNotBlank()}?.let{a.speak(spokenReply(completed,speakSpeed,stripThinkFromTts))}
+        }
+       }
+      }else if(useStreamingTts){a.stopSpeak()}
+      LanternForegroundService.sync(a,false,speaking)
      }
     }
    }
-  work=a.lifecycleScope.launch(Dispatchers.IO){var succeeded=false;var ioDisconnected=false;try{chat(base,model,key,turns,systemPrompt,trimContext,noThinkMode,singleImageOpenAi,ollamaContext,ollamaKeepAlive,{call->conn=call;a.activeStreamingCall=call},{piece->withContext(Dispatchers.Main){if(firstToken==0L)firstToken=System.currentTimeMillis();val last=turns.last();val newAnswer=last.answer+piece;val count=estimateTokens(newAnswer);turns=turns.dropLast(1)+last.copy(answer=newAnswer,tokenCount=count);val parsed=parseThink(newAnswer);if(parsed.isThinking&&!announcedThinking){announcedThinking=true;liveStatus="Thinking…";announce("Thinking…")}else if(!parsed.isThinking&&parsed.visibleText.isNotBlank()){liveStatus="Generating…";if(useStreamingTts){while(true){val pending=parsed.visibleText.substring(spokenVisibleOffset.coerceAtMost(parsed.visibleText.length));val boundary=findSentenceBoundary(pending);if(boundary<0)break;val sentence=pending.substring(0,boundary+1).trim();spokenVisibleOffset+=boundary+1;if(sentence.isNotBlank())a.enqueueStreamingSentence(sentence)}}};val secs=((System.currentTimeMillis()-started).coerceAtLeast(1))/1000.0;liveSpeed=if(showSpeed)"${"%.1f".format(count/secs)} estimated tokens per second" else ""}});succeeded=true}catch(e:CancellationException){}catch(e:IOException){ioDisconnected=true;withContext(Dispatchers.Main){if(useStreamingTts)a.stopSpeak();shareAutoRead=false;triggerDisconnect("Server disconnected")}}catch(e:Exception){withContext(Dispatchers.Main){if(useStreamingTts)a.stopSpeak();requestError=e.message?:e.toString();shareAutoRead=false;liveStatus="Request failed";announce("Request failed. ${requestError}")}}
-   withContext(Dispatchers.Main){livenessJob?.cancel();livenessJob=null;if(!ioDisconnected){busy=false;liveSpeed="";if(succeeded){disconnected=false;connectionBanner="";val last=turns.lastOrNull();if(last!=null){val elapsed=((System.currentTimeMillis()-(if(firstToken>0)firstToken else started)).coerceAtLeast(1))/1000.0;turns=turns.dropLast(1)+last.copy(speedTps=last.tokenCount/elapsed)};liveStatus="Response complete";if(audioCues)a.playCue("done");saveHistory();val completed=turns.lastOrNull();if(useStreamingTts){shareAutoRead=false;if(completed!=null){val finalVisible=if(stripThinkFromTts)parseThink(completed.answer).visibleText else completed.answer;val tail=if(spokenVisibleOffset<finalVisible.length)finalVisible.substring(spokenVisibleOffset).trim() else "";if(tail.isNotBlank())a.enqueueStreamingSentence(tail);if(speakSpeed)a.enqueueStreamingSentence("${completed.tokenCount} estimated tokens, ${"%.1f".format(completed.speedTps)} tokens per second.")};a.finishStreamingSpeech()}else{announce("Response complete");if(autoRead||shareAutoRead){shareAutoRead=false;completed?.answer?.takeIf{it.isNotBlank()}?.let{a.speak(spokenReply(completed,speakSpeed,stripThinkFromTts))}}}}else if(useStreamingTts){a.stopSpeak()};LanternForegroundService.sync(a,false,speaking)}}
   }
- }
  fun scanWithPermission(){a.requestNetworkScan{scan()}}
  fun openChat(){screen=LanternScreen.CHAT}
-   LaunchedEffect(Unit){a.onPermissionIssue={permissionIssue=it};a.onAudioRecordingState={recordingAudio=it};a.onAudioClip={b64,secs->attachedAudio=b64;attachedAudioSecs=secs;announce("Audio clip attached, $secs ${if(secs==1)"second" else "seconds"}")};a.onPromptImported={text->val item=PromptPreset("Imported prompt",text,isImported=true);prompts=prompts+item;promptTitle=item.title;promptDraft=item.text;promptImported=true;systemPrompt=text;selectedPrompt=(prompts.lastIndex).toString();savePromptPresets(prefs,prompts);saveSettings();screen=LanternScreen.PROMPTS;announce("Imported prompt, read-only")};a.onTtsCatalogChanged={ttsRefresh++};a.onTtsError={a.cancelHandsFreePending();permissionIssue="System text-to-speech could not start. Check that a TTS engine is installed and enabled."};if(a.ttsInitializationError)permissionIssue="System text-to-speech could not start. Check that a TTS engine is installed and enabled.";a.onTextFile={text->a.cancelHandsFreePending();input=if(input.isBlank())text else "$input\n\n$text";announce("Text file attached")};a.onSpeakingState={speaking=it};a.onHandsFreeVoice={text->a.cancelHandsFreePending();input=text;a.lifecycleScope.launch{delay(80);send()}};a.onTtsFinished={if(handsfreeLoop&&!busy){a.cancelHandsFreePending();a.handsFreeJob=a.lifecycleScope.launch{delay(1000);if(handsfreeLoop&&!busy)a.requestVoice{heard->a.handsFreeJob=null;if(heard.isBlank())announce("No speech recognized. Hands-free listening stopped.")else{input=heard;send()}}}}};a.speechRate(speechRate);a.onImageBatchState={loading,count->imageBatchCount=if(loading)count else 0};a.onImages={encoded->val accepted=encoded.take((4-images.size).coerceAtLeast(0));images=images+accepted;if(accepted.isNotEmpty())announce("${images.size} ${if(images.size==1)"photo" else "photos"} attached");if(accepted.size<encoded.size)announce("Lantern supports up to four photos per message")};a.onImage={if(images.size<4){images=images+it;announce("${images.size} ${if(images.size==1)"photo" else "photos"} attached")}else announce("Lantern supports up to four photos per message")};a.onQuickImage={photo->Log.i("LanternPhotoFlow","quick_callback chars=${photo.length} promptPresent=${!a.quickPrompt.isNullOrBlank()}");a.cancelHandsFreePending();images=listOf(photo);input=a.quickPrompt?:"Describe what is shown in this image clearly and concisely, including any visible text, labels, or important details.";a.quickPrompt=null;a.lifecycleScope.launch{delay(50);send()}};a.onQuickImages={photos->a.cancelHandsFreePending();images=photos.take(4);input="Describe what is shown in these images clearly and concisely, including visible text, labels, and important details.";a.lifecycleScope.launch{delay(50);send()}};a.initialText?.let{input=it;a.initialText=null};a.initialImage?.let{a.process(it,true);a.initialImage=null};if(a.initialImages.isNotEmpty())a.processSharedImages(a.initialImages.take(4));a.initialImages=emptyList();if(a.isIncomingShare)prefs.edit().putString("current_chat","[]").apply();scanWithPermission();if(base.isNotBlank())connectAndLoadModels(base,key,navigateOnSuccess=false);if(a.intent.action==Intent.ACTION_ASSIST&&autoStart)a.requestVoice{input=it;a.lifecycleScope.launch{delay(80);send()}}}
+   LaunchedEffect(screen){
+   if(screen==LanternScreen.HISTORY){
+    storedHistory=withContext(Dispatchers.IO){a.conversationRepository.listConversations()}
+   }
+  }
+  LaunchedEffect(Unit){
+   val initialSelection=activeConversationSelection
+   if(!a.isIncomingShare){
+    val activeId=withContext(Dispatchers.IO){a.conversationRepository.getAppState("active_conversation_id")}
+    if(!activeId.isNullOrBlank()){
+     val restored=runCatching{withContext(Dispatchers.IO){a.conversationRepository.loadConversation(activeId)}}
+     restored.onSuccess{conversation->
+      if(conversation!=null){
+       if(activeConversationSelection==initialSelection){
+        turns=conversation.turns.map{stored->Turn(stored.user,stored.answer,stored.images.firstOrNull(),stored.tokenCount,stored.speedTps,stored.images,stored.audio,stored.id,stored.createdAt,stored.imageReferences,stored.audioReference)}
+        activeConversationId=conversation.id
+       }
+       Log.i("LanternStorage","Restored active conversation id=${conversation.id} turns=${conversation.turns.size}")
+      }else{
+       Log.w("LanternStorage","Active conversation id was not found: $activeId")
+        if(activeConversationSelection==initialSelection){
+         activeConversationId=null
+         val stalePointerCleanup = runCatching {
+          withContext(Dispatchers.IO){
+           a.conversationRepository.clearActiveConversationIfMatches(activeId)
+          }
+         }
+         stalePointerCleanup.onFailure {
+          Log.w("LanternStorage", "Could not clear a stale active conversation pointer", it)
+         }
+        }
+      }
+     }.onFailure{error->
+      Log.e("LanternStorage","Could not restore active conversation; legacy in-memory state was retained",error)
+      announce("The saved conversation could not be fully restored. Existing data has been left untouched.")
+     }
+    }
+   }
+  }
+  LaunchedEffect(Unit){a.onPermissionIssue={permissionIssue=it};a.onAudioRecordingState={recordingAudio=it};a.onAudioClip={b64,secs->attachedAudio=b64;attachedAudioSecs=secs;announce("Audio clip attached, $secs ${if(secs==1)"second" else "seconds"}")};a.onPromptImported={text->val item=PromptPreset(UUID.randomUUID().toString(),"Imported prompt",text,isImported=true);prompts=prompts+item;editingPromptId=item.id;promptTitle=item.title;promptDraft=item.text;promptImported=true;systemPrompt=text;selectedPrompt=item.id;savePromptPresets(prefs,prompts);saveSettings();screen=LanternScreen.PROMPTS;announce("Imported prompt, read-only")};a.onTtsCatalogChanged={ttsRefresh++};a.onTtsError={a.cancelHandsFreePending();permissionIssue="System text-to-speech could not start. Check that a TTS engine is installed and enabled."};if(a.ttsInitializationError)permissionIssue="System text-to-speech could not start. Check that a TTS engine is installed and enabled.";a.onTextFile={text->a.cancelHandsFreePending();input=if(input.isBlank())text else "$input\n\n$text";announce("Text file attached")};a.onSpeakingState={speaking=it};a.onHandsFreeVoice={text->a.cancelHandsFreePending();input=text;a.lifecycleScope.launch{delay(80);send()}};a.onTtsFinished={if(handsfreeLoop&&!busy){a.cancelHandsFreePending();a.handsFreeJob=a.lifecycleScope.launch{delay(1000);if(handsfreeLoop&&!busy)a.requestVoice{heard->a.handsFreeJob=null;if(heard.isBlank())announce("No speech recognized. Hands-free listening stopped.")else{input=heard;send()}}}}};a.speechRate(speechRate);a.onImageBatchState={loading,count->imageBatchCount=if(loading)count else 0};a.onImages={encoded->val accepted=encoded.take((4-images.size).coerceAtLeast(0));images=images+accepted;if(accepted.isNotEmpty())announce("${images.size} ${if(images.size==1)"photo" else "photos"} attached");if(accepted.size<encoded.size)announce("Lantern supports up to four photos per message")};a.onImage={if(images.size<4){images=images+it;announce("${images.size} ${if(images.size==1)"photo" else "photos"} attached")}else announce("Lantern supports up to four photos per message")};a.onQuickImage={photo->Log.i("LanternPhotoFlow","quick_callback chars=${photo.length} promptPresent=${!a.quickPrompt.isNullOrBlank()}");a.cancelHandsFreePending();images=listOf(photo);input=a.quickPrompt?:"Describe what is shown in this image clearly and concisely, including any visible text, labels, or important details.";a.quickPrompt=null;a.lifecycleScope.launch{delay(50);send()}};a.onQuickImages={photos->a.cancelHandsFreePending();images=photos.take(4);input="Describe what is shown in these images clearly and concisely, including visible text, labels, and important details.";a.lifecycleScope.launch{delay(50);send()}};a.initialText?.let{input=it;a.initialText=null};a.initialImage?.let{a.process(it,true);a.initialImage=null};if(a.initialImages.isNotEmpty())a.processSharedImages(a.initialImages.take(4));a.initialImages=emptyList();if(base.isNotBlank())connectAndLoadModels(base,key,navigateOnSuccess=false);if(a.intent.action==Intent.ACTION_ASSIST&&autoStart)a.requestVoice{input=it;a.lifecycleScope.launch{delay(80);send()}}}
   LaunchedEffect(disconnected,wifiConnected,reconnectTrigger,base){
    if(!disconnected||!wifiConnected||base.isBlank())return@LaunchedEffect
    reconnectJob?.cancel()
    reconnectJob=a.lifecycleScope.launch(Dispatchers.IO){
     var failures=0
+    var lastSubnetScanAt=0L
     val port=runCatching{URI(normalizeServerUrl(base)).port}.getOrDefault(-1).let{if(it>0)it else 11434}
     while(isActive&&disconnected&&wifiConnected){
-     if(checkServerLiveness(base,key)){
-      handleReconnected(base)
-      break
+     if(checkServerLiveness(base,key,activeApiProtocol(),activeServerType())){
+      if(handleReconnected(base,activeApiProtocol(),activeServerType()))break
      }
      failures++
-     if(failures>=3){
-      val found=discoverSinglePort(ctx,port).firstOrNull()
-      if(found!=null){
-       handleReconnected(found.base)
-       break
-      }
+     val now=System.currentTimeMillis()
+     if(failures>=6&&(lastSubnetScanAt==0L||now-lastSubnetScanAt>=120_000L)){
+      val found=discoverSinglePort(ctx,port,activeServerType()=="lm_studio").firstOrNull()
+      lastSubnetScanAt=System.currentTimeMillis()
+      if(found!=null&&handleReconnected(found.base,found.apiProtocol,found.serverType))break
      }
-     delay(4000)
+     delay(10_000)
     }
    }
   }
@@ -726,23 +1269,197 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    onDispose{}
   }
  DisposableEffect(busy,keepAwake){if(busy&&keepAwake)a.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)else a.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);onDispose{a.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)}}
-  val title=when(screen){LanternScreen.CHAT->"Lantern";LanternScreen.HISTORY->"Chat History";LanternScreen.SERVER_SETUP->"Server Setup";LanternScreen.SAVED_SERVERS->"Saved Servers";LanternScreen.SELECT_MODEL->"Select Model";LanternScreen.SETTINGS->"Settings";LanternScreen.CAMERA_SETTINGS->"Camera Settings";LanternScreen.TTS->"TTS Engine & Voice";LanternScreen.TTS_ENGINE->"TTS Engine";LanternScreen.TTS_VOICE->"Voice Selection";LanternScreen.PROMPTS->"System Prompts";LanternScreen.BACKUP->"Backup & Restore";LanternScreen.FOCUS_ASSIST->"Guided Focus & Vision Assistance";LanternScreen.VOICE_SETTINGS->"Speech & Accessibility";LanternScreen.ASSISTANT_SETTINGS->"Assistant & Audio";LanternScreen.OLLAMA_SETTINGS->"Ollama Model Memory";LanternScreen.RAM_SAVER->"RAM Saver & Performance"}
+  val title=when(screen){LanternScreen.CHAT->"Lantern";LanternScreen.HISTORY->"Chat History";LanternScreen.SERVER_SETUP->"Server Setup";LanternScreen.SAVED_SERVERS->"Saved Servers";LanternScreen.SELECT_MODEL->"Select Model";LanternScreen.SETTINGS->"Settings";LanternScreen.CAMERA_SETTINGS->"Camera Settings";LanternScreen.TTS->"TTS Engine & Voice";LanternScreen.TTS_ENGINE->"TTS Engine";LanternScreen.TTS_VOICE->"Voice Selection";LanternScreen.PROMPTS->"System Prompts";LanternScreen.BACKUP->"Backup & Restore";LanternScreen.FOCUS_ASSIST->"Guided Focus & Vision Assistance";LanternScreen.VOICE_SETTINGS->"Speech & Accessibility";LanternScreen.ASSISTANT_SETTINGS->"Assistant & Audio";LanternScreen.OLLAMA_SETTINGS->"Ollama Model Memory";LanternScreen.LM_STUDIO_SETTINGS->"LM Studio Model Settings";LanternScreen.KOBOLDCPP_SETTINGS->"KoboldCpp Settings";LanternScreen.RAM_SAVER->"RAM Saver & Performance"}
  fun navigateBack(){
   screen=when(screen){
    LanternScreen.SAVED_SERVERS->LanternScreen.SERVER_SETUP
    LanternScreen.SELECT_MODEL->modelReturnScreen
    LanternScreen.TTS_VOICE->LanternScreen.TTS_ENGINE
    LanternScreen.TTS_ENGINE,LanternScreen.TTS->ttsReturnScreen
-   LanternScreen.CAMERA_SETTINGS,LanternScreen.PROMPTS,LanternScreen.BACKUP,LanternScreen.FOCUS_ASSIST,LanternScreen.VOICE_SETTINGS,LanternScreen.ASSISTANT_SETTINGS,LanternScreen.OLLAMA_SETTINGS,LanternScreen.RAM_SAVER->LanternScreen.SETTINGS
+   LanternScreen.CAMERA_SETTINGS,LanternScreen.PROMPTS,LanternScreen.BACKUP,LanternScreen.FOCUS_ASSIST,LanternScreen.VOICE_SETTINGS,LanternScreen.ASSISTANT_SETTINGS,LanternScreen.OLLAMA_SETTINGS,LanternScreen.LM_STUDIO_SETTINGS,LanternScreen.KOBOLDCPP_SETTINGS,LanternScreen.RAM_SAVER->LanternScreen.SETTINGS
    LanternScreen.HISTORY,LanternScreen.SERVER_SETUP,LanternScreen.SETTINGS->LanternScreen.CHAT
    LanternScreen.CHAT->LanternScreen.CHAT
   }
  }
  BackHandler(enabled=screen!=LanternScreen.CHAT){navigateBack()}
- Scaffold(topBar={TopAppBar(navigationIcon={if(screen!=LanternScreen.CHAT)IconButton(onClick={navigateBack()},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Back"}){Icon(Icons.Default.ArrowBack,"Back")}},title={Text(title,fontWeight=FontWeight.SemiBold)},actions={if(screen==LanternScreen.CHAT){IconButton(onClick={livenessJob?.cancel();livenessJob=null;if(busy){conn?.cancel();a.activeStreamingCall?.cancel();work?.cancel();busy=false;LanternForegroundService.sync(a,false,speaking)};turns=emptyList();input="";images=emptyList();attachedAudio=null;attachedAudioSecs=0;requestError=null;liveStatus="";liveSpeed="";prefs.edit().putString("current_chat","[]").apply();announce("New chat started")},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="New chat"}){Icon(Icons.Default.Add,"New chat")};IconButton(onClick={screen=LanternScreen.HISTORY},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Chat history"}){Icon(Icons.Default.History,"History")};IconButton(onClick={screen=LanternScreen.SERVER_SETUP},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Server setup"}){Icon(Icons.Default.Dns,"Server setup")};IconButton(onClick={screen=LanternScreen.SETTINGS},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Settings"}){Icon(Icons.Default.Settings,"Settings")};IconButton(onClick={a.exportText=turns.joinToString("\n\n"){"You: ${it.user}\n\nLantern: ${it.answer}"};a.export.launch("lantern-chat.txt")},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Export chat"}){Icon(Icons.Default.FileDownload,"Export")}}})}){padding->
+ Scaffold(topBar={TopAppBar(navigationIcon={if(screen!=LanternScreen.CHAT)IconButton(onClick={navigateBack()},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Back"}){Icon(Icons.Default.ArrowBack,"Back")}},title={Text(title,fontWeight=FontWeight.SemiBold)},actions={if(screen==LanternScreen.CHAT){IconButton(onClick={
+  val generationToFinish=work
+  val precedingPointerUpdate=activePointerUpdate
+  livenessJob?.cancel()
+  livenessJob=null
+  if(busy){
+   conn?.cancel()
+   a.activeStreamingCall?.cancel()
+   busy=false
+   liveStatus="Generation stopped"
+   LanternForegroundService.sync(a,false,speaking)
+  }
+  generationToFinish?.cancel()
+  saveHistory()
+  turns=emptyList()
+  activeConversationId=null
+  activeConversationSelection++
+  // Publish the reset job immediately. A subsequent Send captures and waits
+  // for it, so it cannot publish a new active ID before the old generation
+  // has completed its non-cancellable final checkpoint and the pointer is cleared.
+  activePointerUpdate=a.lifecycleScope.launch(Dispatchers.IO){
+   precedingPointerUpdate?.join()
+   generationToFinish?.join()
+   runCatching{a.conversationRepository.setAppState("active_conversation_id",null)}
+    .onFailure{Log.e("LanternStorage","Could not clear active conversation pointer for New Chat",it)}
+  }
+  input=""
+  images=emptyList()
+  attachedAudio=null
+  attachedAudioSecs=0
+  requestError=null
+  liveStatus=""
+  liveSpeed=""
+  prefs.edit().putString("current_chat","[]").apply()
+  announce("New chat started")
+},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="New chat"}){Icon(Icons.Default.Add,"New chat")};IconButton(onClick={screen=LanternScreen.HISTORY},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Chat history"}){Icon(Icons.Default.History,"History")};IconButton(onClick={screen=LanternScreen.SERVER_SETUP},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Server setup"}){Icon(Icons.Default.Dns,"Server setup")};IconButton(onClick={screen=LanternScreen.SETTINGS},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Settings"}){Icon(Icons.Default.Settings,"Settings")};IconButton(onClick={a.exportText=turns.joinToString("\n\n"){"You: ${it.user}\n\nLantern: ${it.answer}"};a.export.launch("lantern-chat.txt")},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Export chat"}){Icon(Icons.Default.FileDownload,"Export")}}})}){padding->
   when(screen){
-   LanternScreen.CHAT->ChatScreenContent(turns,input,{input=it},images,imageBatchCount,{images=it},attachedAudio,attachedAudioSecs,{attachedAudio=null;attachedAudioSecs=0},recordingAudio,connectionBanner,::reconnectNow,busy,liveStatus,liveSpeed,showSpeed,showOcr,speakSpeed,stripThinkFromTts,quickChat,requestError,speaking,activeServerDisplayName(),model,{if(models.isNotEmpty()){modelReturnScreen=LanternScreen.CHAT;screen=LanternScreen.SELECT_MODEL}else{connectAndLoadModels(base,key,navigateOnSuccess=true,fromScreen=LanternScreen.CHAT)}},a,::send,{index->val selected=turns.getOrNull(index)?:return@ChatScreenContent;turns=turns.take(index);input=selected.user;images=selected.images.ifEmpty{selected.image?.let(::listOf).orEmpty()};attachedAudio=selected.audio;requestError=null;send()},{index,instruction->val selected=turns.getOrNull(index)?:return@ChatScreenContent;turns=turns.take(index+1);images=emptyList();attachedAudio=null;input=instruction;requestError=null;send()},padding)
-   LanternScreen.HISTORY->{val all=runCatching{JSONObject(prefs.getString("history","{}"))}.getOrDefault(JSONObject());val dates=runCatching{JSONObject(prefs.getString("history_times","{}"))}.getOrDefault(JSONObject());val titles=all.keys().asSequence().toList().sortedByDescending{dates.optLong(it)};LazyColumn(Modifier.fillMaxSize().padding(padding),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){if(titles.isEmpty())item{Text("No saved conversations yet.")};items(titles){chatTitle->val stamp=dates.optLong(chatTitle);Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){Text(chatTitle,style=MaterialTheme.typography.titleMedium);Text(if(stamp>0)java.text.DateFormat.getDateTimeInstance().format(java.util.Date(stamp)) else "Saved conversation",style=MaterialTheme.typography.bodySmall);Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Button(onClick={val arr=historyArray(all.opt(chatTitle));turns=turnList(arr);prefs.edit().putString("current_chat",arr.toString()).apply();screen=LanternScreen.CHAT;announce("Conversation opened")},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Open conversation $chatTitle"}){Text("Open")};OutlinedButton(onClick={all.remove(chatTitle);dates.remove(chatTitle);prefs.edit().putString("history",all.toString()).putString("history_times",dates.toString()).apply();announce("Conversation deleted")},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Delete conversation $chatTitle"}){Text("Delete")}}}}}}}
+   LanternScreen.CHAT->ChatScreenContent(turns,input,{input=it},images,imageBatchCount,{images=it},attachedAudio,attachedAudioSecs,{attachedAudio=null;attachedAudioSecs=0},recordingAudio,connectionBanner,::reconnectNow,busy,liveStatus,liveSpeed,showSpeed,showOcr,speakSpeed,stripThinkFromTts,quickChat,requestError,speaking,activeServerDisplayName(),model,{if(models.isNotEmpty()){modelReturnScreen=LanternScreen.CHAT;screen=LanternScreen.SELECT_MODEL}else{connectAndLoadModels(base,key,navigateOnSuccess=true,fromScreen=LanternScreen.CHAT)}},a,::send,{index->val selected=turns.getOrNull(index)?:return@ChatScreenContent;a.lifecycleScope.launch(Dispatchers.IO){val restored=runCatching{val restoredImages=selected.images.ifEmpty{selected.image?.let(::listOf).orEmpty()}+selected.imageReferences.map{a.readAttachmentBase64(it)};val restoredAudio=selected.audio?:selected.audioReference?.let{a.readAttachmentBase64(it)};restoredImages to restoredAudio};withContext(Dispatchers.Main){restored.onSuccess{(restoredImages,restoredAudio)->turns=turns.take(index);input=selected.user;images=restoredImages;attachedAudio=restoredAudio;requestError=null;send()}.onFailure{announce("Could not restore the selected attachments: ${it.message}")}}}},{index,instruction->val selected=turns.getOrNull(index)?:return@ChatScreenContent;turns=turns.take(index+1);images=emptyList();attachedAudio=null;input=instruction;requestError=null;send()},padding)
+    LanternScreen.HISTORY -> {
+     LazyColumn(
+      modifier = Modifier.fillMaxSize().padding(padding),
+      contentPadding = PaddingValues(16.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp)
+     ) {
+      if (storedHistory.isEmpty()) {
+       item { Text("No saved conversations yet.") }
+      }
+      items(storedHistory, key = { it.id }) { entry ->
+       Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp)) {
+         Text(entry.title, style = MaterialTheme.typography.titleMedium)
+         Text(
+          java.text.DateFormat.getDateTimeInstance().format(java.util.Date(entry.updatedAt)),
+          style = MaterialTheme.typography.bodySmall
+         )
+         Text(
+          "${entry.turnCount} ${if (entry.turnCount == 1) "message" else "messages"}",
+          style = MaterialTheme.typography.bodySmall
+         )
+         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Button(
+           onClick = {
+            val selectionAtOpen = activeConversationSelection
+            a.lifecycleScope.launch {
+             // A history switch must not leave the previous conversation's
+             // generation competing for the shared chat UI. Cancel it and
+             // wait for its NonCancellable final SQLite checkpoint first.
+             val generationToFinish = work
+             if (busy) {
+              livenessJob?.cancel()
+              livenessJob = null
+              conn?.cancel()
+              a.activeStreamingCall?.cancel()
+              busy = false
+              liveStatus = "Generation stopped"
+              LanternForegroundService.sync(a, false, speaking)
+              generationToFinish?.cancel()
+             }
+             generationToFinish?.join()
+             if (activeConversationSelection != selectionAtOpen) return@launch
+             val loaded = withContext(Dispatchers.IO) {
+              a.conversationRepository.loadConversation(entry.id)
+             }
+             if (activeConversationSelection != selectionAtOpen) return@launch
+             if (loaded != null) {
+              // Serialize pointer writes with New Chat and other history selections.
+              activePointerUpdate?.join()
+              if (activeConversationSelection != selectionAtOpen) return@launch
+              var pointerWriteSucceeded = true
+              val pointerWrite = a.lifecycleScope.launch(Dispatchers.IO) {
+               runCatching {
+                a.conversationRepository.setAppState("active_conversation_id", loaded.id)
+               }.onFailure {
+                pointerWriteSucceeded = false
+                Log.e("LanternStorage", "Could not persist the selected history conversation", it)
+               }
+              }
+              activePointerUpdate = pointerWrite
+              pointerWrite.join()
+              if (activeConversationSelection != selectionAtOpen) return@launch
+              turns = loaded.turns.map { stored ->
+               Turn(
+                stored.user,
+                stored.answer,
+                stored.images.firstOrNull(),
+                stored.tokenCount,
+                stored.speedTps,
+                stored.images,
+                stored.audio,
+                stored.id,
+                stored.createdAt,
+                stored.imageReferences,
+                stored.audioReference
+               )
+              }
+              activeConversationId = loaded.id
+              activeConversationSelection++
+              screen = LanternScreen.CHAT
+              if (pointerWriteSucceeded) {
+               announce("Conversation opened")
+              } else {
+               announce("Conversation opened, but Lantern could not save it as the active chat.")
+              }
+             } else {
+              storedHistory = withContext(Dispatchers.IO) {
+               a.conversationRepository.listConversations()
+              }
+              announce("Conversation could not be found")
+             }
+            }
+           },
+           modifier = Modifier.heightIn(min = 48.dp).semantics {
+            contentDescription = "Open conversation ${entry.title}"
+           }
+          ) {
+           Text("Open")
+          }
+          OutlinedButton(
+           onClick = {
+            a.lifecycleScope.launch {
+             val selectionAtDelete = activeConversationSelection
+             val wasActive = activeConversationId == entry.id
+             val deleted = withContext(Dispatchers.IO) {
+              a.conversationRepository.deleteConversation(entry.id)
+             }
+             if (deleted) {
+              if (
+               wasActive &&
+               activeConversationId == entry.id &&
+               activeConversationSelection == selectionAtDelete
+              ) {
+               activeConversationId = null
+               activeConversationSelection++
+               turns = emptyList()
+               prefs.edit().putString("current_chat", "[]").apply()
+              }
+              storedHistory = withContext(Dispatchers.IO) {
+               a.conversationRepository.listConversations()
+              }
+              announce("Conversation deleted")
+             } else {
+              announce("Conversation could not be deleted")
+             }
+            }
+           },
+           enabled = !busy || activeConversationId != entry.id,
+           modifier = Modifier.heightIn(min = 48.dp).semantics {
+            contentDescription = "Delete conversation ${entry.title}"
+           }
+          ) {
+           Text("Delete")
+          }
+         }
+        }
+       }
+      }
+     }
+    }
    LanternScreen.SERVER_SETUP->{
     var manualUrl by remember(base){mutableStateOf(base)}
     var manualKey by remember(key){mutableStateOf(key)}
@@ -828,13 +1545,13 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){
       items(filteredModels,key={it.id}){m->
        val selected=m.id==model
-       val badge=if(m.isDownloaded)"Downloaded / Ready" else "Not downloaded"
+       val badge=m.availabilityLabel?:if(m.isDownloaded)"Downloaded / Ready" else "Not downloaded"
        Row(
         Modifier.fillMaxWidth().heightIn(min=56.dp).clickable{
          if(!m.isDownloaded){
-          announce("This model is not downloaded on the server. Download or load it on your PC first.")
+          announce(m.unavailableMessage?:"This model is not downloaded on the server. Download or load it on your PC first.")
          }else{
-          model=m.id;saveSettings();announce("Selected model ${m.id}");screen=LanternScreen.CHAT
+          model=m.id;if(activeServerType()=="lm_studio")lmStudioContext=prefs.getString(lmStudioContextKey(base,m.id),"")?:"";saveSettings();announce("Selected model ${m.id}");screen=LanternScreen.CHAT
          }
         }.padding(vertical=6.dp,horizontal=4.dp).semantics{
          contentDescription="${m.id}, $badge${if(selected)", Selected" else ""}"
@@ -871,7 +1588,9 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      SettingsLink("Assistant & Audio","Hands-free voice, assistant launch, and audio cues"){screen=LanternScreen.ASSISTANT_SETTINGS}
      SettingsLink("Camera Settings","Countdown timer, capture haptics, and volume shutter"){screen=LanternScreen.CAMERA_SETTINGS}
      SettingsLink("Guided Focus & Vision Assistance","Focus cues, haptic lock feedback, and automatic low-light torch"){screen=LanternScreen.FOCUS_ASSIST}
-     SettingsLink("Ollama Model Memory","Context window, keep-alive, and loaded model RAM"){screen=LanternScreen.OLLAMA_SETTINGS}
+     if(base.isNotBlank()&&activeServerType()=="ollama")SettingsLink("Ollama Model Memory","Context window, keep-alive, and loaded model RAM"){screen=LanternScreen.OLLAMA_SETTINGS}
+     if(base.isNotBlank()&&activeServerType()=="lm_studio")SettingsLink("LM Studio Model Settings","Choose a model, set context length, and load it on the server"){screen=LanternScreen.LM_STUDIO_SETTINGS}
+     if(base.isNotBlank()&&activeServerType()=="koboldcpp")SettingsLink("KoboldCpp Settings","Server identity, loaded model, version, and API connection details"){screen=LanternScreen.KOBOLDCPP_SETTINGS}
      SettingsLink("RAM Saver & Performance","Image size, saved history, context, and photo cache"){screen=LanternScreen.RAM_SAVER}
      SettingsLink("TTS Engine & Voice","Choose an installed speech engine and voice"){ttsReturnScreen=LanternScreen.SETTINGS;screen=if(combineTtsScreens)LanternScreen.TTS else LanternScreen.TTS_ENGINE}
      SettingsLink("System Prompts","Create, select, edit, import, and export prompts"){screen=LanternScreen.PROMPTS}
@@ -897,15 +1616,60 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      SettingSwitch("Auto-start voice input","Start listening when Lantern opens as the digital assistant",autoStart,{autoStart=it;saveSettings()})
      SettingSwitch("Play subtle audio cues","Cue photo capture, generation start, and completion",audioCues,{audioCues=it;saveSettings()})
     }}
-    LanternScreen.OLLAMA_SETTINGS->{Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-     SettingsHeading("Ollama model memory")
-     Text("Context window")
-     listOf("Auto","8192","16384","32768","65536").forEach{v->RadioButtonRow(v,ollamaContext==v){ollamaContext=v;saveSettings()}}
-     Text("Keep model loaded")
-     listOf("5m","30m","2h","Always").forEach{v->RadioButtonRow(v,ollamaKeepAlive==v){ollamaKeepAlive=v;saveSettings()}}
-     Button(onClick={if(ramBusy)return@Button;ramBusy=true;ramInfo="Checking loaded model…";a.lifecycleScope.launch(Dispatchers.IO){val result=runCatching{checkOllamaRam(base)};withContext(Dispatchers.Main){ramBusy=false;ramInfo=result.getOrElse{"RAM info unavailable: ${it.message}"};announce(ramInfo)}}},enabled=!ramBusy,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Check loaded Ollama model RAM and VRAM usage"}){Text(if(ramBusy)"Checking…" else "Check Loaded Model RAM")}
-     if(ramInfo.isNotBlank())Text(ramInfo,Modifier.semantics{liveRegion=LiveRegionMode.Polite})
-    }}
+    LanternScreen.KOBOLDCPP_SETTINGS->KoboldCppSettingsScreen(
+     padding=padding,
+     serverUrl=base,
+     model=model,
+     version=koboldVersion,
+     onRefresh={connectAndLoadModels(base,key,false,screen,activeApiProtocol(),activeServerType())}
+    )
+    LanternScreen.LM_STUDIO_SETTINGS->LmStudioSettingsScreen(
+     padding=padding,
+     models=models,
+     selectedModel=model,
+     contextLength=lmStudioContext,
+     status=lmStudioStatus,
+     busy=lmStudioBusy,
+     onModelSelected={selected->model=selected;lmStudioContext=prefs.getString(lmStudioContextKey(base,selected),"")?:"";saveSettings()},
+     onContextLengthChange={lmStudioContext=it;saveActiveLmStudioSettings()},
+     onLoad={
+      if(!lmStudioBusy){
+       lmStudioBusy=true;lmStudioStatus="Loading model on LM Studio…"
+       a.lifecycleScope.launch(Dispatchers.IO){
+        val result=runCatching{loadLmStudioModel(base,key,model,lmStudioContext)}
+        withContext(Dispatchers.Main){
+         lmStudioBusy=false
+         result.onSuccess{message->lmStudioStatus=message;saveActiveLmStudioSettings();announce(message);connectAndLoadModels(base,key,false,screen,activeApiProtocol(),activeServerType())}
+          .onFailure{error->lmStudioStatus="Load failed: ${error.message}";Log.e("LanternNetwork","LM Studio model load failed: ${error.message}",error);announce(lmStudioStatus)}
+        }
+       }
+      }
+     },
+     onRefresh={connectAndLoadModels(base,key,false,screen,activeApiProtocol(),activeServerType())}
+    )
+    LanternScreen.OLLAMA_SETTINGS->OllamaSettingsScreen(
+     padding=padding,
+     contextWindow=ollamaContext,
+     keepAlive=ollamaKeepAlive,
+     ramInfo=ramInfo,
+     ramBusy=ramBusy,
+     onContextWindowChange={ollamaContext=it;saveSettings();saveActiveOllamaSettings()},
+     onKeepAliveChange={ollamaKeepAlive=it;saveSettings();saveActiveOllamaSettings()},
+     onCheckRam={
+      if(!ramBusy){
+       ramBusy=true
+       ramInfo="Checking loaded model…"
+       a.lifecycleScope.launch(Dispatchers.IO){
+        val result=runCatching{checkOllamaRam(base,activeApiProtocol())}
+        withContext(Dispatchers.Main){
+         ramBusy=false
+         ramInfo=result.getOrElse{"RAM info unavailable: "+it.message}
+         announce(ramInfo)
+        }
+       }
+      }
+     }
+    )
     LanternScreen.RAM_SAVER->{Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
      SettingsHeading("RAM Saver & performance")
      SettingSwitch("Ultra-Low-RAM image mode","Limit image dimensions to 512 px instead of 1024 px",ultraLowRam,{ultraLowRam=it;saveSettings()})
@@ -941,17 +1705,103 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
       }
      }
     }
-   LanternScreen.PROMPTS->{Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){SettingSwitch("Append /no_think to prompts","Disable chain-of-thought reasoning on supported Qwen models",noThinkMode,{noThinkMode=it;saveSettings()});SettingsHeading("Select a prompt");prompts.forEachIndexed{index,preset->RadioButtonRow(preset.title,selectedPrompt==index.toString()){selectedPrompt=index.toString();promptTitle=preset.title;promptDraft=preset.text;promptImported=preset.isImported;systemPrompt=preset.text;prefs.edit().putString("system_prompt",systemPrompt).putString("selected_prompt",selectedPrompt).apply()}};Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Button(onClick={promptTitle="";promptDraft="";promptImported=false},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Create a new system prompt"}){Text("New Prompt")};OutlinedButton(onClick={a.importPrompt.launch(arrayOf("text/plain"))},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Import prompt from text file"}){Text("Import Prompt")}};if(promptImported){Text("Imported prompt (read-only)",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary);OutlinedButton(onClick={val baseTitle=promptTitle.ifBlank{"Imported prompt"};promptTitle="$baseTitle (Copy)";promptImported=false;announce("Editable copy created")},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).semantics{contentDescription="Make editable copy of imported prompt"}){Text("Make Editable Copy")}};OutlinedTextField(promptTitle,{if(!promptImported)promptTitle=it},readOnly=promptImported,modifier=Modifier.fillMaxWidth(),label={Text("Prompt name")},singleLine=true);OutlinedTextField(promptDraft,{if(!promptImported)promptDraft=it},readOnly=promptImported,modifier=Modifier.fillMaxWidth().semantics{if(promptImported)stateDescription="Imported prompt, read-only"},label={Text("System prompt")},minLines=6);if(!promptImported){Button(onClick={if(promptTitle.isBlank()||promptDraft.isBlank())announce("Enter a prompt name and prompt text")else{val next=prompts.toMutableList();val index=next.indexOfFirst{it.title==promptTitle};val entry=PromptPreset(promptTitle.trim(),promptDraft,false);if(index>=0)next[index]=entry else next.add(entry);prompts=next;savePromptPresets(prefs,next);systemPrompt=entry.text;selectedPrompt=next.indexOf(entry).toString();saveSettings();announce("Prompt saved and selected")}},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Save and select this prompt"}){Text("Save Prompt")}};Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedButton(onClick={if(prompts.size<=1)announce("Keep at least one prompt preset")else{val next=prompts.filterNot{it.title==promptTitle};prompts=next;if(selectedPrompt.toIntOrNull() !in next.indices){selectedPrompt="0";systemPrompt=next.first().text;promptTitle=next.first().title;promptDraft=next.first().text;promptImported=next.first().isImported;saveSettings()};savePromptPresets(prefs,next);announce("Prompt deleted")}},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Delete current prompt"}){Text("Delete Prompt")};OutlinedButton(onClick={if(promptDraft.isBlank())announce("Select or enter a prompt first")else{a.transferText=promptDraft;a.exportPrompt.launch((promptTitle.ifBlank{"lantern-prompt"}.replace(Regex("[^A-Za-z0-9_-]"),"_"))+".txt")}},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Export prompt as text file"}){Text("Export Prompt")}}}}
-   LanternScreen.BACKUP->{Column(Modifier.fillMaxSize().padding(padding).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){Text("Export server, speech, camera, accessibility, prompt presets, RAM Saver, and assistant preferences to a portable JSON file.");SettingSwitch("Include Chat History (text only)","Include saved conversations without images in the backup file",includeChatHistoryBackup,{includeChatHistoryBackup=it;a.includeHistoryInBackup=it});Button(onClick={a.includeHistoryInBackup=includeChatHistoryBackup;a.exportBackup.launch("lantern-settings.json")},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Export all Lantern settings as JSON"}){Text("Export All Settings")};OutlinedButton(onClick={a.importBackup.launch(arrayOf("application/json","text/json"))},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Import and restore Lantern settings from JSON"}){Text("Import / Restore Settings")}}}
+   LanternScreen.PROMPTS->{Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){SettingSwitch("Append /no_think to prompts","Disable chain-of-thought reasoning on supported Qwen models",noThinkMode,{noThinkMode=it;saveSettings()});SettingsHeading("Select a prompt");prompts.forEach{preset->RadioButtonRow(preset.title,selectedPrompt==preset.id){selectedPrompt=preset.id;editingPromptId=preset.id;promptTitle=preset.title;promptDraft=preset.text;promptImported=preset.isImported;systemPrompt=preset.text;prefs.edit().putString("system_prompt",systemPrompt).putString("selected_prompt",selectedPrompt).apply()}};Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Button(onClick={editingPromptId=null;promptTitle="";promptDraft="";promptImported=false},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Create a new system prompt"}){Text("New Prompt")};OutlinedButton(onClick={a.importPrompt.launch(arrayOf("text/plain"))},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Import prompt from text file"}){Text("Import Prompt")}};if(promptImported){Text("Imported prompt (read-only)",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary);OutlinedButton(onClick={val baseTitle=promptTitle.ifBlank{"Imported prompt"};promptTitle="$baseTitle (Copy)";editingPromptId=null;promptImported=false;announce("Editable copy created")},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).semantics{contentDescription="Make editable copy of imported prompt"}){Text("Make Editable Copy")}};OutlinedTextField(promptTitle,{if(!promptImported)promptTitle=it},readOnly=promptImported,modifier=Modifier.fillMaxWidth(),label={Text("Prompt name")},singleLine=true);OutlinedTextField(promptDraft,{if(!promptImported)promptDraft=it},readOnly=promptImported,modifier=Modifier.fillMaxWidth().semantics{if(promptImported)stateDescription="Imported prompt, read-only"},label={Text("System prompt")},minLines=6);if(!promptImported){Button(onClick={if(promptTitle.isBlank()||promptDraft.isBlank())announce("Enter a prompt name and prompt text")else{val next=prompts.toMutableList();val index=editingPromptId?.let{id->next.indexOfFirst{it.id==id}}?:-1;val entry=PromptPreset(editingPromptId?:UUID.randomUUID().toString(),promptTitle.trim(),promptDraft,false);if(index>=0)next[index]=entry else next.add(entry);prompts=next;editingPromptId=entry.id;savePromptPresets(prefs,next);systemPrompt=entry.text;selectedPrompt=entry.id;saveSettings();announce("Prompt saved and selected")}},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Save and select this prompt"}){Text("Save Prompt")}};Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedButton(onClick={if(editingPromptId==null)announce("Select a prompt to delete")else if(prompts.size<=1)announce("Keep at least one prompt preset")else{val deleteId=editingPromptId!!;val next=prompts.filterNot{it.id==deleteId};if(next.size==prompts.size)announce("Select a prompt to delete")else{prompts=next;if(selectedPrompt==deleteId){val replacement=next.first();selectedPrompt=replacement.id;systemPrompt=replacement.text;promptTitle=replacement.title;promptDraft=replacement.text;promptImported=replacement.isImported;editingPromptId=replacement.id;saveSettings()}else{editingPromptId=selectedPrompt;next.firstOrNull{it.id==selectedPrompt}?.let{promptTitle=it.title;promptDraft=it.text;promptImported=it.isImported}};savePromptPresets(prefs,next);announce("Prompt deleted")}}},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Delete current prompt"}){Text("Delete Prompt")};OutlinedButton(onClick={if(promptDraft.isBlank())announce("Select or enter a prompt first")else{a.transferText=promptDraft;a.exportPrompt.launch((promptTitle.ifBlank{"lantern-prompt"}.replace(Regex("[^A-Za-z0-9_-]"),"_"))+".txt")}},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Export prompt as text file"}){Text("Export Prompt")}}}}
+   LanternScreen.BACKUP->{Column(Modifier.fillMaxSize().padding(padding).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){Text("Export server, speech, camera, accessibility, prompt presets, RAM Saver, and assistant preferences to a portable JSON file.");SettingSwitch("Include Chat History (text only)","Include saved conversations as text; image and audio payloads are omitted",includeChatHistoryBackup,{includeChatHistoryBackup=it;a.includeHistoryInBackup=it});Button(onClick={a.includeHistoryInBackup=includeChatHistoryBackup;a.exportBackup.launch("lantern-settings.json")},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Export all Lantern settings as JSON"}){Text("Export All Settings")};OutlinedButton(onClick={a.importBackup.launch(arrayOf("application/json","text/json"))},enabled=!busy,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Import and restore Lantern settings from JSON"}){Text("Import / Restore Settings")}}}
  }
 }
 if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null},title={Text("Permission or service needed")},text={Text(permissionIssue!!)},confirmButton={TextButton(onClick={permissionIssue=null;a.openAppSettings()}){Text("Open App Settings")}},dismissButton={TextButton(onClick={permissionIssue=null}){Text("Close")}})
+}
+
+@Composable private fun KoboldCppSettingsScreen(
+ padding:PaddingValues,
+ serverUrl:String,
+ model:String,
+ version:String,
+ onRefresh:()->Unit
+){
+ Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+  SettingsHeading("KoboldCpp connection settings")
+  Text("Server address: $serverUrl")
+  Text("KoboldCpp version: ${version.ifBlank{"Not reported"}}")
+  Text("Loaded model: ${model.ifBlank{"No model reported"}}")
+  Text("Chat transport: OpenAI-compatible /v1/chat/completions")
+  Text("KoboldCpp also provides a native KoboldAI API for sampler controls, token counting and generation management. Lantern will keep those controls separate from the OpenAI-compatible connection rather than mixing the two APIs.")
+  OutlinedButton(onClick=onRefresh,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){Text("Refresh server details")}
+ }
+}
+
+@Composable private fun LmStudioSettingsScreen(
+ padding:PaddingValues,
+ models:List<ModelOption>,
+ selectedModel:String,
+ contextLength:String,
+ status:String,
+ busy:Boolean,
+ onModelSelected:(String)->Unit,
+ onContextLengthChange:(String)->Unit,
+ onLoad:()->Unit,
+ onRefresh:()->Unit
+){
+ Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+  SettingsHeading("LM Studio model settings")
+  Text("Choose an installed language model")
+  if(models.isEmpty())Text("No LM Studio language models were returned by the native API.")
+  models.forEach{item->
+   Row(Modifier.fillMaxWidth().heightIn(min=52.dp).clickable{onModelSelected(item.id)}.semantics{contentDescription="${item.displayName?:item.id}, ${item.id}, ${item.availabilityLabel?:if(item.isDownloaded)"Loaded and ready" else "Installed, not loaded"}";stateDescription=if(item.id==selectedModel)"Selected" else "Not selected"},verticalAlignment=Alignment.CenterVertically){
+    RadioButton(selected=item.id==selectedModel,onClick={onModelSelected(item.id)})
+    Column(Modifier.weight(1f).padding(start=8.dp)){
+     Text(item.displayName?:item.id)
+     if(item.displayName!=null&&item.displayName!=item.id)Text(item.id,style=MaterialTheme.typography.bodySmall)
+     Text(item.availabilityLabel?:if(item.isDownloaded)"Loaded / Ready" else "Installed, not loaded",style=MaterialTheme.typography.labelSmall)
+    }
+   }
+  }
+  OutlinedTextField(
+   value=contextLength,
+   onValueChange={value->if(value.all{it.isDigit()})onContextLengthChange(value)},
+   label={Text("Context length in tokens")},
+   placeholder={Text("Blank = automatic")},
+   singleLine=true,
+   modifier=Modifier.fillMaxWidth().semantics{contentDescription="Context length in tokens. Leave blank for automatic."}
+  )
+  Text("Loading a model here uses LM Studio's native model-management API. It may take time and use substantial memory.")
+  Button(onClick=onLoad,enabled=!busy&&selectedModel.isNotBlank(),modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){Text(if(busy)"Loading model…" else "Load selected model")}
+  OutlinedButton(onClick=onRefresh,enabled=!busy,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){Text("Refresh model list")}
+  if(status.isNotBlank())Text(status,Modifier.semantics{liveRegion=LiveRegionMode.Polite})
+ }
+}
+
+@Composable private fun OllamaSettingsScreen(
+ padding:PaddingValues,
+ contextWindow:String,
+ keepAlive:String,
+ ramInfo:String,
+ ramBusy:Boolean,
+ onContextWindowChange:(String)->Unit,
+ onKeepAliveChange:(String)->Unit,
+ onCheckRam:()->Unit
+){
+ Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+  SettingsHeading("Ollama model memory")
+  Text("Context window")
+  listOf("Auto","8192","16384","32768","65536").forEach{value->RadioButtonRow(value,contextWindow==value){onContextWindowChange(value)}}
+  Text("Keep model loaded")
+  listOf("5m","30m","2h","Always").forEach{value->RadioButtonRow(value,keepAlive==value){onKeepAliveChange(value)}}
+  Button(onClick=onCheckRam,enabled=!ramBusy,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Check loaded Ollama model RAM and VRAM usage"}){Text(if(ramBusy)"Checking…" else "Check Loaded Model RAM")}
+  if(ramInfo.isNotBlank())Text(ramInfo,Modifier.semantics{liveRegion=LiveRegionMode.Polite})
+ }
 }
 
 @Composable private fun SettingsHeading(text:String){Text(text,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold,modifier=Modifier.padding(top=12.dp).semantics{contentDescription=text})}
 @Composable private fun SettingsLink(title:String,description:String,onClick:()->Unit){OutlinedButton(onClick=onClick,modifier=Modifier.fillMaxWidth().heightIn(min=64.dp).semantics{contentDescription="$title. $description"}){Column(Modifier.fillMaxWidth()){Text(title,style=MaterialTheme.typography.titleMedium);Text(description,style=MaterialTheme.typography.bodySmall)}}}
 @Composable private fun SettingSwitch(title:String,description:String,checked:Boolean,onChecked:(Boolean)->Unit){Row(Modifier.fillMaxWidth().heightIn(min=64.dp).padding(vertical=6.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(title,style=MaterialTheme.typography.bodyLarge);Text(description,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)};Switch(checked,onCheckedChange=onChecked,modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="$title. $description";stateDescription=if(checked)"On" else "Off"})}}
 @Composable private fun RadioButtonRow(label:String,selected:Boolean,onClick:()->Unit){Row(Modifier.fillMaxWidth().heightIn(min=52.dp).clickable(onClick=onClick).semantics{contentDescription=label;stateDescription=if(selected)"Selected" else "Not selected"},verticalAlignment=Alignment.CenterVertically){RadioButton(selected,onClick);Text(label)}}
+@Composable private fun StoredImagePreview(reference:StoredAttachmentReference,index:Int,a:MainActivity,modifier:Modifier){
+ val bitmap by produceState<Bitmap?>(initialValue=null,reference){
+  value=withContext(Dispatchers.IO){runCatching{val bytes=a.readAttachmentBytes(reference);BitmapFactory.decodeByteArray(bytes,0,bytes.size)}.getOrNull()}
+ }
+ bitmap?.let{Image(it.asImageBitmap(),"Attached photo $index",modifier)}
+}
 @Composable private fun ChatScreenContent(turns:List<Turn>,input:String,onInput:(String)->Unit,images:List<String>,imageBatchCount:Int,onImages:(List<String>)->Unit,attachedAudio:String?,attachedAudioSecs:Int,onRemoveAudio:()->Unit,recordingAudio:Boolean,connectionBanner:String,onReconnectNow:()->Unit,busy:Boolean,status:String,liveSpeed:String,showSpeed:Boolean,showOcr:Boolean,speakStatsEnabled:Boolean,stripThinkFromTts:Boolean,quickChat:Boolean,error:String?,speaking:Boolean,serverName:String,selectedModel:String,onChangeModel:()->Unit,a:MainActivity,onSend:()->Unit,onRegenerate:(Int)->Unit,onModify:(Int,String)->Unit,padding:PaddingValues){
  val ctx=LocalContext.current;var attachMenu by remember{mutableStateOf(false)};var modifyIndex by remember{mutableIntStateOf(-1)}
  val modelLabel=selectedModel.ifBlank{"No model selected"}
@@ -977,7 +1827,7 @@ if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null},tit
     }
    }
   }
- },bottomBar={Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal=10.dp,vertical=6.dp)){if(imageBatchCount>0)Text("Preparing $imageBatchCount photos…",Modifier.fillMaxWidth().semantics{contentDescription="Preparing $imageBatchCount photos";liveRegion=LiveRegionMode.Polite}.padding(8.dp));if(recordingAudio)Button(onClick={a.stopWavRecording()},colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.error),modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).padding(bottom=6.dp).semantics{contentDescription="Stop audio recording"}){Text("Stop Recording")};if(attachedAudio!=null)Row(Modifier.fillMaxWidth().padding(bottom=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Text("Audio clip (${attachedAudioSecs}s WAV)",Modifier.semantics{contentDescription="Audio clip attached, $attachedAudioSecs seconds"},style=MaterialTheme.typography.bodyMedium);TextButton(onClick=onRemoveAudio,modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Remove attached audio clip"}){Text("Remove audio")}};if(images.isNotEmpty())Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){Text("${images.size} attached",Modifier.semantics{contentDescription="${images.size} photos attached"});images.forEachIndexed{index,photo->val bytes=runCatching{Base64.decode(photo,Base64.DEFAULT)}.getOrNull();val preview=remember(photo){bytes?.let{b->BitmapFactory.decodeByteArray(b,0,b.size)}};if(preview!=null)Image(preview.asImageBitmap(),"Attached photo ${index+1}",Modifier.size(64.dp).padding(4.dp).clip(RoundedCornerShape(8.dp)))};TextButton(onClick={onImages(emptyList());a.quickPrompt=null},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Remove all attached photos"}){Text("Remove all")}};Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)),verticalAlignment=Alignment.CenterVertically){Box{IconButton(onClick={attachMenu=true},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Add attachment"}){Icon(Icons.Default.Add,"Add attachment")};DropdownMenu(attachMenu,{attachMenu=false}){DropdownMenuItem(text={Text("Take Photo")},onClick={attachMenu=false;a.requestCamera(quick=false,maxPhotos=(4-images.size).coerceAtLeast(1))});DropdownMenuItem(text={Text("Choose from Gallery")},onClick={attachMenu=false;a.gallery.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))});DropdownMenuItem(text={Text("Attach Text or Markdown")},onClick={attachMenu=false;a.textFile.launch(arrayOf("text/plain","text/markdown","text/x-markdown","application/octet-stream"))});DropdownMenuItem(text={Text(if(recordingAudio)"Stop Recording" else "Record Audio")},onClick={attachMenu=false;a.requestAudioRecording()})}};IconButton(onClick={a.requestCamera("Describe what is shown in this image clearly and concisely, including any visible text, labels, or important details.",true)},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Describe photo"}){Icon(Icons.Default.CameraAlt,"Describe photo")};if(showOcr)IconButton(onClick={a.requestCamera("Read all visible text in this image verbatim, in logical reading order, without extra commentary.",true)},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Read Text OCR: capture visible text"}){Icon(Icons.Default.TextFields,"Read Text")};BasicTextField(input,{a.cancelHandsFreePending();if(speaking)a.stopSpeak();onInput(it)},Modifier.weight(1f).heightIn(min=48.dp).padding(8.dp).semantics{contentDescription="Message input"},decorationBox={inner->Box(contentAlignment=Alignment.CenterStart){if(input.isEmpty())Text("Message",color=Color.Gray);inner()}});IconButton(onClick={a.cancelHandsFreePending();if(speaking)a.stopSpeak();a.requestVoice{heard->if(quickChat){onInput(if(input.isBlank())heard else "$input $heard");a.lifecycleScope.launch{delay(80);onSend()}}else onInput(if(input.isBlank())heard else "$input $heard")}},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Voice input"}){Icon(Icons.Default.Mic,"Voice input")};IconButton(onClick=onSend,modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription=when{busy->"Stop generation";recordingAudio->"Stop recording";imageBatchCount>0->"Preparing photos";else->"Send message"}}){Icon(if(busy||recordingAudio)Icons.Default.Stop else Icons.Default.Send,if(busy||recordingAudio)"Stop" else "Send")}}}},content={contentPadding->LazyColumn(Modifier.fillMaxSize().padding(contentPadding).padding(horizontal=14.dp),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(vertical=14.dp)){if(turns.isEmpty())item{Text("Chat with a local model through Lantern.",Modifier.padding(16.dp))};if(busy)item{Column(Modifier.fillMaxWidth().padding(8.dp)){Text(status,Modifier.semantics{contentDescription=status},style=MaterialTheme.typography.titleMedium);if(showSpeed&&liveSpeed.isNotBlank())Text(liveSpeed)}};if(error!=null)item{Card(Modifier.fillMaxWidth().semantics{contentDescription="Request error. $error"},colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.errorContainer)){Text(error,Modifier.padding(16.dp),color=MaterialTheme.colorScheme.onErrorContainer)}};itemsIndexed(turns){index,turn->Column(Modifier.fillMaxWidth()){Surface(color=MaterialTheme.colorScheme.secondaryContainer,shape=RoundedCornerShape(20.dp),modifier=Modifier.align(Alignment.End).widthIn(max=340.dp)){Column(Modifier.padding(14.dp)){turn.images.ifEmpty{turn.image?.let(::listOf).orEmpty()}.forEachIndexed{photoIndex,photo->val bytes=runCatching{Base64.decode(photo,Base64.DEFAULT)}.getOrNull();val bitmap=remember(photo){bytes?.let{b->BitmapFactory.decodeByteArray(b,0,b.size)}};if(bitmap!=null)Image(bitmap.asImageBitmap(),"Attached photo ${photoIndex+1}",Modifier.sizeIn(maxWidth=220.dp,maxHeight=180.dp).clip(RoundedCornerShape(12.dp)))};Text(turn.user)}};Surface(color=MaterialTheme.colorScheme.surfaceVariant,shape=RoundedCornerShape(18.dp),modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp)){val parsed=parseThink(turn.answer);var thinkExpanded by remember(index,turn.answer.length){mutableStateOf(false)};if(parsed.thinkText.isNotBlank()){TextButton(onClick={thinkExpanded=!thinkExpanded},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription=if(thinkExpanded)"Hide thinking process" else "Show thinking process";stateDescription=if(thinkExpanded)"Expanded" else "Collapsed"}){Text(if(thinkExpanded)"Hide thinking" else "Show thinking")};if(thinkExpanded){Text(parsed.thinkText,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(bottom=8.dp))}};Text(parsed.visibleText.ifBlank{if(busy&&index==turns.lastIndex)status else ""});if(turn.answer.isNotBlank()&&showSpeed&&(!busy||index!=turns.lastIndex))Text("${turn.tokenCount} estimated tokens • ${"%.1f".format(turn.speedTps)} t/s",Modifier.semantics{contentDescription="Approximately ${turn.tokenCount} tokens at ${"%.1f".format(turn.speedTps)} tokens per second"},style=MaterialTheme.typography.labelSmall);if(turn.answer.isNotBlank()&&!busy)Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){TextButton(onClick={if(speaking)a.stopSpeak()else a.speak(spokenReply(turn,speakStatsEnabled,stripThinkFromTts))},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription=if(speaking)"Stop speaking" else "Listen to reply"}){Icon(if(speaking)Icons.Default.Stop else Icons.Default.VolumeUp,null);Text(if(speaking)"Stop" else "Listen")};TextButton(onClick={val cm=ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;cm.setPrimaryClip(ClipData.newPlainText("Lantern response",turn.answer));a.announce("Response copied")},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Copy response"}){Icon(Icons.Default.ContentCopy,null);Text("Copy")};TextButton(onClick={runCatching{ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,turn.answer),"Share Lantern response"))}.onFailure{a.announce("Unable to share response")}},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Share response"}){Icon(Icons.Default.Share,null);Text("Share")};TextButton(onClick={onRegenerate(index)},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Regenerate response"}){Icon(Icons.Default.Refresh,null);Text("Regenerate")};Box{TextButton(onClick={modifyIndex=index},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Modify response length"}){Text("Length")};DropdownMenu(expanded=modifyIndex==index,onDismissRequest={modifyIndex=-1}){DropdownMenuItem(text={Text("Shorter")},onClick={modifyIndex=-1;onModify(index,"Rewrite your previous answer more concisely while preserving the important details.")});DropdownMenuItem(text={Text("Longer")},onClick={modifyIndex=-1;onModify(index,"Rewrite your previous answer with more detail and explanation.")})}}}}}}}}})
+ },bottomBar={Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal=10.dp,vertical=6.dp)){if(imageBatchCount>0)Text("Preparing $imageBatchCount photos…",Modifier.fillMaxWidth().semantics{contentDescription="Preparing $imageBatchCount photos";liveRegion=LiveRegionMode.Polite}.padding(8.dp));if(recordingAudio)Button(onClick={a.stopWavRecording()},colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.error),modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).padding(bottom=6.dp).semantics{contentDescription="Stop audio recording"}){Text("Stop Recording")};if(attachedAudio!=null)Row(Modifier.fillMaxWidth().padding(bottom=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Text("Audio clip (${attachedAudioSecs}s WAV)",Modifier.semantics{contentDescription="Audio clip attached, $attachedAudioSecs seconds"},style=MaterialTheme.typography.bodyMedium);TextButton(onClick=onRemoveAudio,modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Remove attached audio clip"}){Text("Remove audio")}};if(images.isNotEmpty())Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){Text("${images.size} attached",Modifier.semantics{contentDescription="${images.size} photos attached"});images.forEachIndexed{index,photo->val preview=remember(photo){runCatching{Base64.decode(photo,Base64.DEFAULT)}.getOrNull()?.let{bytes->BitmapFactory.decodeByteArray(bytes,0,bytes.size)}};if(preview!=null)Image(preview.asImageBitmap(),"Attached photo ${index+1}",Modifier.size(64.dp).padding(4.dp).clip(RoundedCornerShape(8.dp)))};TextButton(onClick={onImages(emptyList());a.quickPrompt=null},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Remove all attached photos"}){Text("Remove all")}};Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)),verticalAlignment=Alignment.CenterVertically){Box{IconButton(onClick={attachMenu=true},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Add attachment"}){Icon(Icons.Default.Add,"Add attachment")};DropdownMenu(attachMenu,{attachMenu=false}){DropdownMenuItem(text={Text("Take Photo")},onClick={attachMenu=false;a.requestCamera(quick=false,maxPhotos=(4-images.size).coerceAtLeast(1))});DropdownMenuItem(text={Text("Choose from Gallery")},onClick={attachMenu=false;a.gallery.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))});DropdownMenuItem(text={Text("Attach Text or Markdown")},onClick={attachMenu=false;a.textFile.launch(arrayOf("text/plain","text/markdown","text/x-markdown","application/octet-stream"))});DropdownMenuItem(text={Text(if(recordingAudio)"Stop Recording" else "Record Audio")},onClick={attachMenu=false;a.requestAudioRecording()})}};IconButton(onClick={a.requestCamera("Describe what is shown in this image clearly and concisely, including any visible text, labels, or important details.",true)},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Describe photo"}){Icon(Icons.Default.CameraAlt,"Describe photo")};if(showOcr)IconButton(onClick={a.requestCamera("Read all visible text in this image verbatim, in logical reading order, without extra commentary.",true)},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Read Text OCR: capture visible text"}){Icon(Icons.Default.TextFields,"Read Text")};BasicTextField(input,{a.cancelHandsFreePending();if(speaking)a.stopSpeak();onInput(it)},Modifier.weight(1f).heightIn(min=48.dp).padding(8.dp).semantics{contentDescription="Message input"},decorationBox={inner->Box(contentAlignment=Alignment.CenterStart){if(input.isEmpty())Text("Message",color=Color.Gray);inner()}});IconButton(onClick={a.cancelHandsFreePending();if(speaking)a.stopSpeak();a.requestVoice{heard->if(quickChat){onInput(if(input.isBlank())heard else "$input $heard");a.lifecycleScope.launch{delay(80);onSend()}}else onInput(if(input.isBlank())heard else "$input $heard")}},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Voice input"}){Icon(Icons.Default.Mic,"Voice input")};IconButton(onClick=onSend,modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription=when{busy->"Stop generation";recordingAudio->"Stop recording";imageBatchCount>0->"Preparing photos";else->"Send message"}}){Icon(if(busy||recordingAudio)Icons.Default.Stop else Icons.Default.Send,if(busy||recordingAudio)"Stop" else "Send")}}}},content={contentPadding->LazyColumn(Modifier.fillMaxSize().padding(contentPadding).padding(horizontal=14.dp),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(vertical=14.dp)){if(turns.isEmpty())item{Text("Chat with a local model through Lantern.",Modifier.padding(16.dp))};if(busy)item{Column(Modifier.fillMaxWidth().padding(8.dp)){Text(status,Modifier.semantics{contentDescription=status},style=MaterialTheme.typography.titleMedium);if(showSpeed&&liveSpeed.isNotBlank())Text(liveSpeed)}};if(error!=null)item{Card(Modifier.fillMaxWidth().semantics{contentDescription="Request error. $error"},colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.errorContainer)){Text(error,Modifier.padding(16.dp),color=MaterialTheme.colorScheme.onErrorContainer)}};itemsIndexed(turns){index,turn->Column(Modifier.fillMaxWidth()){Surface(color=MaterialTheme.colorScheme.secondaryContainer,shape=RoundedCornerShape(20.dp),modifier=Modifier.align(Alignment.End).widthIn(max=340.dp)){Column(Modifier.padding(14.dp)){turn.images.ifEmpty{turn.image?.let(::listOf).orEmpty()}.forEachIndexed{photoIndex,photo->val bitmap=remember(photo){runCatching{Base64.decode(photo,Base64.DEFAULT)}.getOrNull()?.let{bytes->BitmapFactory.decodeByteArray(bytes,0,bytes.size)}};if(bitmap!=null)Image(bitmap.asImageBitmap(),"Attached photo ${photoIndex+1}",Modifier.sizeIn(maxWidth=220.dp,maxHeight=180.dp).clip(RoundedCornerShape(12.dp)))};turn.imageReferences.forEachIndexed{photoIndex,reference->StoredImagePreview(reference,turn.images.size+photoIndex+1,a,Modifier.sizeIn(maxWidth=220.dp,maxHeight=180.dp).clip(RoundedCornerShape(12.dp)))};Text(turn.user)}};Surface(color=MaterialTheme.colorScheme.surfaceVariant,shape=RoundedCornerShape(18.dp),modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp)){val parsed=parseThink(turn.answer);var thinkExpanded by remember(index,turn.answer.length){mutableStateOf(false)};if(parsed.thinkText.isNotBlank()){TextButton(onClick={thinkExpanded=!thinkExpanded},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription=if(thinkExpanded)"Hide thinking process" else "Show thinking process";stateDescription=if(thinkExpanded)"Expanded" else "Collapsed"}){Text(if(thinkExpanded)"Hide thinking" else "Show thinking")};if(thinkExpanded){Text(parsed.thinkText,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(bottom=8.dp))}};Text(parsed.visibleText.ifBlank{if(busy&&index==turns.lastIndex)status else ""});if(turn.answer.isNotBlank()&&showSpeed&&(!busy||index!=turns.lastIndex))Text("${turn.tokenCount} estimated tokens • ${"%.1f".format(turn.speedTps)} t/s",Modifier.semantics{contentDescription="Approximately ${turn.tokenCount} tokens at ${"%.1f".format(turn.speedTps)} tokens per second"},style=MaterialTheme.typography.labelSmall);if(turn.answer.isNotBlank()&&!busy)Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){TextButton(onClick={if(speaking)a.stopSpeak()else a.speak(spokenReply(turn,speakStatsEnabled,stripThinkFromTts))},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription=if(speaking)"Stop speaking" else "Listen to reply"}){Icon(if(speaking)Icons.Default.Stop else Icons.Default.VolumeUp,null);Text(if(speaking)"Stop" else "Listen")};TextButton(onClick={val cm=ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;cm.setPrimaryClip(ClipData.newPlainText("Lantern response",turn.answer));a.announce("Response copied")},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Copy response"}){Icon(Icons.Default.ContentCopy,null);Text("Copy")};TextButton(onClick={runCatching{ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,turn.answer),"Share Lantern response"))}.onFailure{a.announce("Unable to share response")}},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Share response"}){Icon(Icons.Default.Share,null);Text("Share")};TextButton(onClick={onRegenerate(index)},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Regenerate response"}){Icon(Icons.Default.Refresh,null);Text("Regenerate")};Box{TextButton(onClick={modifyIndex=index},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Modify response length"}){Text("Length")};DropdownMenu(expanded=modifyIndex==index,onDismissRequest={modifyIndex=-1}){DropdownMenuItem(text={Text("Shorter")},onClick={modifyIndex=-1;onModify(index,"Rewrite your previous answer more concisely while preserving the important details.")});DropdownMenuItem(text={Text("Longer")},onClick={modifyIndex=-1;onModify(index,"Rewrite your previous answer with more detail and explanation.")})}}}}}}}}})
 }
 
 private fun historyArray(value:Any?):JSONArray=when(value){is JSONArray->value;is JSONObject->value.optJSONArray("turns")?:JSONArray();else->JSONArray()}
@@ -992,33 +1842,126 @@ private fun isWifiCurrentlyConnected(context:Context):Boolean{
  val caps=cm.getNetworkCapabilities(net)?:return false
  return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
 }
-private suspend fun checkServerLiveness(base:String,key:String):Boolean=withContext(Dispatchers.IO){
- if(base.isBlank())return@withContext false
- val ollama=runCatching{URL(base).port==11434}.getOrDefault(false)
- val endpoint=base.trimEnd('/')+if(ollama)"/api/tags" else "/v1/models"
+private suspend fun checkServerLiveness(base:String,key:String,apiProtocol:String,serverType:String=""):Boolean=withContext(Dispatchers.IO){
+ if(base.isBlank()||apiProtocol.isBlank())return@withContext false
+ val path=when{
+  serverType=="lm_studio"->"/api/v1/models"
+  serverType=="koboldcpp"->"/api/extra/version"
+  apiProtocol=="ollama"->"/api/tags"
+  else->"/v1/models"
+ }
  var c:HttpURLConnection?=null
  try{
-  c=URL(endpoint).openConnection() as HttpURLConnection
+  c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection
   c.connectTimeout=3000;c.readTimeout=3000
   if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
-  c.responseCode in 200..299
- }catch(_:Exception){
+  val code=c.responseCode
+  Log.d("LanternNetwork","liveness type=${serverType.ifBlank{"unknown"}} endpoint=$path http=$code")
+  code in 200..299
+ }catch(e:Exception){
+  Log.w("LanternNetwork","liveness failed type=${serverType.ifBlank{"unknown"}} endpoint=$path: ${e.message}")
   false
  }finally{
   runCatching{c?.disconnect()}
  }
 }
-private suspend fun discoverSinglePort(context:Context,port:Int):List<Server> = withContext(Dispatchers.IO){
+private suspend fun discoverSinglePort(context:Context,port:Int,checkLmStudio:Boolean=false):List<Server> = withContext(Dispatchers.IO){
  val wifi=context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
  val ip=runCatching{wifi.connectionInfo.ipAddress}.getOrDefault(0)
  if(ip==0)return@withContext emptyList()
  val prefix="${ip and 255}.${ip shr 8 and 255}.${ip shr 16 and 255}."
- val path=if(port==11434)"/api/tags" else "/v1/models"
- val semaphore=Semaphore(48)
- (1..254).map{host->async{semaphore.withPermit{probe("http://$prefix$host:$port",path)}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}
+ val semaphore=Semaphore(16)
+ (1..254).map{host->async{semaphore.withPermit{probe("http://$prefix$host:$port",checkLmStudio=checkLmStudio||port==1234,quickProbe=true)}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}
 }
-private suspend fun discover(context:Context):List<Server> = withContext(Dispatchers.IO){val wifi=context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager;val ip=runCatching{wifi.connectionInfo.ipAddress}.getOrDefault(0);if(ip==0)return@withContext emptyList();val prefix="${ip and 255}.${ip shr 8 and 255}.${ip shr 16 and 255}.";val semaphore=Semaphore(48);val ports=listOf(11434 to "/api/tags",5272 to "/v1/models",5001 to "/v1/models",8080 to "/v1/models",8000 to "/v1/models",5000 to "/v1/models",1234 to "/v1/models");(1..254).flatMap{host->ports.map{(port,path)->async{semaphore.withPermit{probe("http://$prefix$host:$port",path)}}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}}
-private suspend fun probe(base:String,path:String):Server?=withContext(Dispatchers.IO){try{val c=URL(base+path).openConnection() as HttpURLConnection;c.connectTimeout=400;c.readTimeout=400;if(c.responseCode !in 200..299){c.disconnect();return@withContext null};val j=JSONObject(c.inputStream.bufferedReader().readText());val arr=j.optJSONArray("models")?:j.optJSONArray("data")?:JSONArray();val models=(0 until arr.length()).mapNotNull{i->arr.optJSONObject(i)?.let{o->(o.optString("name").takeIf{it.isNotBlank()}?:o.optString("id").takeIf{it.isNotBlank()})?.let{id->ModelOption(id,true)}}};c.disconnect();Server(detectBackendType(base),normalizeServerUrl(base),models)}catch(_:Exception){null}}
+private suspend fun discover(context:Context):List<Server> = withContext(Dispatchers.IO){val wifi=context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager;val ip=runCatching{wifi.connectionInfo.ipAddress}.getOrDefault(0);if(ip==0)return@withContext emptyList();val prefix="${ip and 255}.${ip shr 8 and 255}.${ip shr 16 and 255}.";val semaphore=Semaphore(48);val ports=listOf(11434,5272,5001,8080,8000,5000,1234);(1..254).flatMap{host->ports.map{port->async{semaphore.withPermit{probe("http://$prefix$host:$port",checkLmStudio=port==1234,quickProbe=true)}}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}}
+private suspend fun probe(base:String,key:String="",checkLmStudio:Boolean=true,quickProbe:Boolean=false):Server?=withContext(Dispatchers.IO){
+ val norm=normalizeServerUrl(base)
+ val koboldVersion=readKoboldCppVersion(norm,key,quickProbe)
+ if(koboldVersion!=null){
+  val koboldModels=readModelEndpoint(norm,"/v1/models","data",key,quickProbe)
+  if(koboldModels!=null){
+   Log.i("LanternNetwork","probe success type=koboldcpp endpoint=/api/extra/version version=$koboldVersion models=${koboldModels.first.size}")
+   return@withContext Server("KoboldCpp",norm,koboldModels.first,"openai",koboldModels.second,"koboldcpp",koboldVersion)
+  }
+ }
+ val native=readModelEndpoint(norm,"/api/tags","models",key,quickProbe)
+ if(native!=null){
+  Log.i("LanternNetwork","probe success type=ollama endpoint=/api/tags models=${native.first.size}")
+  return@withContext Server("Ollama API",norm,native.first,"ollama",native.second,"ollama")
+ }
+ val lmStudio=if(checkLmStudio)readLmStudioModels(norm,key,quickProbe)else null
+ if(lmStudio!=null){
+  Log.i("LanternNetwork","probe success type=lm_studio endpoint=/api/v1/models models=${lmStudio.size}")
+  return@withContext Server("LM Studio",norm,lmStudio,"openai",true,"lm_studio")
+ }
+ val openAi=readModelEndpoint(norm,"/v1/models","data",key,quickProbe)?:return@withContext null
+ Log.i("LanternNetwork","probe success type=openai_compatible endpoint=/v1/models models=${openAi.first.size}")
+ Server("OpenAI-compatible API",norm,openAi.first,"openai",openAi.second,"openai_compatible")
+}
+private fun readKoboldCppVersion(base:String,key:String="",quickProbe:Boolean=false):String?{
+ var c:HttpURLConnection?=null
+ return try{
+  c=URL(base.trimEnd('/')+"/api/extra/version").openConnection() as HttpURLConnection
+  c.connectTimeout=if(quickProbe)1000 else 2500;c.readTimeout=if(quickProbe)1500 else 4000
+  if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
+  val code=c.responseCode
+  if(code !in 200..299)return null
+  val payload=JSONObject(c.inputStream.bufferedReader().use{it.readText()})
+  if(payload.optString("result")!="KoboldCpp")return null
+  payload.optString("version").takeIf{it.isNotBlank()}
+ }catch(e:Exception){
+  Log.d("LanternNetwork","KoboldCpp fingerprint unavailable: ${e.message}")
+  null
+ }finally{runCatching{c?.disconnect()}}
+}
+private fun readLmStudioModels(base:String,key:String="",quickProbe:Boolean=false):List<ModelOption>?{
+ var c:HttpURLConnection?=null
+ return try{
+  c=URL(base.trimEnd('/')+"/api/v1/models").openConnection() as HttpURLConnection
+  c.connectTimeout=if(quickProbe)1000 else 2500;c.readTimeout=if(quickProbe)1500 else 4000
+  if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
+  val code=c.responseCode
+  if(code !in 200..299){
+   Log.d("LanternNetwork","LM Studio model discovery HTTP $code")
+   return null
+  }
+  val payload=JSONObject(c.inputStream.bufferedReader().use{it.readText()})
+  val arr=payload.optJSONArray("models")?:return null
+  val result=(0 until arr.length()).mapNotNull{i->
+   val item=arr.optJSONObject(i)?:return@mapNotNull null
+   val type=item.optString("type")
+   if(type!="llm")return@mapNotNull null
+   val id=item.optString("key").takeIf{it.isNotBlank()}?:return@mapNotNull null
+   val display=item.optString("display_name").takeIf{it.isNotBlank()}?:id
+   val loaded=item.optJSONArray("loaded_instances")?.length()?.let{it>0}?:false
+   ModelOption(
+    id=id,
+    isDownloaded=loaded,
+    availabilityLabel=if(loaded)"Loaded / Ready" else "Installed, not loaded",
+    unavailableMessage=if(loaded)null else "This model is installed in LM Studio but is not loaded. Load it in LM Studio on your PC, then refresh Lantern's model list.",
+    displayName=display
+   )
+  }
+  result
+ }catch(e:Exception){
+  Log.d("LanternNetwork","LM Studio model discovery failed: ${e.message}")
+  null
+ }finally{runCatching{c?.disconnect()}}
+}
+private fun readModelEndpoint(base:String,path:String,arrayKey:String,key:String="",quickProbe:Boolean=false):Pair<List<ModelOption>,Boolean>?{
+ var c:HttpURLConnection?=null
+ return try{
+  c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection
+  c.connectTimeout=if(quickProbe)1000 else 2500;c.readTimeout=if(quickProbe)1500 else 4000
+  if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
+  if(c.responseCode !in 200..299)return null
+  val json=JSONObject(c.inputStream.bufferedReader().use{it.readText()})
+  val arr=json.optJSONArray(arrayKey)?:return null
+  val hasMetadata=(0 until arr.length()).any{i->arr.optJSONObject(i)?.let{o->o.has("cached")||o.has("loaded")||o.has("downloaded")||o.has("is_loaded")||o.has("is_downloaded")}==true}
+  val models=(0 until arr.length()).mapNotNull{i->arr.optJSONObject(i)?.let{o->(o.optString("name").takeIf{it.isNotBlank()}?:o.optString("id").takeIf{it.isNotBlank()})?.let{id->val loaded=o.optBoolean("cached",false)||o.optBoolean("loaded",false)||o.optBoolean("downloaded",false)||o.optBoolean("is_loaded",false)||o.optBoolean("is_downloaded",false);ModelOption(id,loaded)}}}
+  models to hasMetadata
+ }catch(_:Exception){null}finally{runCatching{c?.disconnect()}}
+}
 private fun fetchLoadedModelIds(base:String,key:String):Pair<Boolean,Set<String>>{
  val endpoint=base.trimEnd('/')+"/openai/loadedmodels"
  val c=URL(endpoint).openConnection() as HttpURLConnection
@@ -1055,36 +1998,105 @@ private fun fetchLoadedModelIds(base:String,key:String):Pair<Boolean,Set<String>
   c.disconnect()
  }
 }
-private suspend fun fetchModels(base:String,key:String):List<ModelOption> = withContext(Dispatchers.IO){
- val ollama=runCatching{URL(base).port==11434}.getOrDefault(false)
- val endpoint=base.trimEnd('/')+if(ollama)"/api/tags" else "/v1/models"
- val c=URL(endpoint).openConnection() as HttpURLConnection
- try{
-  c.connectTimeout=5000;c.readTimeout=5000
-  if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
-  val code=c.responseCode
-  val payload=(if(code in 200..299)c.inputStream else c.errorStream)?.bufferedReader()?.use{it.readText()}.orEmpty()
-  if(code !in 200..299)throw IllegalStateException("HTTP $code: ${serverMessage(payload)}")
-  val j=JSONObject(payload)
-  val arr=j.optJSONArray(if(ollama)"models" else "data")?:JSONArray()
-  if(ollama){
-   return@withContext (0 until arr.length()).mapNotNull{i->arr.optJSONObject(i)?.let{o->(o.optString("name").takeIf{it.isNotBlank()}?:o.optString("id").takeIf{it.isNotBlank()})?.let{ModelOption(it,true)}}}
+private fun fetchOllamaRuntimeInfo(base:String,key:String):Pair<String,List<String>>{
+ fun get(path:String):JSONObject?{
+  var c:HttpURLConnection?=null
+  return try{
+   c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection
+   c.connectTimeout=1800;c.readTimeout=1800
+   if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
+   if(c.responseCode !in 200..299)return null
+   JSONObject(c.inputStream.bufferedReader().use{it.readText()})
+  }catch(_:Exception){null}finally{runCatching{c?.disconnect()}}
+ }
+ val version=get("/api/version")?.optString("version").orEmpty()
+ val models=get("/api/ps")?.optJSONArray("models")
+ val running=if(models==null)emptyList()else (0 until models.length()).mapNotNull{i->models.optJSONObject(i)?.let{o->o.optString("name").ifBlank{o.optString("model")}.takeIf{it.isNotBlank()}}}
+ return version to running
+}
+private suspend fun fetchModels(base:String,key:String,knownProtocol:String="",knownServerType:String=""):FetchedModels = withContext(Dispatchers.IO){
+ val known=knownProtocol.takeIf{it=="ollama"||it=="openai"}
+ val discovered=when{
+  known==null->probe(base,key)
+  known=="openai"&&(knownServerType.isBlank()||knownServerType=="openai_compatible"||knownServerType=="lm_studio"||knownServerType=="koboldcpp")->{
+   val koboldVersion=readKoboldCppVersion(base,key)
+   val koboldModels=if(koboldVersion!=null)readModelEndpoint(base,"/v1/models","data",key)else null
+   if(koboldVersion!=null&&koboldModels!=null)Server("KoboldCpp",normalizeServerUrl(base),koboldModels.first,"openai",koboldModels.second,"koboldcpp",koboldVersion)
+   else{
+    val lmModels=readLmStudioModels(base,key)
+    if(lmModels!=null)Server("LM Studio",normalizeServerUrl(base),lmModels,"openai",true,"lm_studio")else null
+   }
   }
-  if(arr.length()==0)return@withContext emptyList()
-  val (hasLoadedEndpoint,loadedIds)=fetchLoadedModelIds(base,key)
+  else->null
+ }
+ val protocol=known?:discovered?.apiProtocol?:throw IllegalStateException("Server did not expose a supported Ollama, LM Studio, or OpenAI-compatible API.")
+ val serverType=discovered?.serverType?.takeIf{it=="lm_studio"||it=="koboldcpp"}?:knownServerType.ifBlank{discovered?.serverType?:if(protocol=="ollama")"ollama" else "openai_compatible"}
+ if(serverType=="lm_studio"){
+  val lmModels=discovered?.takeIf{it.serverType=="lm_studio"}?.models
+   ?:readLmStudioModels(base,key)
+   ?:throw IllegalStateException("LM Studio was identified, but its native /api/v1/models endpoint could not be read.")
+  Log.i("LanternNetwork","models loaded type=lm_studio count=${lmModels.size} ready=${lmModels.count{it.isDownloaded}}")
+  return@withContext FetchedModels(lmModels,"openai",serverType="lm_studio")
+ }
+ val endpoint=base.trimEnd('/')+if(protocol=="ollama")"/api/tags" else "/v1/models"
+ val c=if(discovered!=null)null else URL(endpoint).openConnection() as HttpURLConnection
+ try{
+  val payload=if(discovered!=null)"" else {
+   val connection=c!!
+   connection.connectTimeout=5000;connection.readTimeout=5000
+   if(key.isNotBlank())connection.setRequestProperty("Authorization","Bearer $key")
+   val code=connection.responseCode
+   val body=(if(code in 200..299)connection.inputStream else connection.errorStream)?.bufferedReader()?.use{it.readText()}.orEmpty()
+   if(code !in 200..299)throw IllegalStateException("HTTP $code: ${serverMessage(body)}")
+   body
+  }
+  val j=if(discovered==null)JSONObject(payload) else JSONObject()
+  val arr=if(discovered!=null)JSONArray() else j.optJSONArray(if(protocol=="ollama")"models" else "data")?:JSONArray()
+  if(protocol=="ollama"){
+   val found=discovered?.models?: (0 until arr.length()).mapNotNull{i->arr.optJSONObject(i)?.let{o->(o.optString("name").takeIf{it.isNotBlank()}?:o.optString("id").takeIf{it.isNotBlank()})?.let{ModelOption(it,true)}}}
+   val runtime=fetchOllamaRuntimeInfo(base,key)
+   return@withContext FetchedModels(found,protocol,runtime.first,runtime.second,serverType)
+  }
+  if(discovered!=null&&discovered.models.isEmpty())return@withContext FetchedModels(emptyList(),protocol,serverType=serverType)
+  if(arr.length()==0&&discovered==null)return@withContext FetchedModels(emptyList(),protocol,serverType=serverType)
+  val (hasLoadedEndpoint,loadedIds)=if(protocol=="openai"&&serverType!="koboldcpp")fetchLoadedModelIds(base,key) else false to emptySet()
   val objects=(0 until arr.length()).mapNotNull{arr.optJSONObject(it)}
   val hasExplicitCacheMetadata=objects.any{o->o.has("cached")||o.has("loaded")||o.has("downloaded")||o.has("is_loaded")||o.has("is_downloaded")}
-  objects.mapNotNull{o->
+  val fetched=if(discovered!=null)discovered.models.map{item->item.copy(isDownloaded=if(hasLoadedEndpoint)item.id in loadedIds||item.isDownloaded else if(discovered.hasCacheMetadata)item.isDownloaded else true)} else objects.mapNotNull{o->
    val id=o.optString("id").takeIf{it.isNotBlank()}?:o.optString("name").takeIf{it.isNotBlank()}?:return@mapNotNull null
    val itemFlag=o.optBoolean("cached",false)||o.optBoolean("loaded",false)||o.optBoolean("downloaded",false)||o.optBoolean("is_loaded",false)||o.optBoolean("is_downloaded",false)
    val isDownloaded=if(hasLoadedEndpoint)(id in loadedIds||itemFlag) else if(hasExplicitCacheMetadata)itemFlag else true
    ModelOption(id,isDownloaded)
   }
- }finally{c.disconnect()}
+  FetchedModels(fetched,protocol,serverVersion=discovered?.serverVersion?:if(serverType=="koboldcpp")readKoboldCppVersion(base,key).orEmpty()else "",serverType=serverType)
+ }finally{c?.disconnect()}
 }
 private fun serverMessage(body:String):String=runCatching{val j=JSONObject(body);j.optJSONObject("error")?.optString("message")?.takeIf{it.isNotBlank()}?:j.optString("error").takeIf{it.isNotBlank()}?:body}.getOrDefault(body).ifBlank{"No error message returned by server."}
-private suspend fun checkOllamaRam(base:String):String=withContext(Dispatchers.IO){
- require(URL(base).port==11434){"This check is available for Ollama servers on port 11434."}
+private suspend fun loadLmStudioModel(base:String,key:String,model:String,contextLength:String):String=withContext(Dispatchers.IO){
+ require(model.isNotBlank()){"Select a model first."}
+ val context=contextLength.trim().takeIf{it.isNotBlank()}?.toIntOrNull()
+ require(contextLength.isBlank()||context!=null&&context>0){"Context length must be a positive whole number, or left blank for automatic."}
+ val connection=URL(base.trimEnd('/')+"/api/v1/models/load").openConnection() as HttpURLConnection
+ try{
+  connection.requestMethod="POST"
+  connection.connectTimeout=5000;connection.readTimeout=120000
+  connection.doOutput=true
+  connection.setRequestProperty("Content-Type","application/json")
+  if(key.isNotBlank())connection.setRequestProperty("Authorization","Bearer $key")
+  val body=JSONObject().put("model",model).put("echo_load_config",true)
+  if(context!=null)body.put("context_length",context)
+  connection.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))}
+  val code=connection.responseCode
+  val response=(if(code in 200..299)connection.inputStream else connection.errorStream)?.bufferedReader()?.use{it.readText()}.orEmpty()
+  if(code !in 200..299)throw IllegalStateException("HTTP $code: ${serverMessage(response)}")
+  val json=JSONObject(response)
+  if(json.optString("status")!="loaded")throw IllegalStateException("LM Studio did not confirm that the model loaded.")
+  val seconds=json.optDouble("load_time_seconds",-1.0)
+  "Model loaded successfully"+if(seconds>=0)" in ${"%.1f".format(Locale.getDefault(),seconds)} seconds." else "."
+ }finally{connection.disconnect()}
+}
+private suspend fun checkOllamaRam(base:String,apiProtocol:String):String=withContext(Dispatchers.IO){
+ require(apiProtocol=="ollama"){"This check is available for servers exposing the native Ollama API."}
  val c=URL(base.trimEnd('/')+"/api/ps").openConnection() as HttpURLConnection
  try {
   c.connectTimeout=5000;c.readTimeout=5000
@@ -1101,14 +2113,20 @@ private suspend fun checkOllamaRam(base:String):String=withContext(Dispatchers.I
   lines.joinToString("\n")
  } finally { c.disconnect() }
 }
-private suspend fun chat(base:String,model:String,key:String,history:List<Turn>,systemPrompt:String,trimContext:Boolean,noThinkMode:Boolean,singleImageOpenAi:Boolean,ollamaContext:String,ollamaKeepAlive:String,onConnect:(Call)->Unit,onToken:suspend(String)->Unit){
- val context=if(trimContext)history.takeLast(10)else history;val ollama=runCatching{URL(base).port==11434}.getOrDefault(false);val hasAudio=context.any{!it.audio.isNullOrBlank()};val useNativeOllama=ollama&&!hasAudio;val effectiveSystem=if(noThinkMode&&systemPrompt.isNotBlank())"$systemPrompt\n/no_think" else systemPrompt;val messages=JSONArray().put(JSONObject().put("role","system").put("content",effectiveSystem))
+private suspend fun chat(base:String,model:String,key:String,apiProtocol:String,history:List<Turn>,systemPrompt:String,trimContext:Boolean,noThinkMode:Boolean,singleImageOpenAi:Boolean,ollamaContext:String,ollamaKeepAlive:String,resolveAttachment:(StoredAttachmentReference)->String,onConnect:(Call)->Unit,onToken:suspend(String)->Unit){
+ val context=if(trimContext)history.takeLast(10)else history;val ollama=apiProtocol=="ollama";val hasAudio=context.any{!it.audio.isNullOrBlank()||it.audioReference!=null};val useNativeOllama=ollama&&!hasAudio;val effectiveSystem=if(noThinkMode&&systemPrompt.isNotBlank())"$systemPrompt\n/no_think" else systemPrompt;val messages=JSONArray().put(JSONObject().put("role","system").put("content",effectiveSystem))
  var totalSentImages=0
- val lastImageTurnIdx=context.indexOfLast{it.images.isNotEmpty()||!it.image.isNullOrBlank()}
+ val lastImageTurnIdx=context.indexOfLast{it.images.isNotEmpty()||!it.image.isNullOrBlank()||it.imageReferences.isNotEmpty()}
  context.forEachIndexed{idx,turn->
-  val rawAttached=turn.images.ifEmpty{turn.image?.let(::listOf).orEmpty()}
-  val attached=if(!useNativeOllama&&singleImageOpenAi){if(idx==lastImageTurnIdx)rawAttached.takeLast(1) else emptyList()}else rawAttached
+  val inlineAttached=turn.images.ifEmpty{turn.image?.let(::listOf).orEmpty()}
+  val attached=if(!useNativeOllama&&singleImageOpenAi){
+   if(idx==lastImageTurnIdx){
+    if(turn.imageReferences.isNotEmpty())listOf(resolveAttachment(turn.imageReferences.last()))
+    else inlineAttached.takeLast(1)
+   }else emptyList()
+  }else inlineAttached+turn.imageReferences.map(resolveAttachment)
   totalSentImages+=attached.size
+  if(attached.any{it.isEmpty()})throw IllegalStateException("An attached photo was empty and could not be sent.")
   val userText=if(noThinkMode&&idx==context.lastIndex)"${turn.user}\n/no_think" else turn.user
   if(useNativeOllama){
    val msg=JSONObject().put("role","user").put("content",userText)
@@ -1116,13 +2134,14 @@ private suspend fun chat(base:String,model:String,key:String,history:List<Turn>,
    messages.put(msg)
   }else{
    val msg=JSONObject().put("role","user")
-   if(attached.isNotEmpty()||!turn.audio.isNullOrBlank()){
+   val audioPayload=turn.audio?:turn.audioReference?.let(resolveAttachment)
+   if(attached.isNotEmpty()||!audioPayload.isNullOrBlank()){
     val blocks=JSONArray()
-    val textContent=userText.ifBlank{if(!turn.audio.isNullOrBlank())"Listen to this audio clip." else ""}
+    val textContent=userText.ifBlank{if(!audioPayload.isNullOrBlank())"Listen to this audio clip." else ""}
     if(textContent.isNotBlank())blocks.put(JSONObject().put("type","text").put("text",textContent))
     attached.forEach{photo->blocks.put(JSONObject().put("type","image_url").put("image_url",JSONObject().put("url","data:image/jpeg;base64,$photo")))}
-    if(!turn.audio.isNullOrBlank()){
-     blocks.put(JSONObject().put("type","input_audio").put("input_audio",JSONObject().put("data",turn.audio).put("format","wav")))
+    if(!audioPayload.isNullOrBlank()){
+     blocks.put(JSONObject().put("type","input_audio").put("input_audio",JSONObject().put("data",audioPayload).put("format","wav")))
     }
     msg.put("content",blocks)
    }else{
@@ -1132,9 +2151,9 @@ private suspend fun chat(base:String,model:String,key:String,history:List<Turn>,
   }
   if(turn.answer.isNotBlank())messages.put(JSONObject().put("role","assistant").put("content",turn.answer))
  }
- val imageSizes=context.flatMap{turn->turn.images.ifEmpty{turn.image?.let(::listOf).orEmpty()}}.map{it.length};if(imageSizes.any{it==0})throw IllegalStateException("An attached photo was empty and could not be sent.");Log.i("LanternVisionPayload","backend=${if(useNativeOllama)"ollama" else "openai-compatible"} imageCount=$totalSentImages audioIncluded=$hasAudio base64CharLengths=${imageSizes.joinToString(",")}")
- val endpoint=base.trimEnd('/')+if(useNativeOllama)"/api/chat" else "/v1/chat/completions";val body=JSONObject().put("model",model).put("messages",messages).put("stream",true);if(useNativeOllama){if(ollamaContext!="Auto")body.put("options",JSONObject().put("num_ctx",ollamaContext.toInt()));body.put("keep_alive",when(ollamaKeepAlive){"Always"->-1;else->ollamaKeepAlive})};val payload=body.toString();val builder=Request.Builder().url(endpoint).header("Content-Type","application/json");if(key.isNotBlank())builder.header("Authorization","Bearer $key");val request=builder.post(payload.toRequestBody("application/json; charset=utf-8".toMediaType())).build();val call=chatClient.newCall(request);onConnect(call)
- call.execute().use{response->if(!response.isSuccessful){val errBody=response.body?.string().orEmpty();val msg=serverMessage(errBody);if(!useNativeOllama&&totalSentImages>1&&(response.code in listOf(400,413,422)||msg.contains("image",ignoreCase=true)||msg.contains("limit",ignoreCase=true)||msg.contains("max",ignoreCase=true))){throw IllegalStateException("This server rejected having more than one image in a turn. Enable Single-image mode for OpenAI servers in Camera Settings, or attach one photo at a time. ($msg)")};throw IllegalStateException("HTTP ${response.code}: $msg")};val source=response.body?.source()?:throw IllegalStateException("Server returned an empty response.");while(!source.exhausted()){val line=source.readUtf8Line()?:continue;val eventLine=if(useNativeOllama)line else if(line.startsWith("data:"))line.removePrefix("data:").trim()else continue;if(!useNativeOllama&&eventLine=="[DONE]")continue;val event=runCatching{JSONObject(eventLine)}.getOrNull()?:continue;if(event.has("error")){val error=event.opt("error");throw IllegalStateException(serverMessage(if(error is JSONObject)error.toString() else error?.toString().orEmpty()))};val value=if(useNativeOllama)event.optJSONObject("message")?.optString("content")else event.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")?.optString("content");if(!value.isNullOrBlank()&&value!="null")onToken(value)}}
+ Log.i("LanternVisionPayload","backend=${if(useNativeOllama)"ollama" else "openai-compatible"} imageCount=$totalSentImages audioIncluded=$hasAudio")
+ val endpoint=base.trimEnd('/')+if(useNativeOllama)"/api/chat" else "/v1/chat/completions";Log.i("LanternNetwork","chat request protocol=${if(useNativeOllama)"ollama" else "openai_compatible"} endpoint=${if(useNativeOllama)"/api/chat" else "/v1/chat/completions"} model=$model historyTurns=${context.size}");val body=JSONObject().put("model",model).put("messages",messages).put("stream",true);if(useNativeOllama){if(ollamaContext!="Auto")body.put("options",JSONObject().put("num_ctx",ollamaContext.toInt()));body.put("keep_alive",when(ollamaKeepAlive){"Always"->-1;else->ollamaKeepAlive})};val payload=body.toString();val builder=Request.Builder().url(endpoint).header("Content-Type","application/json");if(key.isNotBlank())builder.header("Authorization","Bearer $key");val request=builder.post(payload.toRequestBody("application/json; charset=utf-8".toMediaType())).build();val call=chatClient.newCall(request);onConnect(call)
+ call.execute().use{response->Log.i("LanternNetwork","chat response http=${response.code} successful=${response.isSuccessful}");if(!response.isSuccessful){val errBody=response.body?.string().orEmpty();val msg=serverMessage(errBody);if(!useNativeOllama&&totalSentImages>1&&(response.code in listOf(400,413,422)||msg.contains("image",ignoreCase=true)||msg.contains("limit",ignoreCase=true)||msg.contains("max",ignoreCase=true))){throw IllegalStateException("This server rejected having more than one image in a turn. Enable Single-image mode for OpenAI servers in Camera Settings, or attach one photo at a time. ($msg)")};throw IllegalStateException("HTTP ${response.code}: $msg")};val source=response.body?.source()?:throw IllegalStateException("Server returned an empty response.");while(!source.exhausted()){val line=source.readUtf8Line()?:continue;val eventLine=if(useNativeOllama)line else if(line.startsWith("data:"))line.removePrefix("data:").trim()else continue;if(!useNativeOllama&&eventLine=="[DONE]")continue;val event=runCatching{JSONObject(eventLine)}.getOrNull()?:continue;if(event.has("error")){val error=event.opt("error");throw IllegalStateException(serverMessage(if(error is JSONObject)error.toString() else error?.toString().orEmpty()))};val value=if(useNativeOllama)event.optJSONObject("message")?.optString("content")else event.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")?.optString("content");if(!value.isNullOrBlank()&&value!="null")onToken(value)}}
 }
 
 
