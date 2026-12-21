@@ -22,15 +22,9 @@ import org.json.JSONObject
  */
 internal object BackupArchiveReader {
     private const val BUFFER_BYTES = 32 * 1024
-    private const val MAX_ATTACHMENT_ENTRIES = 1024
-    private const val MAX_ENTRY_BYTES = 2L * 1024L * 1024L * 1024L
-    private const val MAX_TOTAL_BYTES = 4L * 1024L * 1024L * 1024L
-    private const val MAX_MANIFEST_BYTES = 1024L * 1024L
-    private const val MAX_COMPRESSED_BYTES = MAX_TOTAL_BYTES + 16L * 1024L * 1024L
-    private const val MAX_PAYLOAD_ENTRIES = MAX_ATTACHMENT_ENTRIES + 2
-    private val attachmentName = Regex(
-        "^attachments/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\.(jpg|png|webp|wav|mp3|m4a|img|audio)$"
-    )
+    private const val MAX_COMPRESSED_BYTES =
+        BackupArchive.MAX_TOTAL_BYTES + 16L * 1024L * 1024L
+    private const val MAX_PAYLOAD_ENTRIES = BackupArchive.MAX_ATTACHMENT_ENTRIES + 2
 
     fun extract(input: InputStream, stagingDirectory: File): BackupArchive.Manifest {
         require(stagingDirectory.isAbsolute) { "Backup staging directory must be an absolute path" }
@@ -126,7 +120,7 @@ internal object BackupArchiveReader {
                 output.write(buffer, 0, count)
                 total += count.toLong()
             }
-            if (total > MAX_MANIFEST_BYTES) {
+            if (total > BackupArchive.MAX_MANIFEST_BYTES) {
                 throw IOException("Backup manifest exceeds the supported size limit")
             }
         }
@@ -174,14 +168,14 @@ internal object BackupArchiveReader {
             }
             if (!names.add(name)) throw IOException("Backup manifest contains duplicate paths")
             val size = requiredLong(item, "byte_size")
-            if (size < 0 || size > MAX_ENTRY_BYTES) {
+            if (size < 0 || size > BackupArchive.MAX_ENTRY_BYTES) {
                 throw IOException("Backup manifest entry size is outside supported limits")
             }
             if (size > Long.MAX_VALUE - totalBytes) {
                 throw IOException("Backup manifest total size overflow")
             }
             totalBytes += size
-            if (totalBytes > MAX_TOTAL_BYTES) {
+            if (totalBytes > BackupArchive.MAX_TOTAL_BYTES) {
                 throw IOException("Backup manifest total size exceeds supported limits")
             }
             val checksum = requiredString(item, "sha256")
@@ -193,7 +187,7 @@ internal object BackupArchiveReader {
         if (BackupArchive.DATABASE_ENTRY !in names || BackupArchive.SETTINGS_ENTRY !in names) {
             throw IOException("Backup manifest is missing a required payload")
         }
-        if (names.count { it.startsWith("attachments/") } > MAX_ATTACHMENT_ENTRIES) {
+        if (names.count { it.startsWith("attachments/") } > BackupArchive.MAX_ATTACHMENT_ENTRIES) {
             throw IOException("Backup contains too many attachments")
         }
         return BackupArchive.Manifest(appVersion, schemaVersion.toInt(), createdAt, entries)
@@ -214,14 +208,14 @@ internal object BackupArchiveReader {
                 if (count == 0) {
                     val single = input.read()
                     if (single < 0) break
-                    if (byteSize >= MAX_ENTRY_BYTES || byteSize >= expected.byteSize) {
+                    if (byteSize >= BackupArchive.MAX_ENTRY_BYTES || byteSize >= expected.byteSize) {
                         throw IOException("Backup entry is larger than its manifest declaration")
                     }
                     output.write(single)
                     digest.update(single.toByte())
                     byteSize++
                 } else {
-                    if (count.toLong() > MAX_ENTRY_BYTES - byteSize ||
+                    if (count.toLong() > BackupArchive.MAX_ENTRY_BYTES - byteSize ||
                         count.toLong() > expected.byteSize - byteSize
                     ) {
                         throw IOException("Backup entry is larger than its manifest declaration")
@@ -246,9 +240,7 @@ internal object BackupArchiveReader {
     }
 
     private fun isAllowedPayloadName(name: String): Boolean =
-        name == BackupArchive.DATABASE_ENTRY ||
-            name == BackupArchive.SETTINGS_ENTRY ||
-            attachmentName.matches(name)
+        BackupArchive.isAllowedPayloadName(name)
 
     private fun requireKeys(json: JSONObject, expected: Set<String>, label: String) {
         if (json.keys().asSequence().toSet() != expected) {
