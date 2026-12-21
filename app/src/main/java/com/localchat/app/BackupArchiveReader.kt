@@ -41,10 +41,9 @@ internal object BackupArchiveReader {
 
         val root = stagingDirectory.canonicalFile
         val createdFiles = mutableListOf<File>()
-        val zip = ZipInputStream(
-            BufferedInputStream(CompressedLimitInputStream(input, MAX_COMPRESSED_BYTES)),
-            Charsets.UTF_8
-        )
+        val boundedInput = CompressedLimitInputStream(input, MAX_COMPRESSED_BYTES)
+        val bufferedInput = BufferedInputStream(boundedInput)
+        val zip = ZipInputStream(bufferedInput, Charsets.UTF_8)
         try {
             val first = zip.nextEntry ?: throw IOException("Backup ZIP is empty")
             if (first.name != BackupArchive.MANIFEST_ENTRY || first.isDirectory) {
@@ -89,6 +88,9 @@ internal object BackupArchiveReader {
                 val missing = expected.keys - seen
                 throw IOException("Backup is missing manifest entries: ${missing.joinToString()}")
             }
+            // ZipInputStream stops at the central directory. Drain the remainder so
+            // the compressed-input ceiling also covers trailing bytes and ZIP metadata.
+            drainRemaining(bufferedInput)
             return manifest
         } catch (error: Exception) {
             createdFiles.asReversed().forEach { runCatching { it.delete() } }
@@ -96,6 +98,15 @@ internal object BackupArchiveReader {
         } finally {
             // CompressedLimitInputStream deliberately leaves the caller's stream open.
             runCatching { zip.close() }
+        }
+    }
+
+    private fun drainRemaining(input: InputStream) {
+        val buffer = ByteArray(BUFFER_BYTES)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) return
+            if (count == 0 && input.read() < 0) return
         }
     }
 
