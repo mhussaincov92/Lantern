@@ -1017,3 +1017,14 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
   - `f024a4b` — cover unknown manifest fields.
   - `03a44d2` — count the complete ZIP input against the compressed-size ceiling.
 - These follow-ups, like the reader batch, are awaiting the next local `testDebugUnitTest assembleDebug` checkpoint.
+
+
+### Shared archive validation policy
+
+- The ZIP writer and reader now use the same `BackupArchive.isAllowedPayloadName` function and shared constants for attachment count, per-entry size, total payload size, and manifest size.
+- This removes the duplicated attachment-path regular expression and limit values from the reader, preventing the writer and reader allow-lists from drifting independently.
+- Commits:
+  - `cc8f730` — expose the writer's canonical allow-list and size limits.
+  - `48a13b2` — make the reader reuse that policy.
+  - `ea0b344` — document the shared policy.
+- The final source batch remains uncompiled locally; run the full unit-test/debug-build checkpoint after pulling the latest branch.
