@@ -1004,6 +1004,16 @@ Next pass should establish explicit, backwards-compatible limits and accessible 
   git pull
   ```
   ```powershell
-  .\\gradlew.bat testDebugUnitTest assembleDebug
+  .\gradlew.bat testDebugUnitTest assembleDebug
   ```
 - Report the final Gradle result. If tests fail, provide the final 25–35 lines; do not install the APK for this compile checkpoint.
+
+
+### ZIP reader follow-up hardening
+
+- Added an explicit regression test for unexpected top-level manifest fields and clarified the traversal test name.
+- The reader now drains the remaining ZIP input after `ZipInputStream` reaches the central directory. This ensures the compressed-input ceiling also accounts for central-directory metadata and trailing bytes rather than only bytes consumed while reading payload entries.
+- Follow-up commits:
+  - `f024a4b` — cover unknown manifest fields.
+  - `03a44d2` — count the complete ZIP input against the compressed-size ceiling.
+- These follow-ups, like the reader batch, are awaiting the next local `testDebugUnitTest assembleDebug` checkpoint.
