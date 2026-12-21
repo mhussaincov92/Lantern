@@ -116,7 +116,7 @@ class BackupArchiveReaderTest {
     }
 
     @Test
-    fun rejectsTraversalAndUnknownManifestFieldsBeforeCreatingFiles() {
+    fun rejectsTraversalInManifestBeforeCreatingFiles() {
         val manifest = manifestJson(
             listOf(
                 digest(BackupArchive.DATABASE_ENTRY, database),
@@ -124,6 +124,38 @@ class BackupArchiveReaderTest {
                 digest("attachments/../escape.jpg", attachment)
             )
         )
+        val directory = stagingDirectory()
+        try {
+            val failure = runCatching {
+                BackupArchiveReader.extract(ByteArrayInputStream(zipOf(manifest, emptyMap())), directory)
+            }.exceptionOrNull()
+            assertTrue(failure is java.io.IOException)
+            assertTrue(directory.listFiles().orEmpty().isEmpty())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rejectsUnknownManifestFields() {
+        val entries = JSONArray()
+            .put(JSONObject()
+                .put("name", BackupArchive.DATABASE_ENTRY)
+                .put("byte_size", database.size)
+                .put("sha256", digest(BackupArchive.DATABASE_ENTRY, database).sha256))
+            .put(JSONObject()
+                .put("name", BackupArchive.SETTINGS_ENTRY)
+                .put("byte_size", settings.size)
+                .put("sha256", digest(BackupArchive.SETTINGS_ENTRY, settings).sha256))
+        val manifest = JSONObject()
+            .put("format_version", BackupArchive.FORMAT_VERSION)
+            .put("app_version", "1.0")
+            .put("database_schema_version", 2)
+            .put("created_at_epoch_ms", 100)
+            .put("entries", entries)
+            .put("unexpected", true)
+            .toString()
+            .toByteArray(Charsets.UTF_8)
         val directory = stagingDirectory()
         try {
             val failure = runCatching {
