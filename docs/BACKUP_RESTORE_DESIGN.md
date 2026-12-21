@@ -1,6 +1,6 @@
 # Lantern full backup and restore design
 
-> Status: version-1 AES-GCM/PBKDF2 envelope, streaming ZIP writer, and a transactionally consistent logical SQLite snapshot are implemented with focused tests. The maintainer's Windows/JDK verification passed for the crypto/ZIP layer; the new SQLite snapshot tests and build are pending. ZIP restore validation/extraction, attachment/settings packaging, restore staging, and UI integration remain outstanding.
+> Status: version-1 AES-GCM/PBKDF2 envelope, streaming ZIP writer, strict bounded ZIP reader/extractor, and a transactionally consistent logical SQLite snapshot are implemented with focused tests. The maintainer has locally verified the crypto/ZIP writer and, most recently, the SQLite snapshot fix plus the full current test/build suite. The new ZIP reader/extractor tests are committed but still require a local Gradle run. Attachment/settings packaging, staged database/settings validation, crash-recoverable restore, and UI integration remain outstanding.
 > Scope: Android repository `mhussaincov92/Lantern`, branch `fix/server-discovery-protocol`.
 > This document describes the full encrypted archive. It does not change or replace the existing JSON settings import/export format.
 
@@ -115,3 +115,19 @@ Do not store absolute paths, SAF URIs, device-specific paths, passwords, or deri
 - Do not add inbound proxy authentication or change Lantern's server API-key behavior here.
 - Do not merge draft PR #1.
 - Do not change the existing SQLite schema or migrate prompt presets to SQLite merely to implement the first full backup.
+
+
+## Bounded ZIP reader/extractor implementation
+
+`BackupArchiveReader.extract` is the matching first reader boundary for the version-1 ZIP writer.
+
+- It must only receive plaintext after `BackupCrypto.decrypt` has returned successfully. GCM decryption can emit provisional bytes before the authentication tag is checked; those bytes must remain in a private temporary file and must never be parsed or extracted before successful authentication.
+- The caller must provide a new, private, empty staging directory. The reader refuses a non-empty directory and never overwrites an existing path.
+- The manifest must be the first ZIP entry and is limited to 1 MiB. The manifest parser requires the exact version-1 field set, validates integer values without lossy conversion, rejects unknown fields, validates every payload path against the database/settings/managed-UUID-attachment allow-list, rejects duplicate manifest paths, and enforces entry-count, per-entry, and total uncompressed-size limits.
+- The ZIP stream is limited to 4 GiB plus a 16 MiB overhead allowance. Payloads are streamed to staging files in bounded chunks, synced, and checked against their declared byte counts and SHA-256 digests. Duplicate, unlisted, missing, directory, oversized, or checksum-mismatched entries fail the extraction.
+- If extraction fails after creating payload files, the reader best-effort removes only the files it created. It does not touch pre-existing files or live Lantern data. The caller-owned input stream remains open.
+- The reader returns the validated manifest and extracted paths are exactly the fixed allow-listed relative paths. It does not yet inspect SQLite integrity/schema/foreign keys, validate settings JSON against Lantern's preference schema, verify attachment rows against extracted files, or install anything.
+- Added Robolectric tests for valid database/settings/attachment extraction, duplicate manifest paths, unknown ZIP entries, checksum mismatch and cleanup, traversal rejection, missing payloads, non-empty staging refusal, manifest ordering, and input-stream ownership.
+- These source/tests are committed, but the maintainer has not yet run them locally. Do not describe the ZIP reader test suite as passing until `testDebugUnitTest assembleDebug` succeeds.
+
+This reader is an extraction/validation boundary, **not a complete restore implementation**. The authenticated-decryption staging file must be discarded on any crypto failure, and extracted files must remain isolated until database/settings/attachment cross-validation and a crash-recoverable commit protocol exist.
