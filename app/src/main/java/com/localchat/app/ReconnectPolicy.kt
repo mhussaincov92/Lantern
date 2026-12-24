@@ -19,14 +19,19 @@ internal object ReconnectPolicy {
         120_000L
     )
 
-    fun outcomeForFailure(error: Throwable): ReconnectAttemptOutcome =
-        if (error is ProviderAuthenticationException ||
-            (error is ProviderHttpException && !error.isRetryable)
-        ) {
-            ReconnectAttemptOutcome.WAIT_FOR_USER
-        } else {
+    fun outcomeForFailure(error: Throwable): ReconnectAttemptOutcome = when (error) {
+        is ProviderAuthenticationException -> ReconnectAttemptOutcome.WAIT_FOR_USER
+        is ProviderHttpException -> if (error.isRetryable) {
             ReconnectAttemptOutcome.RETRY
+        } else {
+            ReconnectAttemptOutcome.WAIT_FOR_USER
         }
+        is java.io.IOException -> ReconnectAttemptOutcome.RETRY
+        is kotlinx.coroutines.CancellationException -> ReconnectAttemptOutcome.STALE_SELECTION
+        // Unsupported APIs, malformed catalogues and invalid endpoint setup
+        // are actionable configuration problems, not transient network loss.
+        else -> ReconnectAttemptOutcome.WAIT_FOR_USER
+    }
 
     fun delayAfterFailureMs(failureCount: Int): Long {
         if (failureCount <= 0) return 0L
