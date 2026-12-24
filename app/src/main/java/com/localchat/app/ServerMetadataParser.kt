@@ -10,6 +10,17 @@ internal data class LmStudioModelMetadata(
     val capabilitySummary: String
 )
 
+internal data class OpenAiModelMetadata(
+    val id: String,
+    val loaded: Boolean,
+    val capabilitySummary: String
+)
+
+internal data class OpenAiModelCatalog(
+    val models: List<OpenAiModelMetadata>,
+    val hasAvailabilityMetadata: Boolean
+)
+
 internal data class LanternKbHealth(
     val readiness: String,
     val cacheReady: Boolean,
@@ -25,6 +36,37 @@ internal data class LanternKbHealth(
  * implies identical model capabilities or server-specific routes.
  */
 internal object ServerMetadataParser {
+    fun parseOpenAiModelCatalog(payload: JSONObject, arrayKey: String = "data"): OpenAiModelCatalog? {
+        val rows = payload.optJSONArray(arrayKey) ?: return null
+        val hasMetadata = (0 until rows.length()).any { index ->
+            rows.optJSONObject(index)?.let { model ->
+                listOf("cached", "loaded", "downloaded", "is_loaded", "is_downloaded")
+                    .any(model::has)
+            } == true
+        }
+        val models = buildList {
+            for (index in 0 until rows.length()) {
+                val model = rows.optJSONObject(index) ?: continue
+                val id = model.optString("name").takeIf { it.isNotBlank() && it != "null" }
+                    ?: model.optString("id").takeIf { it.isNotBlank() && it != "null" }
+                    ?: continue
+                val loaded = model.optBoolean("cached", false) ||
+                    model.optBoolean("loaded", false) ||
+                    model.optBoolean("downloaded", false) ||
+                    model.optBoolean("is_loaded", false) ||
+                    model.optBoolean("is_downloaded", false)
+                add(
+                    OpenAiModelMetadata(
+                        id = id,
+                        loaded = loaded,
+                        capabilitySummary = llamaCppCapabilitySummary(model).orEmpty()
+                    )
+                )
+            }
+        }
+        return OpenAiModelCatalog(models, hasMetadata)
+    }
+
     fun parseLmStudioModels(payload: JSONObject): List<LmStudioModelMetadata>? {
         val v1Models = payload.optJSONArray("models")
         val v0Models = payload.optJSONArray("data")
