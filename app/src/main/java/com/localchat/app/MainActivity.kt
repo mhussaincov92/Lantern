@@ -1159,7 +1159,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
          consecutiveFailures++
          if(consecutiveFailures>=2){
           withContext(Dispatchers.Main){
-           triggerDisconnect("No response data is arriving and the server cannot be reached.")
+           triggerDisconnect("The server stopped responding during this request. The question and any partial reply are being saved; Lantern will not automatically resend it.")
           }
           break
          }
@@ -1235,7 +1235,10 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      if(ioDisconnected){
       if(useStreamingTts)a.stopSpeak()
       shareAutoRead=false
-      triggerDisconnect("Server disconnected")
+      val recoveryMessage="Connection lost during the response. Your question and any partial reply were saved. Lantern did not automatically resend it. Reconnect, then choose whether to retry or continue."
+      requestError=recoveryMessage
+      liveStatus="Response interrupted; partial reply saved"
+      triggerDisconnect(recoveryMessage)
      }
      if(!ioDisconnected){
       if(requestFailure!=null){
@@ -1354,6 +1357,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    reconnectJob=a.lifecycleScope.launch(Dispatchers.IO){
     var failures=0
     var lastSubnetScanAt=0L
+    var lastAnnouncedCandidateKeys=emptySet<String>()
     while(isActive){
      val alive=checkServerLiveness(
       reconnectBase,
@@ -1377,12 +1381,18 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
       )
       lastSubnetScanAt=System.currentTimeMillis()
       if(found.isNotEmpty()){
-       withContext(Dispatchers.Main){
-        servers=found
-        val message="The configured server is still unavailable. Found ${found.size} other compatible local server${if(found.size==1)"" else "s"}. Lantern has not switched servers automatically. Review Server Setup to choose one."
-        connectionBanner=message
-        serverStatus=message
-        announce(message)
+       val candidateKeys=found.map{ServerUrlValidator.normalize(it.base)}.toSet()
+       if(candidateKeys!=lastAnnouncedCandidateKeys){
+        lastAnnouncedCandidateKeys=candidateKeys
+        withContext(Dispatchers.Main){
+         servers=found
+         val message="The configured server is still unavailable. Found ${found.size} other compatible local server${if(found.size==1)"" else "s"}. Lantern has not switched servers automatically. Review Server Setup to choose one."
+         connectionBanner=message
+         serverStatus=message
+         announce(message)
+        }
+       }else{
+        withContext(Dispatchers.Main){servers=found}
        }
       }
      }
