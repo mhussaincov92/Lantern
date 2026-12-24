@@ -28,9 +28,13 @@ internal object LanMdnsDiscovery {
         sdkInt < 33 || (sdkInt == 33 && tiramisuExtensionVersion < 7)
 
     private fun shouldAcquireMulticastLock(): Boolean {
-        if (Build.VERSION.SDK_INT < 33) return true
-        return Build.VERSION.SDK_INT == 33 &&
-            SdkExtensions.getExtensionVersion(Build.VERSION_CODES.TIRAMISU) < 7
+        val sdkInt = Build.VERSION.SDK_INT
+        val tiramisuExtensionVersion = if (sdkInt == 33) {
+            SdkExtensions.getExtensionVersion(Build.VERSION_CODES.TIRAMISU)
+        } else {
+            0
+        }
+        return requiresMulticastLock(sdkInt, tiramisuExtensionVersion)
     }
 
     private val serviceTypes = listOf(
