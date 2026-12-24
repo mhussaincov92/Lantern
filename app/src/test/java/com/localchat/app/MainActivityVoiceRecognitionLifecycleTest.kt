@@ -52,7 +52,8 @@ class MainActivityVoiceRecognitionLifecycleTest {
             listOf(Manifest.permission.RECORD_AUDIO),
             permissionRequest.requestedPermissions.toList()
         )
-        assertNull(shadowOf(activity).nextStartedActivityForResult)
+        val permissionPrompt = requireNotNull(shadowOf(activity).nextStartedActivityForResult)
+        assertTrue(permissionPrompt.intent.action != RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
 
         activity.onRequestPermissionsResult(
             permissionRequest.requestCode,
@@ -82,6 +83,8 @@ class MainActivityVoiceRecognitionLifecycleTest {
         activity.requestVoice { transcripts += it }
 
         val permissionRequest = requireNotNull(shadowOf(activity).lastRequestedPermission)
+        val permissionPrompt = requireNotNull(shadowOf(activity).nextStartedActivityForResult)
+        assertTrue(permissionPrompt.intent.action != RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         activity.onRequestPermissionsResult(
             permissionRequest.requestCode,
             arrayOf(Manifest.permission.RECORD_AUDIO),
