@@ -137,34 +137,38 @@ class LanternForegroundService : Service() {
         runCatching {
             if (generating || speaking) {
                 if (wakeLock == null) {
-                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Lantern::ActiveSessionLock").apply {
-                    setReferenceCounted(false)
+                    val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                    wakeLock = pm.newWakeLock(
+                        PowerManager.PARTIAL_WAKE_LOCK,
+                        "Lantern::ActiveSessionLock"
+                    ).apply {
+                        setReferenceCounted(false)
+                    }
                 }
-            }
-            if (wakeLock?.isHeld != true) {
-                wakeLock?.acquire()
+                if (wakeLock?.isHeld != true) {
+                    wakeLock?.acquire()
                 }
             } else if (wakeLock?.isHeld == true) {
                 wakeLock?.release()
             }
         }
+
         runCatching {
             if (generating) {
                 if (wifiLock == null) {
-                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-                val mode = if (Build.VERSION.SDK_INT >= 29) {
-                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                } else {
-                    @Suppress("DEPRECATION")
-                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                    val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                    val mode = if (Build.VERSION.SDK_INT >= 29) {
+                        WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                    } else {
+                        @Suppress("DEPRECATION")
+                        WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                    }
+                    wifiLock = wm.createWifiLock(mode, "Lantern::ActiveWifiLock").apply {
+                        setReferenceCounted(false)
+                    }
                 }
-                wifiLock = wm.createWifiLock(mode, "Lantern::ActiveWifiLock").apply {
-                    setReferenceCounted(false)
-                }
-            }
-            if (wifiLock?.isHeld != true) {
-                wifiLock?.acquire()
+                if (wifiLock?.isHeld != true) {
+                    wifiLock?.acquire()
                 }
             } else if (wifiLock?.isHeld == true) {
                 wifiLock?.release()
