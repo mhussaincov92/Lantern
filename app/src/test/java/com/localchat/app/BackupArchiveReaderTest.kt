@@ -83,6 +83,7 @@ class BackupArchiveReaderTest {
             assertTrue(failure is java.io.IOException)
             assertFalse(File(directory, BackupArchive.DATABASE_ENTRY).exists())
             assertFalse(File(directory, BackupArchive.SETTINGS_ENTRY).exists())
+            assertTrue(directory.listFiles().orEmpty().isEmpty())
         } finally {
             directory.deleteRecursively()
         }
