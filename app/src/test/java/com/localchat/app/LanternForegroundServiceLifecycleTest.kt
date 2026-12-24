@@ -82,7 +82,9 @@ class LanternForegroundServiceLifecycleTest {
         val wifiManager = service.getSystemService(Context.WIFI_SERVICE) as WifiManager
 
         assertTrue(wakeLock.isHeld)
-        assertEquals(1, shadowOf(wifiManager).getActiveLockCount())
+        // Android 14+ deliberately skips the legacy HIGH_PERF lock because its
+        // replacement does not provide the background/screen-off guarantee needed here.
+        assertEquals(0, shadowOf(wifiManager).getActiveLockCount())
 
         shadowOf(powerManager).setIsDeviceIdleMode(true)
         shadowOf(Looper.getMainLooper()).idle()
@@ -277,7 +279,8 @@ class LanternForegroundServiceLowPowerStandbyTest {
 
         assertTrue(requireNotNull(ShadowPowerManager.getLatestWakeLock()).isHeld)
         val wifiManager = service.getSystemService(Context.WIFI_SERVICE) as WifiManager
-        assertEquals(1, shadowOf(wifiManager).getActiveLockCount())
+        // API 35 follows the explicit no-legacy-Wi-Fi-lock policy.
+        assertEquals(0, shadowOf(wifiManager).getActiveLockCount())
     }
 
     private fun startService(lowPowerStandbyExempt: Boolean) {
