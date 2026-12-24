@@ -152,12 +152,14 @@ class LocalVoiceInteractionSessionTest {
     }
 
     @Test
-    fun frameworkHideDismissesSessionWithoutLaunchingChatOrIssuingToken() {
-        session.hide()
+    fun systemCloseDismissesSessionWithoutLaunchingChatOrIssuingToken() {
+        // Android calls this callback when system UI is closed (for example, HOME).
+        // The framework's default implementation hides the voice session.
+        session.onCloseSystemDialogs()
 
         assertFalse(shadow.isWindowShowing)
         assertTrue(shadow.voiceActivityIntents.isEmpty())
-        assertEquals("Framework dismissal must not call the trusted token issuer", 0, tokenIssueCount)
+        assertEquals("System dismissal must not call the trusted token issuer", 0, tokenIssueCount)
         assertTrue(issuedTokens.isEmpty())
     }
 
