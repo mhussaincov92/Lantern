@@ -50,6 +50,7 @@ internal object LanMdnsDiscovery {
      * Selects a usable literal address from an mDNS response. OkHttp 4.12
      * does not preserve IPv6 zone identifiers, so scoped and link-local IPv6
      * addresses are skipped. Prefer IPv4 when the service publishes one.
+     * The result is the server root; callers append API-specific paths.
      */
     internal fun serviceUrl(hostAddresses: List<String>, port: Int): String? {
         if (port !in 1..65535) return null
@@ -63,10 +64,10 @@ internal object LanMdnsDiscovery {
                 if (address.address.size != 16 || address.isLinkLocalAddress) {
                     return@mapNotNull null
                 }
-                "http://[$host]:$port/v1"
+                "http://[$host]:$port"
             } else {
                 if (!isCanonicalIpv4Literal(host)) return@mapNotNull null
-                "http://$host:$port/v1"
+                "http://$host:$port"
             }
         }
         return candidates.firstOrNull { "://[" !in it } ?: candidates.firstOrNull()

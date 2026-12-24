@@ -27,15 +27,27 @@ class LanMdnsDiscoveryTest {
     @Test
     fun formatsIpv4ServiceAddress() {
         assertEquals(
-            "http://192.168.1.20:1234/v1",
+            "http://192.168.1.20:1234",
             LanMdnsDiscovery.serviceUrl("192.168.1.20", 1234)
+        )
+    }
+
+    @Test
+    fun returnsServerRootWithoutEmbeddingAnApiVersionPath() {
+        assertEquals(
+            "http://192.168.1.20:1234",
+            LanMdnsDiscovery.serviceUrl("192.168.1.20", 1234)
+        )
+        assertEquals(
+            "http://[fd00::1234]:1234",
+            LanMdnsDiscovery.serviceUrl("fd00::1234", 1234)
         )
     }
 
     @Test
     fun bracketsUnscopedIpv6ServiceAddress() {
         assertEquals(
-            "http://[fd00::1234]:1234/v1",
+            "http://[fd00::1234]:1234",
             LanMdnsDiscovery.serviceUrl("fd00::1234", 1234)
         )
     }
@@ -43,7 +55,7 @@ class LanMdnsDiscoveryTest {
     @Test
     fun skipsScopedAndLinkLocalIpv6WhenSelectingServiceAddress() {
         assertEquals(
-            "http://192.168.1.20:1234/v1",
+            "http://192.168.1.20:1234",
             LanMdnsDiscovery.serviceUrl(
                 listOf("fe80::1234%wlan0", "fe80::5678", "192.168.1.20"),
                 1234
