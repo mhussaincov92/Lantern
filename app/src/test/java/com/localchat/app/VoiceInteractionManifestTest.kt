@@ -61,7 +61,45 @@ class VoiceInteractionManifestTest {
                         LocalVoiceInteractionSessionService::class.java.name,
                         parser.getAttributeValue(namespace, "sessionService")
                     )
+                    assertEquals(
+                        LocalRecognitionService::class.java.name,
+                        parser.getAttributeValue(namespace, "recognitionService")
+                    )
                     assertEquals("true", parser.getAttributeValue(namespace, "supportsAssist"))
+                    foundRoot = true
+                    break
+                }
+            }
+            assertTrue(foundRoot)
+        } finally {
+            parser.close()
+        }
+    }
+
+    @Test
+    fun legacyRecognitionBridgeIsProtectedAndNotSelectableAsTheDeviceDefault() {
+        val recognitionService = packageManager.getServiceInfo(
+            ComponentName(context, LocalRecognitionService::class.java),
+            PackageManager.GET_META_DATA
+        )
+        assertTrue(recognitionService.exported)
+        assertEquals(
+            Manifest.permission.BIND_SPEECH_RECOGNITION,
+            recognitionService.permission
+        )
+
+        val metadata = requireNotNull(recognitionService.metaData)
+        val xmlResource = metadata.getInt(android.speech.RecognitionService.SERVICE_META_DATA)
+        assertTrue(xmlResource != 0)
+        val parser = context.resources.getXml(xmlResource)
+        try {
+            var foundRoot = false
+            while (parser.next() != XmlPullParser.END_DOCUMENT) {
+                if (parser.eventType == XmlPullParser.START_TAG &&
+                    parser.name == "recognition-service"
+                ) {
+                    val namespace = "http://schemas.android.com/apk/res/android"
+                    assertEquals("false", parser.getAttributeValue(namespace, "selectableAsDefault"))
                     foundRoot = true
                     break
                 }
