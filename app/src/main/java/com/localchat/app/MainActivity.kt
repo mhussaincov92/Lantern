@@ -2101,7 +2101,7 @@ if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null},tit
  Row(
   Modifier.fillMaxWidth().heightIn(min=64.dp).padding(vertical=6.dp)
    .toggleable(value=checked,onValueChange=onChecked,role=Role.Switch)
-   .semantics{stateDescription=if(checked)"On" else "Off"},
+   .semantics(mergeDescendants=true){stateDescription=if(checked)"On" else "Off"},
   verticalAlignment=Alignment.CenterVertically
  ){
   Column(Modifier.weight(1f)){
@@ -2117,7 +2117,7 @@ if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null},tit
  Row(
   Modifier.fillMaxWidth().heightIn(min=52.dp)
    .selectable(selected=selected,onClick=onClick,role=Role.RadioButton)
-   .semantics{contentDescription=label},
+   .semantics(mergeDescendants=true){contentDescription=label},
   verticalAlignment=Alignment.CenterVertically
  ){
   // The row owns the single radio-button action. A second clickable node on
