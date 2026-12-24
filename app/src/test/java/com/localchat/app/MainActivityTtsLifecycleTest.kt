@@ -250,6 +250,42 @@ class MainActivityTtsLifecycleTest {
     }
 
     @Test
+    fun selectingAWorkingEngineAfterInitialisationFailureRestoresSpeech() {
+        val speakingStates = mutableListOf<Boolean>()
+        var errorCount = 0
+        var finishedCount = 0
+        activity.onSpeakingState = { speakingStates += it }
+        activity.onTtsError = { errorCount++ }
+        activity.onTtsFinished = { finishedCount++ }
+
+        val failedEngine = requireNotNull(ShadowTextToSpeech.getLastTextToSpeechInstance())
+        activity.speak("This request is queued while the first engine initialises.")
+        shadowOf(failedEngine).getOnInitListener().onInit(TextToSpeech.ERROR)
+
+        assertTrue(activity.ttsInitializationError)
+        assertFalse(activity.isTtsReady)
+        assertEquals(1, errorCount)
+
+        activity.selectTtsEngine("org.example.recovered.tts")
+        val recoveredEngine = requireNotNull(ShadowTextToSpeech.getLastTextToSpeechInstance())
+        assertTrue(shadowOf(failedEngine).isShutdown)
+        assertFalse(activity.ttsInitializationError)
+
+        activity.speak("Speech queued for the recovered engine.")
+        shadowOf(recoveredEngine).getOnInitListener().onInit(TextToSpeech.SUCCESS)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(activity.isTtsReady)
+        assertEquals(
+            listOf("Speech queued for the recovered engine."),
+            shadowOf(recoveredEngine).spokenTextList
+        )
+        assertEquals(1, errorCount)
+        assertEquals(1, finishedCount)
+        assertFalse(speakingStates.last())
+    }
+
+    @Test
     fun emptyStreamingSessionFinishesOnlyOnce() {
         var finishedCount = 0
         val speakingStates = mutableListOf<Boolean>()
