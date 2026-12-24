@@ -3,8 +3,11 @@ package com.localchat.app
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.ext.SdkExtensions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -18,6 +21,19 @@ import kotlin.coroutines.resume
  * the returned URL and retain subnet/manual discovery as fallbacks.
  */
 internal object LanMdnsDiscovery {
+    /**
+     * Android 12 and earlier, plus Android 13 before T extension 7, require
+     * applications to hold a multicast lock to reliably receive mDNS packets.
+     */
+    internal fun requiresMulticastLock(sdkInt: Int, tiramisuExtensionVersion: Int): Boolean =
+        sdkInt < 33 || (sdkInt == 33 && tiramisuExtensionVersion < 7)
+
+    private fun shouldAcquireMulticastLock(): Boolean {
+        if (Build.VERSION.SDK_INT < 33) return true
+        return Build.VERSION.SDK_INT == 33 &&
+            SdkExtensions.getExtensionVersion(Build.VERSION_CODES.TIRAMISU) < 7
+    }
+
     private val serviceTypes = listOf(
         "_lmstudio._tcp.",
         "_lmstudio-server._tcp."
@@ -43,6 +59,30 @@ internal object LanMdnsDiscovery {
             val handler = Handler(Looper.getMainLooper())
             var finished = false
 
+            val multicastLock = if (shouldAcquireMulticastLock()) {
+                runCatching {
+                    val wifiManager = context.applicationContext
+                        .getSystemService(Context.WIFI_SERVICE) as WifiManager
+                    wifiManager.createMulticastLock("Lantern::MdnsDiscovery").apply {
+                        setReferenceCounted(false)
+                        acquire()
+                    }
+                }.onFailure {
+                    android.util.Log.w(
+                        "LanternNetwork",
+                        "Could not acquire the mDNS multicast lock; discovery may be incomplete: ${it.message}"
+                    )
+                }.getOrNull()
+            } else {
+                null
+            }
+
+            fun releaseMulticastLock() {
+                runCatching {
+                    if (multicastLock?.isHeld == true) multicastLock.release()
+                }
+            }
+
             fun stopAll() {
                 listeners.forEach { listener ->
                     runCatching { manager.stopServiceDiscovery(listener) }
@@ -54,6 +94,7 @@ internal object LanMdnsDiscovery {
                 finished = true
                 handler.removeCallbacksAndMessages(null)
                 stopAll()
+                releaseMulticastLock()
                 if (continuation.isActive) continuation.resume(found.toList())
             }
 
@@ -63,6 +104,7 @@ internal object LanMdnsDiscovery {
             continuation.invokeOnCancellation {
                 handler.removeCallbacks(timeout)
                 stopAll()
+                releaseMulticastLock()
             }
 
             serviceTypes.forEach { serviceType ->
