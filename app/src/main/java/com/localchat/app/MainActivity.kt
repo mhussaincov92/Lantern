@@ -116,16 +116,10 @@ class MainActivity:ComponentActivity(){
    if (uri != null) lifecycleScope.launch(Dispatchers.IO) {
     val result = runCatching {
      val prefs = getSharedPreferences("settings", 0)
-     val all = prefs.all.filterKeys {
-      it in settingsBackupKeys || it.startsWith("server_settings_")
-     }
-     val json = JSONObject()
-     all.forEach { (key, value) ->
-      json.put(key, when (value) {
-       is Set<*> -> JSONArray(value.toList())
-       else -> value
-      })
-     }
+     // This JSON format is intentionally credential-free. API keys remain
+     // on the exporting device; a matching server profile on the receiving
+     // device keeps its existing local key during import.
+     val json = PlainSettingsBackup.export(prefs.all, settingsBackupKeys)
      if (includeHistoryInBackup) {
       val (history, historyTimes) = conversationRepository.exportTextHistory()
       json.put("history", history)
@@ -154,13 +148,19 @@ class MainActivity:ComponentActivity(){
       } ?: error("File could not be opened")
       validateSettingsBackup(json, settingsBackupKeys)
       val prefs = getSharedPreferences("settings", 0)
-      // Merge only values present in the backup. Older or partial backups must
+      // Old JSON exports may contain credentials. Drop those secrets, and
+      // preserve a local key only when a saved-server URL matches this device.
+      val safeImport = PlainSettingsBackup.sanitizeForImport(
+       json,
+       prefs.getString("saved_servers", "[]")
+      )
+      // Merge only safe values present in the backup. Partial backups must
       // never erase newer settings that they do not know about.
       val editor = prefs.edit()
-      json.keys().asSequence()
+      safeImport.keys().asSequence()
        .filter { it in settingsBackupKeys || it.startsWith("server_settings_") }
        .forEach { key ->
-        val value = json.get(key)
+        val value = safeImport.get(key)
         when (value) {
          JSONObject.NULL -> editor.remove(key)
          is Boolean -> editor.putBoolean(key, value)
@@ -178,11 +178,11 @@ class MainActivity:ComponentActivity(){
       // SQLite is the canonical conversation store. Restoring only the legacy
       // SharedPreferences mirror would appear to succeed but remain invisible
       // after the one-time migration marker has been written.
-      val history = json.optJSONObject("history")
+      val history = safeImport.optJSONObject("history")
       if (history != null) {
        restoredHistoryCount = conversationRepository.restoreBackupHistory(
         history,
-        json.optJSONObject("history_times") ?: JSONObject()
+        safeImport.optJSONObject("history_times") ?: JSONObject()
        )
       }
       check(editor.commit()) { "Settings could not be written to storage" }
@@ -191,8 +191,8 @@ class MainActivity:ComponentActivity(){
      withContext(Dispatchers.Main) {
       result.onSuccess { count ->
        announce(
-        if (count > 0) "Settings restored successfully. $count conversations imported or updated."
-        else "Settings restored successfully"
+        if (count > 0) "Settings restored. $count conversations imported or updated. Server credentials were not imported."
+        else "Settings restored. Credentials were not imported; existing keys for matching saved servers were retained."
        )
        recreate()
       }.onFailure { error ->
@@ -1725,7 +1725,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      }
     }
    LanternScreen.PROMPTS->{Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){SettingSwitch("Append /no_think to prompts","Disable chain-of-thought reasoning on supported Qwen models",noThinkMode,{noThinkMode=it;saveSettings()});SettingsHeading("Select a prompt");prompts.forEach{preset->RadioButtonRow(preset.title,selectedPrompt==preset.id){selectedPrompt=preset.id;editingPromptId=preset.id;promptTitle=preset.title;promptDraft=preset.text;promptImported=preset.isImported;systemPrompt=preset.text;prefs.edit().putString("system_prompt",systemPrompt).putString("selected_prompt",selectedPrompt).apply()}};Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Button(onClick={editingPromptId=null;promptTitle="";promptDraft="";promptImported=false},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Create a new system prompt"}){Text("New Prompt")};OutlinedButton(onClick={a.importPrompt.launch(arrayOf("text/plain"))},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Import prompt from text file"}){Text("Import Prompt")}};if(promptImported){Text("Imported prompt (read-only)",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary);OutlinedButton(onClick={val baseTitle=promptTitle.ifBlank{"Imported prompt"};promptTitle="$baseTitle (Copy)";editingPromptId=null;promptImported=false;announce("Editable copy created")},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).semantics{contentDescription="Make editable copy of imported prompt"}){Text("Make Editable Copy")}};OutlinedTextField(promptTitle,{if(!promptImported)promptTitle=it},readOnly=promptImported,modifier=Modifier.fillMaxWidth(),label={Text("Prompt name")},singleLine=true);OutlinedTextField(promptDraft,{if(!promptImported)promptDraft=it},readOnly=promptImported,modifier=Modifier.fillMaxWidth().semantics{if(promptImported)stateDescription="Imported prompt, read-only"},label={Text("System prompt")},minLines=6);if(!promptImported){Button(onClick={if(promptTitle.isBlank()||promptDraft.isBlank())announce("Enter a prompt name and prompt text")else{val next=prompts.toMutableList();val index=editingPromptId?.let{id->next.indexOfFirst{it.id==id}}?:-1;val entry=PromptPreset(editingPromptId?:UUID.randomUUID().toString(),promptTitle.trim(),promptDraft,false);if(index>=0)next[index]=entry else next.add(entry);prompts=next;editingPromptId=entry.id;savePromptPresets(prefs,next);systemPrompt=entry.text;selectedPrompt=entry.id;saveSettings();announce("Prompt saved and selected")}},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Save and select this prompt"}){Text("Save Prompt")}};Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedButton(onClick={if(editingPromptId==null)announce("Select a prompt to delete")else if(prompts.size<=1)announce("Keep at least one prompt preset")else{val deleteId=editingPromptId!!;val next=prompts.filterNot{it.id==deleteId};if(next.size==prompts.size)announce("Select a prompt to delete")else{prompts=next;if(selectedPrompt==deleteId){val replacement=next.first();selectedPrompt=replacement.id;systemPrompt=replacement.text;promptTitle=replacement.title;promptDraft=replacement.text;promptImported=replacement.isImported;editingPromptId=replacement.id;saveSettings()}else{editingPromptId=selectedPrompt;next.firstOrNull{it.id==selectedPrompt}?.let{promptTitle=it.title;promptDraft=it.text;promptImported=it.isImported}};savePromptPresets(prefs,next);announce("Prompt deleted")}}},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Delete current prompt"}){Text("Delete Prompt")};OutlinedButton(onClick={if(promptDraft.isBlank())announce("Select or enter a prompt first")else{a.transferText=promptDraft;a.exportPrompt.launch((promptTitle.ifBlank{"lantern-prompt"}.replace(Regex("[^A-Za-z0-9_-]"),"_"))+".txt")}},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Export prompt as text file"}){Text("Export Prompt")}}}}
-   LanternScreen.BACKUP->{Column(Modifier.fillMaxSize().padding(padding).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){Text("Export server, speech, camera, accessibility, prompt presets, RAM Saver, and assistant preferences to a portable JSON file.");SettingSwitch("Include Chat History (text only)","Include saved conversations as text; image and audio payloads are omitted",includeChatHistoryBackup,{includeChatHistoryBackup=it;a.includeHistoryInBackup=it});Button(onClick={a.includeHistoryInBackup=includeChatHistoryBackup;a.exportBackup.launch("lantern-settings.json")},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Export all Lantern settings as JSON"}){Text("Export All Settings")};OutlinedButton(onClick={a.importBackup.launch(arrayOf("application/json","text/json"))},enabled=!busy,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Import and restore Lantern settings from JSON"}){Text("Import / Restore Settings")}}}
+   LanternScreen.BACKUP->{Column(Modifier.fillMaxSize().padding(padding).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){Text("Export server, speech, camera, accessibility, prompt presets, RAM Saver, and assistant preferences to a portable JSON file. API keys and server credentials are deliberately excluded. Existing keys on this device are retained for matching saved-server addresses when importing.");SettingSwitch("Include Chat History (text only)","Include saved conversations as text; image and audio payloads are omitted",includeChatHistoryBackup,{includeChatHistoryBackup=it;a.includeHistoryInBackup=it});Button(onClick={a.includeHistoryInBackup=includeChatHistoryBackup;a.exportBackup.launch("lantern-settings.json")},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Export credential-free Lantern settings as JSON"}){Text("Export Settings (No Credentials)")};OutlinedButton(onClick={a.importBackup.launch(arrayOf("application/json","text/json"))},enabled=!busy,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Import credential-free settings from JSON; server keys are not imported"}){Text("Import / Restore Settings")}}}
  }
 }
 if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null},title={Text("Permission or service needed")},text={Text(permissionIssue!!)},confirmButton={TextButton(onClick={permissionIssue=null;a.openAppSettings()}){Text("Open App Settings")}},dismissButton={TextButton(onClick={permissionIssue=null}){Text("Close")}})
