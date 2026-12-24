@@ -14,15 +14,23 @@ internal object ServerUrlValidator {
      * public host. HTTP remains available for local inference servers, but
      * callers should warn that private-LAN traffic is still unencrypted.
      */
+    fun isSafeConnectionTransport(rawBase: String): Boolean {
+        val normalized = normalize(rawBase)
+        if (normalized.isBlank()) return false
+        val uri = URI(normalized)
+        return uri.scheme.equals("https", ignoreCase = true) ||
+            isPrivateOrLocalHost(uri.host.orEmpty())
+    }
+
+    fun requireSafeConnectionTransport(rawBase: String) {
+        require(isSafeConnectionTransport(rawBase)) {
+            "Lantern refused this public HTTP connection because prompts and attachments would be unencrypted. Switch the server to HTTPS, or use a private LAN address."
+        }
+    }
+
     fun requireSafeBearerTransport(rawBase: String, bearerKey: String) {
         if (bearerKey.isBlank()) return
-        val normalized = normalize(rawBase)
-        require(normalized.isNotBlank()) { "The server URL is invalid." }
-        val uri = URI(normalized)
-        if (uri.scheme.equals("https", ignoreCase = true)) return
-        require(isPrivateOrLocalHost(uri.host.orEmpty())) {
-            "Lantern refused to send this API key over unencrypted HTTP to a public host. Switch the server to HTTPS. HTTP authentication is allowed only for local/private network addresses."
-        }
+        requireSafeConnectionTransport(rawBase)
     }
 
     internal fun isPrivateOrLocalHost(rawHost: String): Boolean {
@@ -30,6 +38,10 @@ internal object ServerUrlValidator {
         if (host == "localhost" || host.endsWith(".localhost") ||
             host.endsWith(".local") || host.endsWith(".home.arpa")
         ) return true
+
+        // Single-label hostnames are commonly supplied by local DNS or mDNS
+        // search domains. They are not public fully-qualified Internet hosts.
+        if (!host.contains('.') && !host.contains(':')) return host.isNotBlank()
 
         val octets = host.split('.').mapNotNull { it.toIntOrNull() }
         if (octets.size == 4 && octets.all { it in 0..255 }) {
