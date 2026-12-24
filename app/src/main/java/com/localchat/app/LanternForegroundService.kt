@@ -26,6 +26,8 @@ internal fun activeForegroundServiceTypes(generating: Boolean, speaking: Boolean
 class LanternForegroundService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var activeGenerating = false
+    private var activeSpeaking = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -47,6 +49,8 @@ class LanternForegroundService : Service() {
         }
         val generating = intent?.getBooleanExtra(EXTRA_GENERATING, true) ?: true
         val speaking = intent?.getBooleanExtra(EXTRA_SPEAKING, false) ?: false
+        activeGenerating = generating
+        activeSpeaking = speaking
         val text = intent?.getStringExtra(EXTRA_STATUS) ?: when {
             generating && speaking -> "Lantern is generating and speaking…"
             speaking -> "Lantern is speaking…"
@@ -60,7 +64,36 @@ class LanternForegroundService : Service() {
         return START_NOT_STICKY
     }
 
+    /**
+     * Android 15+ calls this when a foreground-service type reaches its system
+     * time limit. Stop data-sync work within the grace period. If speech is
+     * still active, keep only the mediaPlayback type instead of stopping the
+     * user's spoken response.
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        super.onTimeout(startId, fgsType)
+        if ((fgsType and ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) == 0) return
+
+        Log.w(TAG, "dataSync foreground-service time limit reached; ending generation work")
+        activeGenerating = false
+
+        if (activeSpeaking && Build.VERSION.SDK_INT >= 29) {
+            if (promoteToForeground("Lantern is speaking…", generating = false, speaking = true)) {
+                acquireLocks(generating = false, speaking = true)
+                return
+            }
+        }
+
+        if (stopSelfResult(startId)) {
+            activeSpeaking = false
+            releaseLocks()
+            stopForegroundCompat()
+        }
+    }
+
     override fun onDestroy() {
+        activeGenerating = false
+        activeSpeaking = false
         releaseLocks()
         stopForegroundCompat()
         super.onDestroy()
