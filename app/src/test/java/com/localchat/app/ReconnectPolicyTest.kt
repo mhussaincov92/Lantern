@@ -7,6 +7,43 @@ import org.junit.Test
 
 class ReconnectPolicyTest {
     @Test
+    fun authenticationAndNonRetryableProviderResponsesWaitForUserAction() {
+        assertEquals(
+            ReconnectAttemptOutcome.WAIT_FOR_USER,
+            ReconnectPolicy.outcomeForFailure(
+                ProviderAuthenticationException(401, "API key rejected")
+            )
+        )
+        assertEquals(
+            ReconnectAttemptOutcome.WAIT_FOR_USER,
+            ReconnectPolicy.outcomeForFailure(
+                ProviderHttpException(404, "Model endpoint not found")
+            )
+        )
+        assertEquals(
+            ReconnectAttemptOutcome.WAIT_FOR_USER,
+            ReconnectPolicy.outcomeForFailure(
+                ProviderHttpException(422, "Invalid request")
+            )
+        )
+    }
+
+    @Test
+    fun transientProviderResponsesAndNetworkFailuresRemainRetryable() {
+        listOf(408, 425, 429, 500, 502, 503, 599).forEach { status ->
+            assertEquals(
+                "HTTP $status",
+                ReconnectAttemptOutcome.RETRY,
+                ReconnectPolicy.outcomeForFailure(ProviderHttpException(status, "temporary"))
+            )
+        }
+        assertEquals(
+            ReconnectAttemptOutcome.RETRY,
+            ReconnectPolicy.outcomeForFailure(java.io.IOException("connection reset"))
+        )
+    }
+
+    @Test
     fun retryDelayUsesCappedExponentialBackoff() {
         assertEquals(0L, ReconnectPolicy.delayAfterFailureMs(0))
         assertEquals(5_000L, ReconnectPolicy.delayAfterFailureMs(1))
