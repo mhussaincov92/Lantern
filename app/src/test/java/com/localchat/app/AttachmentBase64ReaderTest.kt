@@ -51,6 +51,30 @@ class AttachmentBase64ReaderTest {
     }
 
     @Test
+    fun enforcesHardReadLimitEvenWithoutRecordedMetadata() {
+        val error = runCatching {
+            AttachmentBase64Reader.encode(
+                ByteArrayInputStream(byteArrayOf(1, 2, 3, 4)),
+                maxBytes = 3
+            )
+        }.exceptionOrNull()
+
+        assertTrue(error is IllegalStateException)
+    }
+
+    @Test
+    fun rejectsRecordedSizeAboveGlobalAttachmentLimitBeforeReading() {
+        val error = runCatching {
+            AttachmentBase64Reader.encode(
+                ByteArrayInputStream(byteArrayOf(1, 2, 3)),
+                expectedByteSize = AttachmentFileWriter.MAX_ATTACHMENT_BYTES + 1
+            )
+        }.exceptionOrNull()
+
+        assertTrue(error is IllegalArgumentException)
+    }
+
+    @Test
     fun rejectsChecksumMismatch() {
         val bytes = byteArrayOf(1, 2, 3)
 
