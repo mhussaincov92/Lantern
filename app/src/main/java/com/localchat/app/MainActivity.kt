@@ -380,6 +380,10 @@ class MainActivity:ComponentActivity(){
  }
  fun requestAudioRecording(){
   if(isRecordingAudioFlag){stopWavRecording();return}
+  if(voiceRecognitionActive){
+   announce("Finish or cancel voice recognition before starting an audio recording.")
+   return
+  }
   voiceLaunchJob?.cancel()
   voiceLaunchJob=null
   pendingVoice=null
@@ -1207,7 +1211,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
        val count=estimateTokens(newAnswer)
        if(turns.lastOrNull()?.id==newTurn.id)turns=turns.dropLast(1)+last.copy(answer=newAnswer,tokenCount=count)
        val parsed=parseThink(newAnswer)
-       if(parsed.isThinking&&!announcedThinking){announcedThinking=true;liveStatus="Thinking…";announce("Thinking…")}
+       if(parsed.isThinking&&!announcedThinking){announcedThinking=true;liveStatus="Thinking…"}
        else if(!parsed.isThinking&&parsed.visibleText.isNotBlank()){
         liveStatus="Generating…"
         if(useStreamingTts){
