@@ -11,7 +11,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import android.os.PowerManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 
@@ -27,8 +26,6 @@ internal fun speechForegroundServiceType(): Int =
  * notification and lifecycle only. It does not keep CPU/Wi-Fi locks.
  */
 class LanternSpeechForegroundService : Service() {
-    private var wakeLock: PowerManager.WakeLock? = null
-
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -39,7 +36,6 @@ class LanternSpeechForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             if (stopSelfResult(startId)) {
-                releaseWakeLock()
                 stopForegroundCompat()
             }
             return START_NOT_STICKY
@@ -49,39 +45,12 @@ class LanternSpeechForegroundService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        acquireWakeLock()
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
-        releaseWakeLock()
         stopForegroundCompat()
         super.onDestroy()
-    }
-
-    private fun acquireWakeLock() {
-        runCatching {
-            if (wakeLock == null) {
-                val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
-                wakeLock = powerManager.newWakeLock(
-                    PowerManager.PARTIAL_WAKE_LOCK,
-                    "Lantern::SpeechPlaybackLock"
-                ).apply {
-                    setReferenceCounted(false)
-                }
-            }
-            if (wakeLock?.isHeld != true) {
-                wakeLock?.acquire(MAX_SPEECH_WAKE_LOCK_MS)
-            }
-        }.onFailure {
-            Log.w(TAG, "Could not acquire speech CPU wake lock: ${it.message}")
-        }
-    }
-
-    private fun releaseWakeLock() {
-        runCatching {
-            if (wakeLock?.isHeld == true) wakeLock?.release()
-        }
     }
 
     private fun ensureNotificationChannel() {
@@ -150,8 +119,6 @@ class LanternSpeechForegroundService : Service() {
         private const val TAG = "LanternSpeechService"
         private const val CHANNEL_ID = "lantern_speech_playback"
         private const val NOTIFICATION_ID = 4102
-        // Long enough for spoken replies, but never an indefinite CPU lease.
-        private const val MAX_SPEECH_WAKE_LOCK_MS = 2L * 60L * 60L * 1000L
         private const val ACTION_START = "com.localchat.app.ACTION_START_SPEECH"
         private const val ACTION_STOP = "com.localchat.app.ACTION_STOP_SPEECH"
 
