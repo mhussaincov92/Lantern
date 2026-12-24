@@ -139,9 +139,15 @@ class LocalRecognitionService : RecognitionService() {
         val candidates = packageManager.queryIntentServices(intent, 0)
             .mapNotNull { resolveInfo ->
                 val info = resolveInfo.serviceInfo ?: return@mapNotNull null
-                if (!info.exported ||
-                    info.packageName == packageName ||
-                    info.permission != BIND_SPEECH_RECOGNITION_PERMISSION
+                val canBind = info.permission.isNullOrBlank() ||
+                    packageManager.checkPermission(info.permission, packageName) ==
+                        PackageManager.PERMISSION_GRANTED
+                if (!RecognitionServiceDelegatePolicy.isBindableExternalRecognizer(
+                        ownPackageName = packageName,
+                        candidatePackageName = info.packageName,
+                        exported = info.exported,
+                        canHoldRequiredPermission = canBind
+                    )
                 ) {
                     return@mapNotNull null
                 }

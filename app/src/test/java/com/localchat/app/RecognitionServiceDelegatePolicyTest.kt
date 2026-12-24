@@ -49,4 +49,53 @@ class RecognitionServiceDelegatePolicyTest {
             )
         )
     }
+
+
+    @Test
+    fun unprotectedExportedExternalRecognizerCanBeUsedByTheBridge() {
+        assertEquals(
+            true,
+            RecognitionServiceDelegatePolicy.isBindableExternalRecognizer(
+                ownPackageName = "com.localchat.app",
+                candidatePackageName = "com.example.speech",
+                exported = true,
+                canHoldRequiredPermission = true
+            )
+        )
+    }
+
+    @Test
+    fun recognizerProtectedByPermissionLanternCannotHoldIsRejected() {
+        assertEquals(
+            false,
+            RecognitionServiceDelegatePolicy.isBindableExternalRecognizer(
+                ownPackageName = "com.localchat.app",
+                candidatePackageName = "com.example.speech",
+                exported = true,
+                canHoldRequiredPermission = false
+            )
+        )
+    }
+
+    @Test
+    fun unexportedAndSelfHostedRecognizersAreRejected() {
+        assertEquals(
+            false,
+            RecognitionServiceDelegatePolicy.isBindableExternalRecognizer(
+                ownPackageName = "com.localchat.app",
+                candidatePackageName = "com.example.speech",
+                exported = false,
+                canHoldRequiredPermission = true
+            )
+        )
+        assertEquals(
+            false,
+            RecognitionServiceDelegatePolicy.isBindableExternalRecognizer(
+                ownPackageName = "com.localchat.app",
+                candidatePackageName = "com.localchat.app",
+                exported = true,
+                canHoldRequiredPermission = true
+            )
+        )
+    }
 }
