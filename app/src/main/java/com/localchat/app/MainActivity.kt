@@ -98,7 +98,11 @@ class MainActivity:ComponentActivity(){
  private lateinit var tts:TextToSpeech;var isTtsReady=false;private var ttsGeneration=0;private var activeVoiceName:String?=null;private var queuedSpeech:String?=null;private val ttsQueue=ArrayDeque<String>();private var isQueueActive=false;private var streamSessionOpen=false;private var utteranceSequence=0L;private var activeUtteranceId:String?=null;private var speechRateValue=1f;private val toneGenerator by lazy{ToneGenerator(AudioManager.STREAM_NOTIFICATION,45)}
  var includeHistoryInBackup=false
  private val imageDecodePermit=Semaphore(1)
- var activeStreamingCall:Call?=null
+ @Volatile var activeStreamingCall:Call?=null
+  set(value){
+   field=value
+   (application as? LanternApplication)?.setActiveStreamingCall(value)
+  }
  var availableTtsEngines:List<Pair<String,String>> = emptyList(); private set
  var availableTtsVoices:List<TtsVoiceOption> = emptyList(); private set
  var onTtsCatalogChanged:(()->Unit)?=null
