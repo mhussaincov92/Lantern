@@ -502,12 +502,20 @@ class MainActivity:ComponentActivity(){
    val pcmOut=ByteArrayOutputStream()
    val buf=ByteArray(minBuf)
    val maxPcmBytes=sampleRate*2*60 // 60s max at 16kHz 16-bit mono
+   var readErrorCode:Int?=null
    try{
     delay(450)
     recorder.startRecording()
     while(isActive&&isRecordingAudioFlag&&pcmOut.size()<maxPcmBytes){
      val read=recorder.read(buf,0,minOf(buf.size,maxPcmBytes-pcmOut.size()))
-     if(read>0)pcmOut.write(buf,0,read)
+     when(val outcome=classifyAudioRecordReadResult(read)){
+      is AudioRecordReadOutcome.Data -> pcmOut.write(buf,0,outcome.bytesRead)
+      AudioRecordReadOutcome.NoData -> delay(10)
+      is AudioRecordReadOutcome.Error -> {
+       readErrorCode=outcome.code
+       break
+      }
+     }
     }
    }catch(_:Exception){
    }finally{
@@ -518,8 +526,10 @@ class MainActivity:ComponentActivity(){
     withContext(Dispatchers.Main){
      onAudioRecordingState?.invoke(false)
      if(pcmBytes.isEmpty()){
-      announce("No audio was recorded.")
+      if(readErrorCode!=null)announce("The microphone became unavailable. No audio was recorded.")
+      else announce("No audio was recorded.")
      }else{
+      if(readErrorCode!=null)announce("The microphone became unavailable. Attaching the audio captured so far.")
       val wavBytes=buildWavBytes(pcmBytes,sampleRate,1,16)
       val b64=Base64.encodeToString(wavBytes,Base64.NO_WRAP)
       val secs=((pcmBytes.size.toDouble()/(sampleRate*2))+0.5).toInt().coerceAtLeast(1)
