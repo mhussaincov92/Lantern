@@ -11,7 +11,6 @@ import android.media.ToneGenerator
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.os.Build
 import android.view.WindowManager
 import android.net.Uri
@@ -800,7 +799,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
  var prompts by remember{mutableStateOf(loadPromptPresets(prefs))};var promptTitle by remember{mutableStateOf("")};var promptDraft by remember{mutableStateOf("")};var promptImported by remember{mutableStateOf(false)};var editingPromptId by remember{mutableStateOf<String?>(null)};var selectedPrompt by remember{mutableStateOf(loadSelectedPromptId(prefs,prompts))};var ttsRefresh by remember{mutableIntStateOf(0)};var ttsReturnScreen by remember{mutableStateOf(LanternScreen.VOICE_SETTINGS)}
  var trimContext by remember{mutableStateOf(prefs.getBoolean("trim_context",true))};var omitImages by remember{mutableStateOf(prefs.getBoolean("omit_images",true))};var ultraLowRam by remember{mutableStateOf(prefs.getBoolean("ultra_low_ram",false))};var showSpeed by remember{mutableStateOf(prefs.getBoolean("show_speed",true))};var speakSpeed by remember{mutableStateOf(prefs.getBoolean("speak_speed",false))};var showOcr by remember{mutableStateOf(prefs.getBoolean("show_ocr",true))};var keepAwake by remember{mutableStateOf(prefs.getBoolean("keep_awake",true))};var audioCues by remember{mutableStateOf(prefs.getBoolean("audio_cues",true))};var singleImageOpenAi by remember{mutableStateOf(prefs.getBoolean("single_image_openai",false))}
  var stripThinkFromTts by remember{mutableStateOf(prefs.getBoolean("strip_think_tts",true))};var noThinkMode by remember{mutableStateOf(prefs.getBoolean("no_think_mode",false))};var streamTts by remember{mutableStateOf(prefs.getBoolean("stream_tts",true))};var combineTtsScreens by remember{mutableStateOf(prefs.getBoolean("combine_tts_screens",false))};var includeChatHistoryBackup by remember{mutableStateOf(false)}
-  var turns by remember{mutableStateOf(if(a.isIncomingShare)emptyList()else loadCurrentTurns(prefs))};var activeConversationId by remember{mutableStateOf<String?>(null)};var activeConversationSelection by remember{mutableIntStateOf(0)};var storedHistory by remember{mutableStateOf(emptyList<StoredConversationSummary>())};var imageBatchCount by remember{mutableIntStateOf(0)};var shareAutoRead by remember{mutableStateOf(a.initialImage!=null||a.initialImages.isNotEmpty())};var input by remember{mutableStateOf("")};var images by remember{mutableStateOf(emptyList<String>())};var attachedAudio by remember{mutableStateOf<String?>(null)};var attachedAudioSecs by remember{mutableIntStateOf(0)};var recordingAudio by remember{mutableStateOf(false)};var servers by remember{mutableStateOf(listOf<Server>())};var savedServers by remember{mutableStateOf(loadSavedServers(prefs))};var models by remember{mutableStateOf(emptyList<ModelOption>())};var modelReturnScreen by remember{mutableStateOf(LanternScreen.SERVER_SETUP)};var scanning by remember{mutableStateOf(false)};var testing by remember{mutableStateOf(false)};var serverStatus by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)};var speaking by remember{mutableStateOf(false)};var liveStatus by remember{mutableStateOf("")};var liveSpeed by remember{mutableStateOf("")};var requestError by remember{mutableStateOf<String?>(null)};var permissionIssue by remember{mutableStateOf<String?>(null)};var conn by remember{mutableStateOf<Call?>(null)};var work by remember{mutableStateOf<Job?>(null)};var activePointerUpdate by remember{mutableStateOf<Job?>(null)};var livenessJob by remember{mutableStateOf<Job?>(null)};var reconnectJob by remember{mutableStateOf<Job?>(null)};var disconnected by remember{mutableStateOf(false)};var connectionBanner by remember{mutableStateOf("")};var wifiConnected by remember{mutableStateOf(isWifiCurrentlyConnected(ctx))};var reconnectTrigger by remember{mutableIntStateOf(0)};var menuIndex by remember{mutableIntStateOf(-1)}
+  var turns by remember{mutableStateOf(if(a.isIncomingShare)emptyList()else loadCurrentTurns(prefs))};var activeConversationId by remember{mutableStateOf<String?>(null)};var activeConversationSelection by remember{mutableIntStateOf(0)};var storedHistory by remember{mutableStateOf(emptyList<StoredConversationSummary>())};var imageBatchCount by remember{mutableIntStateOf(0)};var shareAutoRead by remember{mutableStateOf(a.initialImage!=null||a.initialImages.isNotEmpty())};var input by remember{mutableStateOf("")};var images by remember{mutableStateOf(emptyList<String>())};var attachedAudio by remember{mutableStateOf<String?>(null)};var attachedAudioSecs by remember{mutableIntStateOf(0)};var recordingAudio by remember{mutableStateOf(false)};var servers by remember{mutableStateOf(listOf<Server>())};var savedServers by remember{mutableStateOf(loadSavedServers(prefs))};var models by remember{mutableStateOf(emptyList<ModelOption>())};var modelReturnScreen by remember{mutableStateOf(LanternScreen.SERVER_SETUP)};var scanning by remember{mutableStateOf(false)};var testing by remember{mutableStateOf(false)};var serverStatus by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)};var speaking by remember{mutableStateOf(false)};var liveStatus by remember{mutableStateOf("")};var liveSpeed by remember{mutableStateOf("")};var requestError by remember{mutableStateOf<String?>(null)};var permissionIssue by remember{mutableStateOf<String?>(null)};var conn by remember{mutableStateOf<Call?>(null)};var work by remember{mutableStateOf<Job?>(null)};var activePointerUpdate by remember{mutableStateOf<Job?>(null)};var livenessJob by remember{mutableStateOf<Job?>(null)};var reconnectJob by remember{mutableStateOf<Job?>(null)};var disconnected by remember{mutableStateOf(false)};var connectionBanner by remember{mutableStateOf("")};var networkAvailable by remember{mutableStateOf(isDefaultNetworkAvailable(ctx))};var reconnectTrigger by remember{mutableIntStateOf(0)};var menuIndex by remember{mutableIntStateOf(-1)}
  fun announce(text:String){a.announce(text)}
   fun saveSettings(){prefs.edit().putString("url",base).putString("model",model).putString("key",CredentialVault.encrypt(key)).putBoolean("auto_start",autoStart).putBoolean("auto_read",autoRead).putFloat("speech_rate",speechRate).putString("system_prompt",systemPrompt).putBoolean("trim_context",trimContext).putBoolean("omit_images",omitImages).putBoolean("ultra_low_ram",ultraLowRam).putBoolean("show_speed",showSpeed).putBoolean("speak_speed",speakSpeed).putBoolean("show_ocr",showOcr).putBoolean("keep_awake",keepAwake).putBoolean("audio_cues",audioCues).putInt("camera_countdown",cameraCountdown).putBoolean("camera_haptics",cameraHaptics).putBoolean("volume_shutter",volumeShutter).putBoolean("single_image_openai",singleImageOpenAi).putBoolean("guided_focus_cues",focusCues).putBoolean("focus_lock_haptic",focusHaptic).putBoolean("focus_lock_speech",focusSpeech).putBoolean("auto_torch_low_light",autoTorch).putBoolean("handsfree_loop",handsfreeLoop).putBoolean("quick_chat",quickChat).putBoolean("volume_down_voice",volumeDownVoice).putString("selected_prompt",selectedPrompt).putBoolean("strip_think_tts",stripThinkFromTts).putBoolean("no_think_mode",noThinkMode).putBoolean("stream_tts",streamTts).putBoolean("combine_tts_screens",combineTtsScreens).apply()}
   fun saveHistory(){if(turns.isEmpty())return;val title=turns.first().user.lineSequence().first().take(48).ifBlank{"New chat"};val arr=JSONArray();turns.forEach{t->val attached=t.images.ifEmpty{t.image?.let(::listOf).orEmpty()};val hasImages=attached.isNotEmpty()||t.imageReferences.isNotEmpty();val userLabel=buildString{append(t.user);if(omitImages&&hasImages)append(" [Photo attached]");if(t.audio!=null||t.audioReference!=null)append(" [Audio attached]")};val item=JSONObject().put("user",userLabel).put("answer",t.answer).put("tokens",t.tokenCount).put("speed",t.speedTps);if(!omitImages&&attached.isNotEmpty())item.put("images",JSONArray(attached));arr.put(item)};val history=runCatching{JSONObject(prefs.getString("history","{}"))}.getOrDefault(JSONObject());val times=runCatching{JSONObject(prefs.getString("history_times","{}"))}.getOrDefault(JSONObject());history.put(title,arr);times.put(title,System.currentTimeMillis());prefs.edit().putString("history",history.toString()).putString("history_times",times.toString()).putString("current_chat",arr.toString()).apply()}
@@ -941,8 +940,8 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
  }
  fun reconnectNow(){
   if(base.isBlank())return
-  if(!wifiConnected){
-   announce("Wi-Fi disconnected")
+  if(!networkAvailable){
+   announce("No active network connection")
    return
   }
   if(!disconnected)return
@@ -1093,7 +1092,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
       livenessJob=a.lifecycleScope.launch(Dispatchers.IO){
        var consecutiveFailures=0
        while(isActive&&busy){
-        delay(5000)
+        delay(15_000)
         if(!busy)break
         val alive=checkServerLiveness(requestBase,requestKey,requestApiProtocol,requestServerType)
         if(alive){
@@ -1279,53 +1278,96 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     }
    }
   }
-  LaunchedEffect(disconnected,wifiConnected,reconnectTrigger,base){
-   if(!disconnected||!wifiConnected||base.isBlank())return@LaunchedEffect
+  LaunchedEffect(disconnected,networkAvailable,reconnectTrigger,base){
+   if(!disconnected||!networkAvailable||base.isBlank())return@LaunchedEffect
    reconnectJob?.cancel()
+
+   // Snapshot the endpoint and credentials on Main. A network scan must never
+   // redirect this loop to some other host merely because it answers on the
+   // same port.
+   val reconnectBase=base
+   val reconnectKey=key
+   val reconnectProtocol=activeApiProtocol()
+   val reconnectServerType=activeServerType()
+   val reconnectUri=runCatching{URI(ServerUrlValidator.normalize(reconnectBase))}.getOrNull()
+   val reconnectHost=reconnectUri?.host.orEmpty()
+   val reconnectPort=reconnectUri?.port?.takeIf{it in 1..65535}?:11434
+   val isLocalEndpoint=ServerUrlValidator.isPrivateOrLocalHost(reconnectHost)
+
    reconnectJob=a.lifecycleScope.launch(Dispatchers.IO){
     var failures=0
     var lastSubnetScanAt=0L
-    val port=runCatching{URI(normalizeServerUrl(base)).port}.getOrDefault(-1).let{if(it>0)it else 11434}
-    while(isActive&&disconnected&&wifiConnected){
-     if(checkServerLiveness(base,key,activeApiProtocol(),activeServerType())){
-      if(handleReconnected(base,activeApiProtocol(),activeServerType()))break
-     }
+    while(isActive){
+     val alive=checkServerLiveness(
+      reconnectBase,
+      reconnectKey,
+      reconnectProtocol,
+      reconnectServerType
+     )
+     if(alive&&handleReconnected(reconnectBase,reconnectProtocol,reconnectServerType))break
+
      failures++
      val now=System.currentTimeMillis()
-     if(failures>=6&&(lastSubnetScanAt==0L||now-lastSubnetScanAt>=120_000L)){
-      val found=discoverSinglePort(ctx,port,activeServerType()=="lm_studio").firstOrNull()
+     val elapsedSinceScan=if(lastSubnetScanAt==0L)Long.MAX_VALUE else now-lastSubnetScanAt
+     if(
+      isLocalEndpoint&&
+      ReconnectPolicy.shouldRunSubnetDiscovery(failures,elapsedSinceScan)
+     ){
+      val found=discoverSinglePort(
+       ctx,
+       reconnectPort,
+       reconnectServerType=="lm_studio"
+      )
       lastSubnetScanAt=System.currentTimeMillis()
-      if(found!=null&&handleReconnected(found.base,found.apiProtocol,found.serverType))break
+      if(found.isNotEmpty()){
+       withContext(Dispatchers.Main){
+        servers=found
+        val message="The configured server is still unavailable. Found ${found.size} other compatible local server${if(found.size==1)"" else "s"}. Lantern has not switched servers automatically. Review Server Setup to choose one."
+        connectionBanner=message
+        serverStatus=message
+        announce(message)
+       }
+      }
      }
-     delay(10_000)
+     delay(ReconnectPolicy.delayAfterFailureMs(failures))
     }
    }
   }
   DisposableEffect(Unit){
    val cm=ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-   val req=NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build()
+   var currentDefaultNetwork:Network?=null
    val cb=object:ConnectivityManager.NetworkCallback(){
     override fun onAvailable(network:Network){
      a.runOnUiThread{
-      wifiConnected=true
+      currentDefaultNetwork=network
+      networkAvailable=true
       if(disconnected)reconnectTrigger++
      }
     }
     override fun onLost(network:Network){
      a.runOnUiThread{
-      if(!isWifiCurrentlyConnected(ctx)){
-       wifiConnected=false
-       triggerDisconnect("Wi-Fi disconnected")
+      // Ignore loss of the previous default if Android has already delivered
+      // the replacement default network.
+      if(currentDefaultNetwork==network){
+       currentDefaultNetwork=null
+       networkAvailable=false
+       triggerDisconnect("Network connection lost. Lantern will retry when a network is available.")
       }
      }
     }
+    override fun onCapabilitiesChanged(network:Network,capabilities:NetworkCapabilities){
+     if(network!=currentDefaultNetwork)return
+     if(disconnected){
+      a.runOnUiThread{reconnectTrigger++}
+     }
+    }
    }
-   runCatching{cm.registerNetworkCallback(req,cb)}
+   runCatching{cm.registerDefaultNetworkCallback(cb)}
+    .onFailure{Log.w("LanternNetwork","Could not register default network callback: ${it.message}")}
    onDispose{
     runCatching{cm.unregisterNetworkCallback(cb)}
     livenessJob?.cancel()
     reconnectJob?.cancel()
-    LanternForegroundService.sync(a,false,false)
     a.onPermissionIssue=null;a.onAudioClip=null;a.onAudioRecordingState=null;a.onImages=null;a.onImageBatchState=null;a.onTextFile=null;a.onHandsFreeVoice=null;a.onTtsFinished=null;a.onPromptImported=null;a.onTtsCatalogChanged=null;a.onTtsError=null;a.onSpeakingState=null;a.onImage=null;a.onQuickImage=null;a.onQuickImages=null
    }
   }
@@ -1969,11 +2011,9 @@ private val chatClient=OkHttpClient.Builder()
  .followRedirects(false)
  .followSslRedirects(false)
  .build()
-private fun isWifiCurrentlyConnected(context:Context):Boolean{
+private fun isDefaultNetworkAvailable(context:Context):Boolean{
  val cm=context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
- val net=cm.activeNetwork?:return false
- val caps=cm.getNetworkCapabilities(net)?:return false
- return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+ return cm.activeNetwork!=null
 }
 private suspend fun checkServerLiveness(base:String,key:String,apiProtocol:String,serverType:String=""):Boolean=withContext(Dispatchers.IO){
  if(base.isBlank()||apiProtocol.isBlank())return@withContext false
