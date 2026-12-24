@@ -69,6 +69,18 @@ class ServerUrlValidatorTest {
         assertTrue(failure is IllegalArgumentException)
     }
 
+    @Test fun numericPrivatePrefixesInsidePublicHostnamesAreNotTreatedAsPrivate() {
+        listOf(
+            "192.168.1.5.attacker.example",
+            "10.0.0.7.public.example",
+            "127.0.0.1.attacker.test",
+            "172.16.0.1.example.org"
+        ).forEach { host ->
+            assertTrue("$host must not be classified as local", !ServerUrlValidator.isPrivateOrLocalHost(host))
+            assertTrue("$host must not be allowed over HTTP", !ServerUrlValidator.isSafeConnectionTransport("http://$host"))
+        }
+    }
+
     @Test fun allowsPrivateLanHttpConnectionsWithoutKeys() {
         assertTrue(ServerUrlValidator.isSafeConnectionTransport("http://192.168.1.20:11434"))
         ServerUrlValidator.requireSafeConnectionTransport("http://192.168.1.20:11434")
