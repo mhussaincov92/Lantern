@@ -1058,6 +1058,10 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   connectAndLoadModels(server.base,credential,navigateOnSuccess=true,fromScreen=LanternScreen.SERVER_SETUP,knownProtocol=server.apiProtocol,knownServerType=server.serverType)
  }
  fun send(){
+   if(!busy&&disconnected){
+    announce("Lantern is reconnecting to the configured server. Wait for it to reconnect before sending another message.")
+    return
+   }
    if(!busy&&activeServerType()=="lm_studio"&&models.none{it.id==model&&it.isDownloaded}){announce("The selected LM Studio model is not loaded. Open LM Studio Model Settings and load it before chatting.");return}
    if(!busy&&models.none{it.id==model&&it.isDownloaded}){announce("No available model is selected. Connect to a server and select an available model before chatting.");return}
    if(busy){
