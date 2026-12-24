@@ -27,6 +27,7 @@ class LocalVoiceInteractionSessionService : VoiceInteractionSessionService() {
  */
 class LocalSession(context: Context) : VoiceInteractionSession(context) {
     private var statusText: TextView? = null
+    private var chatLaunchInProgress = false
 
     private fun dp(value: Int): Int =
         (value * context.resources.displayMetrics.density + 0.5f).toInt()
@@ -72,6 +73,10 @@ class LocalSession(context: Context) : VoiceInteractionSession(context) {
             contentDescription = "Open Lantern chat"
             minHeight = dp(56)
             setOnClickListener {
+                // A second activation can arrive before the voice-interaction
+                // window is fully hidden. Only one chat launch may be in flight.
+                if (chatLaunchInProgress) return@setOnClickListener
+                chatLaunchInProgress = true
                 val launch = Intent(context, MainActivity::class.java)
                     .setAction(Intent.ACTION_ASSIST)
                     .putExtra(AssistantLaunchToken.EXTRA, AssistantLaunchToken.issue())
@@ -80,6 +85,7 @@ class LocalSession(context: Context) : VoiceInteractionSession(context) {
                     startVoiceActivity(launch)
                     hide()
                 }.onFailure { error ->
+                    chatLaunchInProgress = false
                     val message = "Lantern could not open chat: ${error.message ?: "unknown error"}"
                     statusText?.text = message
                     statusText?.announceForAccessibility(message)
@@ -112,6 +118,8 @@ class LocalSession(context: Context) : VoiceInteractionSession(context) {
 
     override fun onShow(args: android.os.Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        // The framework may reuse this session for a later assistant invocation.
+        chatLaunchInProgress = false
         val message =
             "Lantern is ready. It will not read the current screen unless you explicitly share content."
         statusText?.text = message
