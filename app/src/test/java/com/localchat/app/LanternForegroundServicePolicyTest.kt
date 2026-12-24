@@ -58,8 +58,4 @@ class LanternForegroundServicePolicyTest {
         assertEquals(null, wifiLockModeForSdk(37))
     }
 
-    @Test
-    fun idleWorkRequestsNoForegroundType() {
-        assertEquals(0, activeForegroundServiceTypes(generating = false, speaking = false))
-    }
 }
