@@ -1910,7 +1910,7 @@ private suspend fun checkServerLiveness(base:String,key:String,apiProtocol:Strin
  try{
   c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection
   c.connectTimeout=3000;c.readTimeout=3000
-  if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
+  if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
   val code=c.responseCode
   // llama.cpp uses 503 while the model is still loading. That is a reachable
   // server, although it is not ready to accept inference yet.
@@ -1991,7 +1991,7 @@ private fun readKoboldCppVersion(base:String,key:String="",quickProbe:Boolean=fa
  return try{
   c=URL(base.trimEnd('/')+"/api/extra/version").openConnection() as HttpURLConnection
   c.connectTimeout=if(quickProbe)1000 else 2500;c.readTimeout=if(quickProbe)1500 else 4000
-  if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
+  if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
   val code=c.responseCode
   if(code !in 200..299)return null
   val payload=JSONObject(c.inputStream.bufferedReader().use{it.readText()})
@@ -2009,7 +2009,7 @@ private fun readLmStudioModels(base:String,key:String="",quickProbe:Boolean=fals
   try{
    c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection
    c.connectTimeout=if(quickProbe)1000 else 2500;c.readTimeout=if(quickProbe)1500 else 4000
-   if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
+   if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
    val code=c.responseCode
    if(code !in 200..299){
     Log.d("LanternNetwork","LM Studio model discovery endpoint=$path HTTP $code")
@@ -2042,7 +2042,7 @@ private fun readLanternKbHealth(base:String,key:String,quickProbe:Boolean=false)
   c=URL(base.trimEnd('/')+"/health").openConnection() as HttpURLConnection
   c.connectTimeout=if(quickProbe)1000 else 2500
   c.readTimeout=if(quickProbe)1500 else 4000
-  if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
+  if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
   if(c.responseCode !in 200..299)return null
   ServerMetadataParser.parseLanternKbHealth(JSONObject(c.inputStream.bufferedReader().use{it.readText()}))
  }catch(e:Exception){
@@ -2055,7 +2055,7 @@ private fun readModelEndpoint(base:String,path:String,arrayKey:String,key:String
  return try{
   c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection
   c.connectTimeout=if(quickProbe)1000 else 2500;c.readTimeout=if(quickProbe)1500 else 4000
-  if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
+  if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
   if(c.responseCode !in 200..299)return null
   val json=JSONObject(c.inputStream.bufferedReader().use{it.readText()})
   val catalogue=ServerMetadataParser.parseOpenAiModelCatalog(json,arrayKey)?:return null
@@ -2068,7 +2068,7 @@ private fun fetchLoadedModelIds(base:String,key:String):Pair<Boolean,Set<String>
  val c=URL(endpoint).openConnection() as HttpURLConnection
  return try{
   c.connectTimeout=2000;c.readTimeout=2000
-  if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
+  if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
   if(c.responseCode !in 200..299) return false to emptySet()
   val payload=c.inputStream.bufferedReader().use{it.readText()}.trim()
   val ids=mutableSetOf<String>()
@@ -2105,7 +2105,7 @@ private fun fetchOllamaRuntimeInfo(base:String,key:String):Pair<String,List<Stri
   return try{
    c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection
    c.connectTimeout=1800;c.readTimeout=1800
-   if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
+   if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
    if(c.responseCode !in 200..299)return null
    JSONObject(c.inputStream.bufferedReader().use{it.readText()})
   }catch(_:Exception){null}finally{runCatching{c?.disconnect()}}
@@ -2145,7 +2145,7 @@ private suspend fun fetchModels(base:String,key:String,knownProtocol:String="",k
   val payload=if(discovered!=null)"" else {
    val connection=c!!
    connection.connectTimeout=5000;connection.readTimeout=5000
-   if(key.isNotBlank())connection.setRequestProperty("Authorization","Bearer $key")
+   if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);connection.setRequestProperty("Authorization","Bearer $key")}
    val code=connection.responseCode
    val body=(if(code in 200..299)connection.inputStream else connection.errorStream)?.bufferedReader()?.use{it.readText()}.orEmpty()
    if(code !in 200..299)throw IllegalStateException("HTTP $code: ${serverMessage(body)}")
@@ -2182,7 +2182,7 @@ private suspend fun fetchKoboldCppDiagnostics(base:String,key:String):String=wit
   return try{
    connection=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection
    connection.connectTimeout=3000;connection.readTimeout=4000
-   if(key.isNotBlank())connection.setRequestProperty("Authorization","Bearer $key")
+   if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);connection.setRequestProperty("Authorization","Bearer $key")}
    if(connection.responseCode !in 200..299)return null
    connection.inputStream.bufferedReader().use{it.readText()}
   }catch(error:Exception){
@@ -2223,7 +2223,7 @@ private suspend fun loadLmStudioModel(base:String,key:String,model:String,contex
   connection.connectTimeout=5000;connection.readTimeout=120000
   connection.doOutput=true
   connection.setRequestProperty("Content-Type","application/json")
-  if(key.isNotBlank())connection.setRequestProperty("Authorization","Bearer $key")
+  if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);connection.setRequestProperty("Authorization","Bearer $key")}
   val body=JSONObject().put("model",model).put("echo_load_config",true)
   if(context!=null)body.put("context_length",context)
   connection.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))}
@@ -2293,7 +2293,7 @@ private suspend fun chat(base:String,model:String,key:String,apiProtocol:String,
   if(turn.answer.isNotBlank())messages.put(JSONObject().put("role","assistant").put("content",turn.answer))
  }
  Log.i("LanternVisionPayload","backend=${if(useNativeOllama)"ollama" else "openai-compatible"} imageCount=$totalSentImages audioIncluded=$hasAudio")
- val endpoint=base.trimEnd('/')+if(useNativeOllama)"/api/chat" else "/v1/chat/completions";Log.i("LanternNetwork","chat request protocol=${if(useNativeOllama)"ollama" else "openai_compatible"} endpoint=${if(useNativeOllama)"/api/chat" else "/v1/chat/completions"} model=$model historyTurns=${context.size}");val body=JSONObject().put("model",model).put("messages",messages).put("stream",true);if(useNativeOllama){if(ollamaContext!="Auto")body.put("options",JSONObject().put("num_ctx",ollamaContext.toInt()));body.put("keep_alive",when(ollamaKeepAlive){"Always"->-1;else->ollamaKeepAlive})};val payload=body.toString();val builder=Request.Builder().url(endpoint).header("Content-Type","application/json");if(key.isNotBlank())builder.header("Authorization","Bearer $key");val request=builder.post(payload.toRequestBody("application/json; charset=utf-8".toMediaType())).build();val call=chatClient.newCall(request);onConnect(call)
+ val endpoint=base.trimEnd('/')+if(useNativeOllama)"/api/chat" else "/v1/chat/completions";Log.i("LanternNetwork","chat request protocol=${if(useNativeOllama)"ollama" else "openai_compatible"} endpoint=${if(useNativeOllama)"/api/chat" else "/v1/chat/completions"} model=$model historyTurns=${context.size}");val body=JSONObject().put("model",model).put("messages",messages).put("stream",true);if(useNativeOllama){if(ollamaContext!="Auto")body.put("options",JSONObject().put("num_ctx",ollamaContext.toInt()));body.put("keep_alive",when(ollamaKeepAlive){"Always"->-1;else->ollamaKeepAlive})};val payload=body.toString();val builder=Request.Builder().url(endpoint).header("Content-Type","application/json");if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);builder.header("Authorization","Bearer $key")};val request=builder.post(payload.toRequestBody("application/json; charset=utf-8".toMediaType())).build();val call=chatClient.newCall(request);onConnect(call)
  call.execute().use{response->Log.i("LanternNetwork","chat response http=${response.code} successful=${response.isSuccessful}");if(!response.isSuccessful){val errBody=response.body?.string().orEmpty();val msg=serverMessage(errBody);if(!useNativeOllama&&totalSentImages>1&&(response.code in listOf(400,413,422)||msg.contains("image",ignoreCase=true)||msg.contains("limit",ignoreCase=true)||msg.contains("max",ignoreCase=true))){throw IllegalStateException("This server rejected having more than one image in a turn. Enable Single-image mode for OpenAI servers in Camera Settings, or attach one photo at a time. ($msg)")};throw IllegalStateException("HTTP ${response.code}: $msg")};val source=response.body?.source()?:throw IllegalStateException("Server returned an empty response.");while(!source.exhausted()){val line=source.readUtf8Line()?:continue;val eventLine=if(useNativeOllama)line else if(line.startsWith("data:"))line.removePrefix("data:").trim()else continue;if(!useNativeOllama&&eventLine=="[DONE]")continue;val event=runCatching{JSONObject(eventLine)}.getOrNull()?:continue;if(event.has("error")){val error=event.opt("error");throw IllegalStateException(serverMessage(if(error is JSONObject)error.toString() else error?.toString().orEmpty()))};val value=if(useNativeOllama)event.optJSONObject("message")?.optString("content")else event.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")?.optString("content");if(!value.isNullOrBlank()&&value!="null")onToken(value)}}
 }
 
