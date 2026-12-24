@@ -2371,7 +2371,7 @@ private fun isHttpEndpointResponding(base:String,path:String,key:String):Boolean
 }
 
 private suspend fun checkServerLiveness(base:String,key:String,apiProtocol:String,serverType:String=""):Boolean=withContext(Dispatchers.IO){
- if(base.isBlank()||apiProtocol.isBlank())return@withContext false
+ if(base.isBlank())return@withContext false
  if(!ServerUrlValidator.isSafeConnectionTransport(base))return@withContext false
  // LM Studio v0-only installations remain valid connections; use the same
  // v1-then-v0 model-list fallback as initial discovery.
@@ -2381,12 +2381,7 @@ private suspend fun checkServerLiveness(base:String,key:String,apiProtocol:Strin
     isHttpEndpointResponding(base,"/api/v0/models",key)
   )
  }
- val path=when{
-  serverType=="koboldcpp"->"/api/extra/version"
-  serverType=="lantern_kb"||serverType=="llama_cpp"->"/health"
-  apiProtocol=="ollama"->"/api/tags"
-  else->"/v1/models"
- }
+ val path=EndpointReachabilityPolicy.livenessPath(serverType,apiProtocol)
  var c:HttpURLConnection?=null
  try{
   c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection;c?.instanceFollowRedirects=false
