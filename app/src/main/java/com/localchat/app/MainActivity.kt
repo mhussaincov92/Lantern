@@ -1416,7 +1416,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     }
    }
   }
-  LaunchedEffect(disconnected,networkAvailable,reconnectTrigger,base,busy){
+  LaunchedEffect(disconnected,networkAvailable,reconnectTrigger,base,key,busy){
    if(!disconnected||busy||!networkAvailable||base.isBlank())return@LaunchedEffect
    reconnectJob?.cancel()
 
