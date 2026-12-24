@@ -52,12 +52,13 @@ class LanternForegroundService : Service() {
         }
     }
     private val serviceHandler = Handler(Looper.getMainLooper())
-    private val wifiLockExpiry = Runnable {
-        runCatching {
-            if (wifiLock?.isHeld == true) {
-                wifiLock?.release()
-                Log.w(TAG, "Wi-Fi lock reached its maximum lease and was released")
-            }
+    private val lockLeaseRefresh = Runnable {
+        if (activeGenerating) {
+            Log.i(TAG, "Refreshing active generation CPU and Wi-Fi lock leases")
+            releaseLocks()
+            acquireLocks(generating = true)
+        } else {
+            releaseLocks()
         }
     }
 
@@ -205,6 +206,7 @@ class LanternForegroundService : Service() {
 
     @Suppress("DEPRECATION")
     private fun acquireLocks(generating: Boolean) {
+        serviceHandler.removeCallbacks(lockLeaseRefresh)
         if (!RuntimePowerPolicy.shouldHoldGenerationLocks(generating, isDeviceIdle())) {
             releaseLocks()
             return
@@ -228,6 +230,13 @@ class LanternForegroundService : Service() {
         }
 
         acquireWifiLockIfSupported()
+
+        // Android automatically expires timed wake locks. Refresh both leases
+        // before the six-hour safety limit while this generation remains active.
+        // The same refresh is used for Wi-Fi because WifiLock has no timed acquire.
+        if (activeGenerating && !isDeviceIdle()) {
+            serviceHandler.postDelayed(lockLeaseRefresh, LOCK_LEASE_REFRESH_INTERVAL_MS)
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -242,11 +251,7 @@ class LanternForegroundService : Service() {
                 }
             }
             if (wifiLock?.isHeld != true) {
-                // WifiLock has no timed acquire overload. Use a service-owned
-                // lease and release it on Doze, timeout, stop or destruction.
                 wifiLock?.acquire()
-                serviceHandler.removeCallbacks(wifiLockExpiry)
-                serviceHandler.postDelayed(wifiLockExpiry, MAX_LOCK_DURATION_MS)
             }
         }.onFailure {
             Log.w(TAG, "Could not acquire generation Wi-Fi lock: ${it.message}")
@@ -254,7 +259,7 @@ class LanternForegroundService : Service() {
     }
 
     private fun releaseLocks() {
-        serviceHandler.removeCallbacks(wifiLockExpiry)
+        serviceHandler.removeCallbacks(lockLeaseRefresh)
         runCatching {
             if (wakeLock?.isHeld == true) wakeLock?.release()
         }
@@ -269,6 +274,8 @@ class LanternForegroundService : Service() {
         private const val NOTIFICATION_ID = 4101
         // A broken callback/state path must not hold CPU or Wi-Fi awake forever.
         private const val MAX_LOCK_DURATION_MS = 6L * 60L * 60L * 1000L
+        // Renew with a 30-minute safety margin before the timed wake-lock lease expires.
+        private const val LOCK_LEASE_REFRESH_INTERVAL_MS = 5L * 60L * 60L * 1000L + 30L * 60L * 1000L
         private const val ACTION_START = "com.localchat.app.ACTION_START_SESSION"
         private const val ACTION_STOP = "com.localchat.app.ACTION_STOP_SESSION"
         private const val EXTRA_STATUS = "status"

@@ -33,6 +33,7 @@ import org.robolectric.shadows.ShadowPowerManager
 class LanternForegroundServiceLifecycleTest {
     private lateinit var controller: ServiceController<LanternForegroundService>
     private lateinit var service: LanternForegroundService
+    private var destroyed = false
 
     @Before
     fun setUp() {
@@ -44,7 +45,7 @@ class LanternForegroundServiceLifecycleTest {
 
     @After
     fun tearDown() {
-        controller.destroy()
+        if (!destroyed) controller.destroy()
     }
 
     @Test
@@ -128,6 +129,7 @@ class LanternForegroundServiceLifecycleTest {
         assertEquals(1, shadowOf(wifiManager).getActiveLockCount())
 
         controller.destroy()
+        destroyed = true
 
         assertFalse(wakeLock.isHeld)
         assertEquals(0, shadowOf(wifiManager).getActiveLockCount())
@@ -144,10 +146,15 @@ class LanternForegroundServiceLifecycleTest {
         val wifiManager = service.getSystemService(Context.WIFI_SERVICE) as WifiManager
 
         shadowOf(Looper.getMainLooper()).idleFor(6, TimeUnit.HOURS)
+        shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.MINUTES)
 
         assertTrue(
             "The generation CPU wake lock should still be held while generation is active",
             wakeLock.isHeld
+        )
+        assertTrue(
+            "The CPU wake lock should have been renewed at least once",
+            shadowOf(wakeLock).getTimesHeld() >= 2
         )
         assertEquals(
             "The generation Wi-Fi lease should be renewed while generation is active",
