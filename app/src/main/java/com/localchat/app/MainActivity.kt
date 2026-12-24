@@ -88,6 +88,9 @@ private const val MAX_SETTINGS_IMPORT_BYTES = 10L * 1024L * 1024L
 private val settingsBackupKeys=setOf("url","model","key","saved_servers","auto_start","auto_read","speech_rate","system_prompt","trim_context","omit_images","ultra_low_ram","show_speed","speak_speed","show_ocr","keep_awake","audio_cues","camera_countdown","camera_haptics","volume_shutter","single_image_openai","selected_prompt","system_prompts","tts_engine","tts_voice","guided_focus_cues","focus_lock_haptic","focus_lock_speech","auto_torch_low_light","handsfree_loop","quick_chat","volume_down_voice","ollama_num_ctx","ollama_keep_alive","strip_think_tts","no_think_mode","stream_tts","combine_tts_screens")
 
 class MainActivity:ComponentActivity(){
+  var assistantLaunchVersion by mutableIntStateOf(0)
+   private set
+
   private lateinit var conversationDatabase:LanternDatabase
   private lateinit var attachmentStore:AttachmentStore
   internal lateinit var conversationRepository:ConversationRepository
@@ -219,7 +222,7 @@ class MainActivity:ComponentActivity(){
  private val notificationPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()){ _-> }
  private val wifiPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok)pendingScan?.invoke()else onPermissionIssue?.invoke("Nearby devices access is needed to discover local Wi-Fi servers. You can grant it in Lantern app settings.");pendingScan=null}
  private val voice=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){r->r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let{pendingVoice?.invoke(it)}}
- override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);isIncomingShare=intent.action==Intent.ACTION_SEND||intent.action==Intent.ACTION_SEND_MULTIPLE;if(intent.action==Intent.ACTION_SEND){if(intent.type?.startsWith("text/")==true)initialText=intent.getStringExtra(Intent.EXTRA_TEXT);if(intent.type?.startsWith("image/")==true)initialImage=intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?:intent.clipData?.takeIf{it.itemCount>0}?.getItemAt(0)?.uri};if(intent.action==Intent.ACTION_SEND_MULTIPLE&&intent.type?.startsWith("image/")==true)initialImages=(intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?:intent.clipData?.let{clip->(0 until clip.itemCount).mapNotNull{clip.getItemAt(it).uri}}?:emptyList())
+ override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);assistantLaunchVersion=if(intent.action==Intent.ACTION_ASSIST)1 else 0;isIncomingShare=intent.action==Intent.ACTION_SEND||intent.action==Intent.ACTION_SEND_MULTIPLE;if(intent.action==Intent.ACTION_SEND){if(intent.type?.startsWith("text/")==true)initialText=intent.getStringExtra(Intent.EXTRA_TEXT);if(intent.type?.startsWith("image/")==true)initialImage=intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?:intent.clipData?.takeIf{it.itemCount>0}?.getItemAt(0)?.uri};if(intent.action==Intent.ACTION_SEND_MULTIPLE&&intent.type?.startsWith("image/")==true)initialImages=(intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?:intent.clipData?.let{clip->(0 until clip.itemCount).mapNotNull{clip.getItemAt(it).uri}}?:emptyList())
   val migrationPreferences=getSharedPreferences("settings",0)
   speechRateValue=migrationPreferences.getFloat("speech_rate",1f)
   activeVoiceName=migrationPreferences.getString("tts_voice",null)
@@ -251,6 +254,15 @@ class MainActivity:ComponentActivity(){
    }
   }
  }
+
+ override fun onNewIntent(intent:Intent){
+  super.onNewIntent(intent)
+  setIntent(intent)
+  if(intent.action==Intent.ACTION_ASSIST){
+   assistantLaunchVersion++
+  }
+ }
+
  private fun initializeTts(enginePackage:String?){
   val generation=++ttsGeneration
   isTtsReady=false
@@ -1215,7 +1227,20 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     }
    }
   }
-  LaunchedEffect(Unit){a.onPermissionIssue={permissionIssue=it};a.onAudioRecordingState={recordingAudio=it};a.onAudioClip={b64,secs->attachedAudio=b64;attachedAudioSecs=secs;announce("Audio clip attached, $secs ${if(secs==1)"second" else "seconds"}")};a.onPromptImported={text->val item=PromptPreset(UUID.randomUUID().toString(),"Imported prompt",text,isImported=true);prompts=prompts+item;editingPromptId=item.id;promptTitle=item.title;promptDraft=item.text;promptImported=true;systemPrompt=text;selectedPrompt=item.id;savePromptPresets(prefs,prompts);saveSettings();screen=LanternScreen.PROMPTS;announce("Imported prompt, read-only")};a.onTtsCatalogChanged={ttsRefresh++};a.onTtsError={a.cancelHandsFreePending();permissionIssue="System text-to-speech could not start. Check that a TTS engine is installed and enabled."};if(a.ttsInitializationError)permissionIssue="System text-to-speech could not start. Check that a TTS engine is installed and enabled.";a.onTextFile={text->a.cancelHandsFreePending();input=if(input.isBlank())text else "$input\n\n$text";announce("Text file attached")};a.onSpeakingState={speaking=it};a.onHandsFreeVoice={text->a.cancelHandsFreePending();input=text;a.lifecycleScope.launch{delay(80);send()}};a.onTtsFinished={if(handsfreeLoop&&!busy){a.cancelHandsFreePending();a.handsFreeJob=a.lifecycleScope.launch{delay(1000);if(handsfreeLoop&&!busy)a.requestVoice{heard->a.handsFreeJob=null;if(heard.isBlank())announce("No speech recognized. Hands-free listening stopped.")else{input=heard;send()}}}}};a.speechRate(speechRate);a.onImageBatchState={loading,count->imageBatchCount=if(loading)count else 0};a.onImages={encoded->val accepted=encoded.take((4-images.size).coerceAtLeast(0));images=images+accepted;if(accepted.isNotEmpty())announce("${images.size} ${if(images.size==1)"photo" else "photos"} attached");if(accepted.size<encoded.size)announce("Lantern supports up to four photos per message")};a.onImage={if(images.size<4){images=images+it;announce("${images.size} ${if(images.size==1)"photo" else "photos"} attached")}else announce("Lantern supports up to four photos per message")};a.onQuickImage={photo->Log.i("LanternPhotoFlow","quick_callback chars=${photo.length} promptPresent=${!a.quickPrompt.isNullOrBlank()}");a.cancelHandsFreePending();images=listOf(photo);input=a.quickPrompt?:"Describe what is shown in this image clearly and concisely, including any visible text, labels, or important details.";a.quickPrompt=null;a.lifecycleScope.launch{delay(50);send()}};a.onQuickImages={photos->a.cancelHandsFreePending();images=photos.take(4);input="Describe what is shown in these images clearly and concisely, including visible text, labels, and important details.";a.lifecycleScope.launch{delay(50);send()}};a.initialText?.let{input=it;a.initialText=null};a.initialImage?.let{a.process(it,true);a.initialImage=null};if(a.initialImages.isNotEmpty())a.processSharedImages(a.initialImages.take(4));a.initialImages=emptyList();if(base.isNotBlank())connectAndLoadModels(base,key,navigateOnSuccess=false);if(a.intent.action==Intent.ACTION_ASSIST&&autoStart)a.requestVoice{input=it;a.lifecycleScope.launch{delay(80);send()}}}
+  LaunchedEffect(Unit){a.onPermissionIssue={permissionIssue=it};a.onAudioRecordingState={recordingAudio=it};a.onAudioClip={b64,secs->attachedAudio=b64;attachedAudioSecs=secs;announce("Audio clip attached, $secs ${if(secs==1)"second" else "seconds"}")};a.onPromptImported={text->val item=PromptPreset(UUID.randomUUID().toString(),"Imported prompt",text,isImported=true);prompts=prompts+item;editingPromptId=item.id;promptTitle=item.title;promptDraft=item.text;promptImported=true;systemPrompt=text;selectedPrompt=item.id;savePromptPresets(prefs,prompts);saveSettings();screen=LanternScreen.PROMPTS;announce("Imported prompt, read-only")};a.onTtsCatalogChanged={ttsRefresh++};a.onTtsError={a.cancelHandsFreePending();permissionIssue="System text-to-speech could not start. Check that a TTS engine is installed and enabled."};if(a.ttsInitializationError)permissionIssue="System text-to-speech could not start. Check that a TTS engine is installed and enabled.";a.onTextFile={text->a.cancelHandsFreePending();input=if(input.isBlank())text else "$input\n\n$text";announce("Text file attached")};a.onSpeakingState={speaking=it};a.onHandsFreeVoice={text->a.cancelHandsFreePending();input=text;a.lifecycleScope.launch{delay(80);send()}};a.onTtsFinished={if(handsfreeLoop&&!busy){a.cancelHandsFreePending();a.handsFreeJob=a.lifecycleScope.launch{delay(1000);if(handsfreeLoop&&!busy)a.requestVoice{heard->a.handsFreeJob=null;if(heard.isBlank())announce("No speech recognized. Hands-free listening stopped.")else{input=heard;send()}}}}};a.speechRate(speechRate);a.onImageBatchState={loading,count->imageBatchCount=if(loading)count else 0};a.onImages={encoded->val accepted=encoded.take((4-images.size).coerceAtLeast(0));images=images+accepted;if(accepted.isNotEmpty())announce("${images.size} ${if(images.size==1)"photo" else "photos"} attached");if(accepted.size<encoded.size)announce("Lantern supports up to four photos per message")};a.onImage={if(images.size<4){images=images+it;announce("${images.size} ${if(images.size==1)"photo" else "photos"} attached")}else announce("Lantern supports up to four photos per message")};a.onQuickImage={photo->Log.i("LanternPhotoFlow","quick_callback chars=${photo.length} promptPresent=${!a.quickPrompt.isNullOrBlank()}");a.cancelHandsFreePending();images=listOf(photo);input=a.quickPrompt?:"Describe what is shown in this image clearly and concisely, including any visible text, labels, or important details.";a.quickPrompt=null;a.lifecycleScope.launch{delay(50);send()}};a.onQuickImages={photos->a.cancelHandsFreePending();images=photos.take(4);input="Describe what is shown in these images clearly and concisely, including visible text, labels, and important details.";a.lifecycleScope.launch{delay(50);send()}};a.initialText?.let{input=it;a.initialText=null};a.initialImage?.let{a.process(it,true);a.initialImage=null};if(a.initialImages.isNotEmpty())a.processSharedImages(a.initialImages.take(4));a.initialImages=emptyList();if(base.isNotBlank())connectAndLoadModels(base,key,navigateOnSuccess=false)}
+  LaunchedEffect(a.assistantLaunchVersion){
+   if(a.assistantLaunchVersion>0){
+    screen=LanternScreen.CHAT
+    if(autoStart){
+     a.requestVoice{heard->
+      input=heard
+      a.lifecycleScope.launch{delay(80);send()}
+     }
+    }else{
+     announce("Lantern assistant ready. Use Voice input to speak, or type a message.")
+    }
+   }
+  }
   LaunchedEffect(disconnected,wifiConnected,reconnectTrigger,base){
    if(!disconnected||!wifiConnected||base.isBlank())return@LaunchedEffect
    reconnectJob?.cancel()
