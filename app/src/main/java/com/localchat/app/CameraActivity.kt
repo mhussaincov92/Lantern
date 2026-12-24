@@ -72,10 +72,11 @@ class CameraActivity : ComponentActivity() {
     private val maxPhotos by lazy { intent.getIntExtra("max_photos", 1).coerceIn(1, 4) }
     private val prefs by lazy { getSharedPreferences("settings", Context.MODE_PRIVATE) }
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (!shouldContinueCameraActivityWork(isFinishing, isDestroyed)) return@RequestPermission
-        if (ok) startCamera() else {
-            announce("Camera permission is required to capture a photo.")
-            finish()
+        if (shouldContinueCameraActivityWork(isFinishing, isDestroyed)) {
+            if (ok) startCamera() else {
+                announce("Camera permission is required to capture a photo.")
+                finish()
+            }
         }
     }
 
