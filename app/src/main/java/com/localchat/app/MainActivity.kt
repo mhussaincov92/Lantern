@@ -2202,9 +2202,12 @@ private suspend fun checkServerLiveness(base:String,key:String,apiProtocol:Strin
  if(!ServerUrlValidator.isSafeConnectionTransport(base))return@withContext false
  // LM Studio v0-only installations remain valid connections; use the same
  // v1-then-v0 model-list fallback as initial discovery.
- if(serverType=="lm_studio")return@withContext
-  isHttpEndpointResponding(base,"/api/v1/models",key)||
-   isHttpEndpointResponding(base,"/api/v0/models",key)
+ if(serverType=="lm_studio"){
+  return@withContext (
+   isHttpEndpointResponding(base,"/api/v1/models",key)||
+    isHttpEndpointResponding(base,"/api/v0/models",key)
+  )
+ }
  val path=when{
   serverType=="koboldcpp"->"/api/extra/version"
   serverType=="lantern_kb"||serverType=="llama_cpp"->"/health"
