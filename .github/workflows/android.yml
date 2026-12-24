@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - fix/server-discovery-protocol
+      - work/android-backend-interop
   pull_request:
     branches:
       - main
