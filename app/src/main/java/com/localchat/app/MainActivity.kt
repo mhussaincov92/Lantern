@@ -727,8 +727,8 @@ private fun loadSavedServers(prefs:android.content.SharedPreferences):List<Saved
     val legacyProtocol=when(backend.lowercase(Locale.ROOT)){"ollama api"->"ollama";"openai-compatible api"->"openai";else->""}
     val legacyType=when(legacyProtocol){"ollama"->"ollama";"openai"->"openai_compatible";else->""}
     val storedCredential=o.optString("key")
-    val credential=CredentialVault.decrypt(storedCredential)
-    if(storedCredential.isNotBlank()&&!CredentialVault.isEncrypted(storedCredential))legacyCredentialsFound=true
+    val credential=CredentialVault.decryptForRuntime(storedCredential,"saved server credential")
+    if(storedCredential.isNotBlank()&&(!CredentialVault.isEncrypted(storedCredential)||credential.isBlank()))legacyCredentialsFound=true
     SavedServer(name=name,base=b,key=credential,backend=backend,isCustomName=isCustom,apiProtocol=o.optString("api_protocol").ifBlank{legacyProtocol},serverType=o.optString("server_type").ifBlank{legacyType})
    }
   }
