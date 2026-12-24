@@ -1517,12 +1517,12 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
       )
      )
      val manualHost=runCatching{URI(ServerUrlValidator.normalize(manualUrl)).host.orEmpty()}.getOrDefault("")
-     if(manualKey.isNotBlank()&&manualUrl.trim().startsWith("http://",ignoreCase=true)){
+     if(manualUrl.trim().startsWith("http://",ignoreCase=true)){
       val localHost=ServerUrlValidator.isPrivateOrLocalHost(manualHost)
       Text(
-       if(localHost) "Security warning: this local HTTP connection is not encrypted. Your API key and prompts can be observed by devices able to monitor this network. Use only on a trusted private LAN; HTTPS is safer."
-       else "Security warning: Lantern will refuse to send this API key over HTTP to a public host. Configure HTTPS or use a private LAN address.",
-       Modifier.fillMaxWidth().semantics{contentDescription=if(localHost) "Security warning. The local HTTP connection is not encrypted. The API key and prompts may be observed on this network." else "Security warning. API key transmission to a public HTTP host is blocked. Configure HTTPS or a private LAN address."},
+       if(localHost) "Security warning: this private-network HTTP connection is not encrypted. Prompts, attachments and any API key can be observed by devices able to monitor this network. Use only on a trusted LAN; HTTPS is safer."
+       else "Security warning: Lantern blocks public HTTP endpoints because prompts and attachments would be unencrypted. Configure HTTPS. Bearer API keys are never sent to public HTTP hosts.",
+       Modifier.fillMaxWidth().semantics{contentDescription=if(localHost) "Security warning. This private network HTTP connection is not encrypted. Prompts, attachments and any API key may be observed on this network." else "Security warning. Public HTTP is blocked because prompts and attachments would be unencrypted. Configure HTTPS."},
        color=MaterialTheme.colorScheme.error
       )
      }
