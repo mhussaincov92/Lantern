@@ -91,6 +91,13 @@ class ServerUrlValidatorTest {
         assertTrue(ServerUrlValidator.isSafeConnectionTransport("http://acer:8080"))
     }
 
+    @Test fun rejectsLegacyNumericIpv4AddressAliases() {
+        listOf("2130706433", "0x7f000001", "134744072").forEach { host ->
+            assertTrue("$host is not a local DNS hostname", !ServerUrlValidator.isPrivateOrLocalHost(host))
+            assertTrue("$host must not be allowed over HTTP", !ServerUrlValidator.isSafeConnectionTransport("http://$host"))
+        }
+    }
+
     @Test fun acceptsHostnameWithoutExplicitPort() {
         assertTrue(ServerUrlValidator.normalize("inference.example").startsWith("http://"))
     }
