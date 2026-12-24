@@ -30,8 +30,8 @@ private object DefaultAttachmentFileOperations : AttachmentFileOperations {
                 val count = input.read(buffer)
                 if (count < 0) break
                 if (count == 0) continue
-                check(byteSize <= Long.MAX_VALUE - count) {
-                    "Attachment payload is too large"
+                check(count.toLong() <= MAX_ATTACHMENT_BYTES - byteSize) {
+                    "Attachment exceeds the supported ${MAX_ATTACHMENT_BYTES}-byte limit"
                 }
                 output.write(buffer, 0, count)
                 digest.update(buffer, 0, count)
@@ -61,8 +61,19 @@ private object DefaultAttachmentFileOperations : AttachmentFileOperations {
  */
 internal class AttachmentFileWriter(
     private val root: File,
-    private val operations: AttachmentFileOperations = DefaultAttachmentFileOperations
+    private val operations: AttachmentFileOperations = DefaultAttachmentFileOperations,
+    private val maxBytes: Long = MAX_ATTACHMENT_BYTES
 ) {
+    companion object {
+        const val MAX_ATTACHMENT_BYTES = 16L * 1024L * 1024L
+        const val MAX_ENCODED_INPUT_CHARS = 24L * 1024L * 1024L
+    }
+
+    init {
+        require(maxBytes > 0L && maxBytes <= MAX_ATTACHMENT_BYTES) {
+            "Attachment write limit must be between 1 byte and the global safety limit"
+        }
+    }
     fun write(name: String, input: InputStream): AttachmentWriteMetadata {
         require(name.isNotBlank() && File(name).name == name && name != "." && name != "..") {
             "Attachment filename must be a simple filename"
@@ -76,6 +87,9 @@ internal class AttachmentFileWriter(
         try {
             val metadata = input.use { operations.writeSynced(temporary, it) }
             require(metadata.byteSize > 0L) { "Attachment payload must not be empty" }
+            require(metadata.byteSize <= maxBytes) {
+                "Attachment exceeds the supported $maxBytes-byte limit"
+            }
             if (!operations.rename(temporary, destination)) {
                 throw IllegalStateException("Could not finalise the attachment file")
             }
