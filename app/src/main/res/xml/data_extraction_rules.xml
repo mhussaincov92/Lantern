@@ -3,6 +3,10 @@
     <cloud-backup>
         <!-- Credentials live in settings.xml. Manual JSON exports redact them. -->
         <exclude domain="sharedpref" path="settings.xml" />
+        <!-- Conversation prompts and replies are private user content. -->
+        <exclude domain="database" path="." />
+        <!-- Images and audio remain user-controlled; do not cloud-copy attachments. -->
+        <exclude domain="file" path="attachments/" />
     </cloud-backup>
     <device-transfer>
         <!-- Do not transfer bearer credentials through the OS backup pipeline. -->
