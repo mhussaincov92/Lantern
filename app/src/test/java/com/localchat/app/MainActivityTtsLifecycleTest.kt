@@ -65,7 +65,13 @@ class MainActivityTtsLifecycleTest {
 
         // A late callback from the old engine must not clear the replacement
         // engine's active utterance or the sentences still waiting in its queue.
+        // Deliver every callback type from the obsolete engine after the replacement
+        // has initialised. None may replace the new listener or mutate the new queue.
+        oldProgressListener.onStart(oldUtteranceId)
+        oldProgressListener.onDone(oldUtteranceId)
+        oldProgressListener.onError(oldUtteranceId)
         oldProgressListener.onStop(oldUtteranceId, true)
+        shadowOf(oldEngine).getOnInitListener().onInit(TextToSpeech.SUCCESS)
         shadowOf(Looper.getMainLooper()).idle()
 
         assertEquals(
@@ -106,6 +112,80 @@ class MainActivityTtsLifecycleTest {
         assertEquals(
             listOf("The interrupted sentence.", "The replacement sentence."),
             shadowOf(engine).spokenTextList
+        )
+        assertFalse(speakingStates.last())
+        assertEquals(1, finishedCount)
+    }
+
+    @Test
+    fun rapidEngineSwitchesBeforeInitialisationKeepTheQueueForTheNewestEngine() {
+        val speakingStates = mutableListOf<Boolean>()
+        var finishedCount = 0
+        activity.onSpeakingState = { speakingStates += it }
+        activity.onTtsFinished = { finishedCount++ }
+
+        val originalEngine = initialiseCurrentEngine()
+        activity.startStreamingSpeech()
+        activity.enqueueStreamingSentence("First sentence survives both switches.")
+        activity.enqueueStreamingSentence("Second sentence survives both switches.")
+        val originalListener = requireNotNull(shadowOf(originalEngine).getUtteranceProgressListener())
+
+        activity.selectTtsEngine("org.example.intermediate.tts")
+        val intermediateEngine = requireNotNull(ShadowTextToSpeech.getLastTextToSpeechInstance())
+        activity.selectTtsEngine("org.example.final.tts")
+        val finalEngine = requireNotNull(ShadowTextToSpeech.getLastTextToSpeechInstance())
+
+        assertTrue(shadowOf(originalEngine).isShutdown)
+        assertTrue(shadowOf(intermediateEngine).isShutdown)
+
+        // Neither obsolete engine is allowed to initialise over the newest one.
+        shadowOf(intermediateEngine).getOnInitListener().onInit(TextToSpeech.SUCCESS)
+        shadowOf(originalEngine).getOnInitListener().onInit(TextToSpeech.ERROR)
+        shadowOf(finalEngine).getOnInitListener().onInit(TextToSpeech.SUCCESS)
+        originalListener.onDone(activeUtteranceId())
+
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(
+            listOf(
+                "First sentence survives both switches.",
+                "Second sentence survives both switches."
+            ),
+            shadowOf(finalEngine).spokenTextList
+        )
+        assertTrue(speakingStates.last())
+        assertEquals(0, finishedCount)
+
+        activity.finishStreamingSpeech()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(speakingStates.last())
+        assertEquals(1, finishedCount)
+    }
+
+    @Test
+    fun standaloneSpeechResumesAndFinishesAfterAnEngineSwitch() {
+        val speakingStates = mutableListOf<Boolean>()
+        var finishedCount = 0
+        activity.onSpeakingState = { speakingStates += it }
+        activity.onTtsFinished = { finishedCount++ }
+
+        val originalEngine = initialiseCurrentEngine()
+        activity.speak("A normal non-streamed reply must survive engine replacement.")
+        val oldUtteranceId = activeUtteranceId()
+        assertNotNull(oldUtteranceId)
+
+        activity.selectTtsEngine("org.example.standalone-replacement.tts")
+        val replacementEngine = requireNotNull(ShadowTextToSpeech.getLastTextToSpeechInstance())
+        shadowOf(replacementEngine).getOnInitListener().onInit(TextToSpeech.SUCCESS)
+
+        requireNotNull(shadowOf(originalEngine).getUtteranceProgressListener())
+            .onDone(oldUtteranceId)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(
+            listOf("A normal non-streamed reply must survive engine replacement."),
+            shadowOf(replacementEngine).spokenTextList
         )
         assertFalse(speakingStates.last())
         assertEquals(1, finishedCount)
