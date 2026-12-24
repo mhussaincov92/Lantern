@@ -2132,12 +2132,34 @@ private fun isDefaultNetworkAvailable(context:Context):Boolean{
  val cm=context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
  return cm.activeNetwork!=null
 }
+private fun isHttpEndpointResponding(base:String,path:String,key:String):Boolean{
+ var connection:HttpURLConnection?=null
+ return try{
+  ServerUrlValidator.requireSafeConnectionTransport(base)
+  connection=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection
+  connection.instanceFollowRedirects=false
+  connection.connectTimeout=3000
+  connection.readTimeout=3000
+  if(key.isNotBlank()){
+   ServerUrlValidator.requireSafeBearerTransport(base,key)
+   connection.setRequestProperty("Authorization","Bearer $key")
+  }
+  connection.responseCode in 100..599
+ }catch(error:Exception){
+  false
+ }finally{
+  runCatching{connection?.disconnect()}
+ }
+}
+
 private suspend fun checkServerLiveness(base:String,key:String,apiProtocol:String,serverType:String=""):Boolean=withContext(Dispatchers.IO){
  if(base.isBlank()||apiProtocol.isBlank())return@withContext false
  if(!ServerUrlValidator.isSafeConnectionTransport(base))return@withContext false
  // LM Studio v0-only installations remain valid connections; use the same
  // v1-then-v0 model-list fallback as initial discovery.
- if(serverType=="lm_studio")return@withContext readLmStudioModels(base,key,quickProbe=true)!=null
+ if(serverType=="lm_studio")return@withContext
+  isHttpEndpointResponding(base,"/api/v1/models",key)||
+   isHttpEndpointResponding(base,"/api/v0/models",key)
  val path=when{
   serverType=="koboldcpp"->"/api/extra/version"
   serverType=="lantern_kb"||serverType=="llama_cpp"->"/health"
@@ -2155,8 +2177,10 @@ private suspend fun checkServerLiveness(base:String,key:String,apiProtocol:Strin
   // Authentication responses prove that the endpoint is back even
   // though the saved credential may need attention. Let the model-list fetch
   // report the actionable 401/403 error instead of treating it as no network.
-  val reachable=code in 200..299 || code==401 || code==403 ||
-   (serverType=="llama_cpp" && code==503)
+  // Any HTTP response proves that the configured endpoint itself is
+  // reachable. Model-loading, auth, rate-limit and provider errors are not
+  // network loss; fetchModels/chat will surface their actual status.
+  val reachable=code in 100..599
   Log.d("LanternNetwork","liveness type=${serverType.ifBlank{"unknown"}} endpoint=$path http=$code reachable=$reachable")
   reachable
  }catch(e:Exception){
