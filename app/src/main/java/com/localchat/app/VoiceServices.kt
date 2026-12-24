@@ -11,7 +11,20 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 
-class LocalVoiceInteractionService : VoiceInteractionService()
+internal val LANTERN_DISABLED_SHOW_CONTEXT_FLAGS: Int =
+    VoiceInteractionSession.SHOW_WITH_ASSIST or VoiceInteractionSession.SHOW_WITH_SCREENSHOT
+
+/** Disables screen-derived context while retaining assistant-role eligibility. */
+internal fun applyLanternVoiceInteractionPrivacyPolicy(service: VoiceInteractionService) {
+    service.setDisabledShowContext(LANTERN_DISABLED_SHOW_CONTEXT_FLAGS)
+}
+
+class LocalVoiceInteractionService : VoiceInteractionService() {
+    override fun onReady() {
+        super.onReady()
+        applyLanternVoiceInteractionPrivacyPolicy(this)
+    }
+}
 
 class LocalVoiceInteractionSessionService : VoiceInteractionSessionService() {
     override fun onNewSession(args: android.os.Bundle?): VoiceInteractionSession =

@@ -40,7 +40,7 @@ class VoiceInteractionManifestTest {
     }
 
     @Test
-    fun voiceServiceMetadataPointsToLanternSessionWithoutRequestingAssistContext() {
+    fun voiceServiceMetadataKeepsAssistantEligibilityAndPointsToLanternSession() {
         val voiceService = packageManager.getServiceInfo(
             ComponentName(context, LocalVoiceInteractionService::class.java),
             PackageManager.GET_META_DATA
@@ -61,7 +61,7 @@ class VoiceInteractionManifestTest {
                         LocalVoiceInteractionSessionService::class.java.name,
                         parser.getAttributeValue(namespace, "sessionService")
                     )
-                    assertEquals("false", parser.getAttributeValue(namespace, "supportsAssist"))
+                    assertEquals("true", parser.getAttributeValue(namespace, "supportsAssist"))
                     foundRoot = true
                     break
                 }

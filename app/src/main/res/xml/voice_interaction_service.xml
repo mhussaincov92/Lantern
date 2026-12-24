@@ -1,2 +1,3 @@
-<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android" android:sessionService="com.localchat.app.LocalVoiceInteractionSessionService" android:supportsAssist="false" />
+<!-- Android requires supportsAssist for assistant-role eligibility. The service disables both context channels in onReady(). -->
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android" android:sessionService="com.localchat.app.LocalVoiceInteractionSessionService" android:supportsAssist="true" />
 
