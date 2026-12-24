@@ -22,6 +22,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
@@ -64,7 +65,7 @@ class LanternForegroundServiceLifecycleTest {
         assertNotNull(manager.getNotificationChannel(ACTIVE_CHANNEL_ID))
 
         val wakeLock = requireNotNull(ShadowPowerManager.getLatestWakeLock())
-        assertEquals("Lantern::ActiveSessionLock", wakeLock.tag)
+        assertEquals("Lantern::ActiveSessionLock", shadowOf(wakeLock).getTag())
         assertFalse(shadowOf(wakeLock).isReferenceCounted)
         assertTrue(wakeLock.isHeld)
 
@@ -211,7 +212,6 @@ class LanternForegroundServiceTimeoutTest {
         assertTrue(shadowOf(service).isStoppedBySelf)
         assertTrue(shadowOf(service).isForegroundStopped)
         assertFalse(requireNotNull(ShadowPowerManager.getLatestWakeLock()).isHeld)
-        assertEquals(null, ShadowPowerManager.getLatestWakeLock()?.let { it })
     }
 
     @Test
