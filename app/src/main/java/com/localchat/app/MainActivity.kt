@@ -230,7 +230,12 @@ class MainActivity:ComponentActivity(){
  private val cameraPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok)launchCamera()else onPermissionIssue?.invoke("Camera access is needed to capture a photo. You can grant it in Lantern app settings.")}
  private val microphonePermission=registerForActivityResult(ActivityResultContracts.RequestPermission()){ok->
   if(ok){
-   if(pendingAudioRecord){pendingAudioRecord=false;beginWavRecording()}else scheduleVoiceLaunch()
+   if(pendingAudioRecord){
+    pendingAudioRecord=false
+    beginWavRecording()
+   }else if(pendingVoice!=null){
+    scheduleVoiceLaunch()
+   }
   }else{
    pendingAudioRecord=false
    pendingVoice=null
