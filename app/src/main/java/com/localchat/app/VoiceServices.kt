@@ -89,7 +89,7 @@ class LocalSession(context: Context) : VoiceInteractionSession(context) {
         val dismiss = Button(context).apply {
             text = "Dismiss"
             contentDescription = "Dismiss Lantern assistant"
-            minHeight = 56
+            minHeight = dp(56)
             setOnClickListener { hide() }
         }
         root.addView(
