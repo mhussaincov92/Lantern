@@ -1462,12 +1462,20 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   DisposableEffect(Unit){
    val cm=ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
    var currentDefaultNetwork:Network?=null
+   var validatedDefaultNetwork:Network?=null
    val cb=object:ConnectivityManager.NetworkCallback(){
     override fun onAvailable(network:Network){
      a.runOnUiThread{
-      currentDefaultNetwork=network
-      networkAvailable=true
-      if(disconnected)reconnectTrigger++
+      if(currentDefaultNetwork!=network){
+       currentDefaultNetwork=network
+       validatedDefaultNetwork=null
+       networkAvailable=true
+       // onAvailable also covers LAN-only networks that Android cannot
+       // validate for Internet access.
+       if(disconnected)reconnectTrigger++
+      }else{
+       networkAvailable=true
+      }
      }
     }
     override fun onLost(network:Network){
@@ -1476,15 +1484,25 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
       // the replacement default network.
       if(currentDefaultNetwork==network){
        currentDefaultNetwork=null
+       validatedDefaultNetwork=null
        networkAvailable=false
        triggerDisconnect("Network connection lost. Lantern will retry when a network is available.")
       }
      }
     }
     override fun onCapabilitiesChanged(network:Network,capabilities:NetworkCapabilities){
-     if(!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))return
+     val validated=capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
      a.runOnUiThread{
-      if(currentDefaultNetwork==network&&disconnected)reconnectTrigger++
+      if(currentDefaultNetwork==network){
+       if(validated&&validatedDefaultNetwork!=network){
+        validatedDefaultNetwork=network
+        // One retry when an existing captive/unvalidated network becomes
+        // usable. Repeated capability updates must not reset backoff.
+        if(disconnected)reconnectTrigger++
+       }else if(!validated&&validatedDefaultNetwork==network){
+        validatedDefaultNetwork=null
+       }
+      }
      }
     }
    }
