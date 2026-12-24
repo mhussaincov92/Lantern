@@ -7,7 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.TextView
-import androidx.test.core.app.ApplicationProvider
+import org.robolectric.RuntimeEnvironment
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,7 +26,7 @@ import org.robolectric.shadows.ShadowVoiceInteractionSession
 class LocalVoiceInteractionSessionTest {
     private lateinit var session: LocalSession
     private lateinit var shadow: ShadowVoiceInteractionSession
-    private val context get() = ApplicationProvider.getApplicationContext<android.content.Context>()
+    private val context get() = RuntimeEnvironment.getApplication()
 
     @Before
     fun setUp() {
@@ -47,7 +47,7 @@ class LocalVoiceInteractionSessionTest {
     fun createsAccessiblePaneWithHeadingStatusAndNamedActions() {
         assertTrue(shadow.isWindowShowing)
 
-        val root = requireNotNull(session.window).window.decorView
+        val root = requireNotNull(requireNotNull(session.window).window).decorView
         assertTrue(root.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_YES)
         if (Build.VERSION.SDK_INT >= 28) {
             assertEquals("Lantern assistant", root.accessibilityPaneTitle)
@@ -108,7 +108,7 @@ class LocalVoiceInteractionSessionTest {
 
         findButton("Open Lantern chat").performClick()
 
-        val status = descendants(session.window!!.window.decorView)
+        val status = descendants(requireNotNull(session.window!!.window).decorView)
             .filterIsInstance<TextView>()
             .firstOrNull { it.text.toString().startsWith("Lantern could not open chat:") }
         assertNotNull(status)
