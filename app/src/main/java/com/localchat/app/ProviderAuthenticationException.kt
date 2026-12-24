@@ -5,8 +5,15 @@ package com.localchat.app
  * This is an authentication/configuration problem, not a network outage.
  */
 internal class ProviderAuthenticationException(
-    val statusCode: Int,
+    statusCode: Int,
     details: String
-) : IllegalStateException(
-    "The server responded with HTTP $statusCode and rejected the configured API key. $details"
-)
+) : ProviderHttpException(
+    statusCode,
+    "The provider rejected the configured API key. $details"
+) {
+    init {
+        require(statusCode == 401 || statusCode == 403) {
+            "Authentication failures must use HTTP 401 or 403"
+        }
+    }
+}
