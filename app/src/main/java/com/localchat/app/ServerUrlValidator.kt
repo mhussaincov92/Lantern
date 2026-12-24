@@ -46,7 +46,7 @@ internal object ServerUrlValidator {
         if (!host.contains('.') && !host.contains(':')) {
             val decimalAddress = host.all(Char::isDigit)
             val hexAddress = host.startsWith("0x") &&
-                host.length > 2 && host.drop(2).all { it.digitToIntOrNull(16) != null }
+                host.length > 2 && host.drop(2).all { it in '0'..'9' || it in 'a'..'f' }
             return host.isNotBlank() && !decimalAddress && !hexAddress
         }
 
