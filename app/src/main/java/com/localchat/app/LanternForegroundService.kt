@@ -8,6 +8,8 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.BroadcastReceiver
 import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -35,6 +37,20 @@ internal fun generationForegroundServiceType(): Int =
 class LanternForegroundService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private var activeGenerating = false
+    private var idleReceiverRegistered = false
+    private val idleReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val idle = isDeviceIdle()
+            if (idle) {
+                Log.i(TAG, "Device entered Doze; releasing Lantern CPU and Wi-Fi locks")
+                releaseLocks()
+            } else if (activeGenerating) {
+                Log.i(TAG, "Device left Doze; restoring generation locks")
+                acquireLocks(generating = true)
+            }
+        }
+    }
     private val serviceHandler = Handler(Looper.getMainLooper())
     private val wifiLockExpiry = Runnable {
         runCatching {
@@ -50,6 +66,17 @@ class LanternForegroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         ensureNotificationChannel()
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                idleReceiver,
+                IntentFilter(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED),
+                ContextCompat.RECEIVER_EXPORTED
+            )
+            idleReceiverRegistered = true
+        }.onFailure {
+            Log.w(TAG, "Could not register Doze state receiver: ${it.message}")
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -58,14 +85,18 @@ class LanternForegroundService : Service() {
             // Only tear down the active session if this is still the latest start request.
             // A newer ACTION_START must retain its foreground notification and locks.
             if (stopSelfResult(startId)) {
+                activeGenerating = false
                 releaseLocks()
                 stopForegroundCompat()
             }
             return START_NOT_STICKY
         }
         val generating = intent?.getBooleanExtra(EXTRA_GENERATING, true) ?: true
+        activeGenerating = generating
         val text = intent?.getStringExtra(EXTRA_STATUS) ?: "Lantern is generating a response…"
         if (!generating || !promoteToForeground(text)) {
+            activeGenerating = false
+            releaseLocks()
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -86,6 +117,7 @@ class LanternForegroundService : Service() {
         if ((fgsType and ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) == 0) return
 
         Log.w(TAG, "dataSync foreground-service time limit reached; cancelling active generation")
+        activeGenerating = false
         (application as? LanternApplication)?.cancelActiveStreamingCall()
         releaseLocks()
         stopForegroundCompat()
@@ -93,10 +125,18 @@ class LanternForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        activeGenerating = false
+        if (idleReceiverRegistered) {
+            runCatching { unregisterReceiver(idleReceiver) }
+            idleReceiverRegistered = false
+        }
         releaseLocks()
         stopForegroundCompat()
         super.onDestroy()
     }
+
+    private fun isDeviceIdle(): Boolean =
+        (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isDeviceIdleMode == true
 
     private fun ensureNotificationChannel() {
         val nm = getSystemService(NotificationManager::class.java) ?: return
@@ -165,44 +205,51 @@ class LanternForegroundService : Service() {
 
     @Suppress("DEPRECATION")
     private fun acquireLocks(generating: Boolean) {
-        runCatching {
-            if (generating) {
-                if (wakeLock == null) {
-                    val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-                    wakeLock = pm.newWakeLock(
-                        PowerManager.PARTIAL_WAKE_LOCK,
-                        "Lantern::ActiveSessionLock"
-                    ).apply {
-                        setReferenceCounted(false)
-                    }
-                }
-                if (wakeLock?.isHeld != true) {
-                    wakeLock?.acquire(MAX_LOCK_DURATION_MS)
-                }
-            } else if (wakeLock?.isHeld == true) {
-                wakeLock?.release()
-            }
+        if (!generating || isDeviceIdle()) {
+            releaseLocks()
+            return
         }
 
         runCatching {
-            val mode = wifiLockModeForSdk(Build.VERSION.SDK_INT)
-            if (generating && mode != null) {
-                if (wifiLock == null) {
-                    val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-                    wifiLock = wm.createWifiLock(mode, "Lantern::ActiveWifiLock").apply {
-                        setReferenceCounted(false)
-                    }
+            if (wakeLock == null) {
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                wakeLock = pm.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "Lantern::ActiveSessionLock"
+                ).apply {
+                    setReferenceCounted(false)
                 }
-                if (wifiLock?.isHeld != true) {
-                    // WifiLock has no timed acquire overload. Use a service-
-                    // owned lease and release it on every normal exit path.
-                    wifiLock?.acquire()
-                    serviceHandler.removeCallbacks(wifiLockExpiry)
-                    serviceHandler.postDelayed(wifiLockExpiry, MAX_LOCK_DURATION_MS)
-                }
-            } else if (wifiLock?.isHeld == true) {
-                wifiLock?.release()
             }
+            if (wakeLock?.isHeld != true) {
+                wakeLock?.acquire(MAX_LOCK_DURATION_MS)
+            }
+        }.onFailure {
+            Log.w(TAG, "Could not acquire generation CPU wake lock: ${it.message}")
+        }
+
+        acquireWifiLockIfSupported()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun acquireWifiLockIfSupported() {
+        if (!activeGenerating || isDeviceIdle()) return
+        val mode = wifiLockModeForSdk(Build.VERSION.SDK_INT) ?: return
+        runCatching {
+            if (wifiLock == null) {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                wifiLock = wm.createWifiLock(mode, "Lantern::ActiveWifiLock").apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wifiLock?.isHeld != true) {
+                // WifiLock has no timed acquire overload. Use a service-owned
+                // lease and release it on Doze, timeout, stop or destruction.
+                wifiLock?.acquire()
+                serviceHandler.removeCallbacks(wifiLockExpiry)
+                serviceHandler.postDelayed(wifiLockExpiry, MAX_LOCK_DURATION_MS)
+            }
+        }.onFailure {
+            Log.w(TAG, "Could not acquire generation Wi-Fi lock: ${it.message}")
         }
     }
 
