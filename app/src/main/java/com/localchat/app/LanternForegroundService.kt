@@ -26,9 +26,7 @@ internal fun activeForegroundServiceTypes(generating: Boolean, speaking: Boolean
 class LanternForegroundService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
-    private var activeGenerating = false
     private var activeSpeaking = false
-    private var latestStartId = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -38,7 +36,6 @@ class LanternForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        latestStartId = startId
         val action = intent?.action ?: ACTION_START
         if (action == ACTION_STOP) {
             // Only tear down the active session if this is still the latest start request.
@@ -51,7 +48,6 @@ class LanternForegroundService : Service() {
         }
         val generating = intent?.getBooleanExtra(EXTRA_GENERATING, true) ?: true
         val speaking = intent?.getBooleanExtra(EXTRA_SPEAKING, false) ?: false
-        activeGenerating = generating
         activeSpeaking = speaking
         val text = intent?.getStringExtra(EXTRA_STATUS) ?: when {
             generating && speaking -> "Lantern is generating and speaking…"
@@ -76,14 +72,9 @@ class LanternForegroundService : Service() {
         if (Build.VERSION.SDK_INT >= 35) {
             super.onTimeout(startId, fgsType)
         }
-        if (startId != latestStartId) {
-            Log.i(TAG, "Ignoring stale foreground-service timeout for startId=$startId")
-            return
-        }
         if ((fgsType and ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) == 0) return
 
         Log.w(TAG, "dataSync foreground-service time limit reached; cancelling active generation")
-        activeGenerating = false
         (application as? LanternApplication)?.cancelActiveStreamingCall()
 
         if (activeSpeaking && Build.VERSION.SDK_INT >= 29) {
@@ -93,15 +84,13 @@ class LanternForegroundService : Service() {
             }
         }
 
-        if (stopSelfResult(startId)) {
-            activeSpeaking = false
-            releaseLocks()
-            stopForegroundCompat()
-        }
+        activeSpeaking = false
+        releaseLocks()
+        stopForegroundCompat()
+        stopSelf()
     }
 
     override fun onDestroy() {
-        activeGenerating = false
         activeSpeaking = false
         releaseLocks()
         stopForegroundCompat()
