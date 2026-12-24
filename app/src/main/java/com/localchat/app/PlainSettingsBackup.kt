@@ -170,8 +170,7 @@ internal object PlainSettingsBackup {
         val normalised = value.lowercase(Locale.ROOT).filter(Char::isLetterOrDigit)
         return normalised in sensitiveNames ||
             normalised.endsWith("apikey") ||
-            normalised.endsWith("accesstoken") ||
-            normalised.endsWith("refreshtoken") ||
+            normalised.endsWith("token") ||
             normalised.endsWith("secret") ||
             normalised.endsWith("password") ||
             normalised.endsWith("credential")
