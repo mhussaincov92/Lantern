@@ -7,7 +7,8 @@ internal data class LmStudioModelMetadata(
     val displayName: String,
     val loaded: Boolean,
     val type: String,
-    val capabilitySummary: String
+    val capabilitySummary: String,
+    val supportsModelManagement: Boolean
 )
 
 internal data class OpenAiModelMetadata(
@@ -123,7 +124,8 @@ internal object ServerMetadataParser {
                         displayName = displayName,
                         loaded = loaded,
                         type = type,
-                        capabilitySummary = capabilitySummary
+                        capabilitySummary = capabilitySummary,
+                        supportsModelManagement = isV1
                     )
                 )
             }
