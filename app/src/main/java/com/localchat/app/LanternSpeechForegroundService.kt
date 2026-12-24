@@ -42,6 +42,7 @@ class LanternSpeechForegroundService : Service() {
         }
 
         if (!promoteToForeground()) {
+            lastActive = false
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -119,7 +120,6 @@ class LanternSpeechForegroundService : Service() {
         private const val TAG = "LanternSpeechService"
         private const val CHANNEL_ID = "lantern_speech_playback"
         private const val NOTIFICATION_ID = 4102
-        private const val ACTION_START = "com.localchat.app.ACTION_START_SPEECH"
         private const val ACTION_STOP = "com.localchat.app.ACTION_STOP_SPEECH"
 
         @Volatile
