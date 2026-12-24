@@ -128,6 +128,8 @@ class MainActivityTtsLifecycleTest {
         activity.startStreamingSpeech()
         activity.enqueueStreamingSentence("First sentence survives both switches.")
         activity.enqueueStreamingSentence("Second sentence survives both switches.")
+        val originalUtteranceId = activeUtteranceId()
+        assertNotNull(originalUtteranceId)
         val originalListener = requireNotNull(shadowOf(originalEngine).getUtteranceProgressListener())
 
         activity.selectTtsEngine("org.example.intermediate.tts")
@@ -142,7 +144,7 @@ class MainActivityTtsLifecycleTest {
         shadowOf(intermediateEngine).getOnInitListener().onInit(TextToSpeech.SUCCESS)
         shadowOf(originalEngine).getOnInitListener().onInit(TextToSpeech.ERROR)
         shadowOf(finalEngine).getOnInitListener().onInit(TextToSpeech.SUCCESS)
-        originalListener.onDone(activeUtteranceId())
+        originalListener.onDone(originalUtteranceId)
 
         shadowOf(Looper.getMainLooper()).idle()
 
