@@ -81,6 +81,7 @@ class PlainSettingsBackupTest {
                 .put("apiKey", "nested-secret")
                 .put("bearerToken", "nested-bearer")
                 .put("authToken", "nested-auth-token")
+                .put("serverKey", "nested-server-key")
                 .put("cookie", "nested-cookie")))
             .put("auto_read", false)
 
@@ -89,10 +90,12 @@ class PlainSettingsBackupTest {
         assertFalse(safe.toString().contains("nested-secret"))
         assertFalse(safe.toString().contains("nested-bearer"))
         assertFalse(safe.toString().contains("nested-auth-token"))
+        assertFalse(safe.toString().contains("nested-server-key"))
         assertFalse(safe.toString().contains("nested-cookie"))
         assertFalse(safe.getJSONArray("system_prompts").getJSONObject(0).has("apiKey"))
         assertFalse(safe.getJSONArray("system_prompts").getJSONObject(0).has("bearerToken"))
         assertFalse(safe.getJSONArray("system_prompts").getJSONObject(0).has("authToken"))
+        assertFalse(safe.getJSONArray("system_prompts").getJSONObject(0).has("serverKey"))
         assertFalse(safe.getJSONArray("system_prompts").getJSONObject(0).has("cookie"))
     }
 
