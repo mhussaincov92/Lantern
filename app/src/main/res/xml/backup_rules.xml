@@ -4,4 +4,8 @@
          Until the full authenticated archive workflow is integrated, never copy it
          into an unencrypted Android Auto Backup set. -->
     <exclude domain="sharedpref" path="settings.xml" />
+    <!-- Conversation prompts and replies are private user content. -->
+    <exclude domain="database" path="." />
+    <!-- Images and audio remain user-controlled; do not cloud-copy attachments. -->
+    <exclude domain="file" path="attachments/" />
 </full-backup-content>
