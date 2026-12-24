@@ -29,17 +29,12 @@ import androidx.core.content.ContextCompat
 internal fun wifiLockModeForSdk(sdkInt: Int): Int? =
     if (sdkInt < 34) WifiManager.WIFI_MODE_FULL_HIGH_PERF else null
 
-internal fun activeForegroundServiceTypes(generating: Boolean, speaking: Boolean): Int {
-    var types = 0
-    if (generating) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-    if (speaking) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-    return types
-}
+internal fun generationForegroundServiceType(): Int =
+    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
 
 class LanternForegroundService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
-    private var activeSpeaking = false
     private val serviceHandler = Handler(Looper.getMainLooper())
     private val wifiLockExpiry = Runnable {
         runCatching {
@@ -69,26 +64,20 @@ class LanternForegroundService : Service() {
             return START_NOT_STICKY
         }
         val generating = intent?.getBooleanExtra(EXTRA_GENERATING, true) ?: true
-        val speaking = intent?.getBooleanExtra(EXTRA_SPEAKING, false) ?: false
-        activeSpeaking = speaking
-        val text = intent?.getStringExtra(EXTRA_STATUS) ?: when {
-            generating && speaking -> "Lantern is generating and speaking…"
-            speaking -> "Lantern is speaking…"
-            else -> "Lantern is generating a response…"
-        }
-        if (!promoteToForeground(text, generating, speaking)) {
+        val text = intent?.getStringExtra(EXTRA_STATUS) ?: "Lantern is generating a response…"
+        if (!generating || !promoteToForeground(text)) {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        acquireLocks(generating, speaking)
+        acquireLocks(generating)
         return START_NOT_STICKY
     }
 
     /**
-     * Android 15+ calls this when a foreground-service type reaches its system
-     * time limit. Stop data-sync work within the grace period. If speech is
-     * still active, keep only the mediaPlayback type instead of stopping the
-     * user's spoken response.
+     * Android 15+ removes the timed-out service's foreground status before
+     * calling this callback. Cancel generation and stop this dataSync service
+     * immediately. Speech uses a separate mediaPlayback service, so it is not
+     * tied to this dataSync timeout.
      */
     override fun onTimeout(startId: Int, fgsType: Int) {
         if (Build.VERSION.SDK_INT >= 35) {
@@ -98,22 +87,12 @@ class LanternForegroundService : Service() {
 
         Log.w(TAG, "dataSync foreground-service time limit reached; cancelling active generation")
         (application as? LanternApplication)?.cancelActiveStreamingCall()
-
-        if (activeSpeaking && Build.VERSION.SDK_INT >= 29) {
-            if (promoteToForeground("Lantern is speaking…", generating = false, speaking = true)) {
-                acquireLocks(generating = false, speaking = true)
-                return
-            }
-        }
-
-        activeSpeaking = false
         releaseLocks()
         stopForegroundCompat()
         stopSelf()
     }
 
     override fun onDestroy() {
-        activeSpeaking = false
         releaseLocks()
         stopForegroundCompat()
         super.onDestroy()
@@ -155,17 +134,15 @@ class LanternForegroundService : Service() {
             .build()
     }
 
-    private fun promoteToForeground(
-        statusText: String,
-        generating: Boolean,
-        speaking: Boolean
-    ): Boolean {
+    private fun promoteToForeground(statusText: String): Boolean {
         return try {
             val notification = buildNotification(statusText)
             if (Build.VERSION.SDK_INT >= 29) {
-                val foregroundTypes = activeForegroundServiceTypes(generating, speaking)
-                require(foregroundTypes != 0) { "Lantern cannot start an idle foreground service" }
-                startForeground(NOTIFICATION_ID, notification, foregroundTypes)
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    generationForegroundServiceType()
+                )
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
@@ -187,9 +164,9 @@ class LanternForegroundService : Service() {
     }
 
     @Suppress("DEPRECATION")
-    private fun acquireLocks(generating: Boolean, speaking: Boolean) {
+    private fun acquireLocks(generating: Boolean) {
         runCatching {
-            if (generating || speaking) {
+            if (generating) {
                 if (wakeLock == null) {
                     val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
                     wakeLock = pm.newWakeLock(
@@ -208,22 +185,20 @@ class LanternForegroundService : Service() {
         }
 
         runCatching {
-            if (generating) {
-                val mode = wifiLockModeForSdk(Build.VERSION.SDK_INT)
-                if (mode != null) {
-                    if (wifiLock == null) {
-                        val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-                        wifiLock = wm.createWifiLock(mode, "Lantern::ActiveWifiLock").apply {
-                            setReferenceCounted(false)
-                        }
+            val mode = wifiLockModeForSdk(Build.VERSION.SDK_INT)
+            if (generating && mode != null) {
+                if (wifiLock == null) {
+                    val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                    wifiLock = wm.createWifiLock(mode, "Lantern::ActiveWifiLock").apply {
+                        setReferenceCounted(false)
                     }
-                    if (wifiLock?.isHeld != true) {
-                        // WifiLock has no timed acquire overload. Use a service-
-                        // owned lease and release it on every normal exit path.
-                        wifiLock?.acquire()
-                        serviceHandler.removeCallbacks(wifiLockExpiry)
-                        serviceHandler.postDelayed(wifiLockExpiry, MAX_LOCK_DURATION_MS)
-                    }
+                }
+                if (wifiLock?.isHeld != true) {
+                    // WifiLock has no timed acquire overload. Use a service-
+                    // owned lease and release it on every normal exit path.
+                    wifiLock?.acquire()
+                    serviceHandler.removeCallbacks(wifiLockExpiry)
+                    serviceHandler.postDelayed(wifiLockExpiry, MAX_LOCK_DURATION_MS)
                 }
             } else if (wifiLock?.isHeld == true) {
                 wifiLock?.release()
@@ -251,44 +226,42 @@ class LanternForegroundService : Service() {
         private const val ACTION_STOP = "com.localchat.app.ACTION_STOP_SESSION"
         private const val EXTRA_STATUS = "status"
         private const val EXTRA_GENERATING = "generating"
-        private const val EXTRA_SPEAKING = "speaking"
 
         @Volatile
-        private var lastActive = false
+        private var lastGenerating = false
 
         fun sync(context: Context, generating: Boolean, speaking: Boolean) {
-            val active = generating || speaking
             val appCtx = context.applicationContext
-            if (!active) {
-                if (!lastActive) return
-                lastActive = false
+
+            if (generating) {
+                lastGenerating = true
+                val intent = Intent(appCtx, LanternForegroundService::class.java)
+                    .setAction(ACTION_START)
+                    .putExtra(EXTRA_STATUS, "Lantern is generating a response…")
+                    .putExtra(EXTRA_GENERATING, true)
+                try {
+                    ContextCompat.startForegroundService(appCtx, intent)
+                } catch (e: Exception) {
+                    if (Build.VERSION.SDK_INT >= 31 && e is ForegroundServiceStartNotAllowedException) {
+                        Log.w(TAG, "Cannot start generation foreground service: ${e.message}")
+                    } else {
+                        Log.w(TAG, "Error starting generation foreground service: ${e.message}")
+                    }
+                }
+            } else if (lastGenerating) {
+                lastGenerating = false
                 runCatching {
-                    appCtx.startService(Intent(appCtx, LanternForegroundService::class.java).setAction(ACTION_STOP))
+                    appCtx.startService(
+                        Intent(appCtx, LanternForegroundService::class.java).setAction(ACTION_STOP)
+                    )
                 }.onFailure {
                     runCatching { appCtx.stopService(Intent(appCtx, LanternForegroundService::class.java)) }
                 }
-                return
             }
-            lastActive = true
-            val status = when {
-                generating && speaking -> "Lantern is generating a response and speaking…"
-                generating -> "Lantern is generating a response…"
-                else -> "Lantern is speaking…"
-            }
-            val intent = Intent(appCtx, LanternForegroundService::class.java)
-                .setAction(ACTION_START)
-                .putExtra(EXTRA_STATUS, status)
-                .putExtra(EXTRA_GENERATING, generating)
-                .putExtra(EXTRA_SPEAKING, speaking)
-            try {
-                ContextCompat.startForegroundService(appCtx, intent)
-            } catch (e: Exception) {
-                if (Build.VERSION.SDK_INT >= 31 && e is ForegroundServiceStartNotAllowedException) {
-                    Log.w(TAG, "Cannot start foreground service from background: ${e.message}")
-                } else {
-                    Log.w(TAG, "Error starting foreground service: ${e.message}")
-                }
-            }
+
+            // Audio playback owns a separate mediaPlayback service. A dataSync
+            // timeout can stop generation without tearing down active TTS.
+            LanternSpeechForegroundService.sync(appCtx, speaking)
         }
     }
 }
