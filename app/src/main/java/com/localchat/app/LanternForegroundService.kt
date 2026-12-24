@@ -186,7 +186,7 @@ class LanternForegroundService : Service() {
                     }
                 }
                 if (wakeLock?.isHeld != true) {
-                    wakeLock?.acquire()
+                    wakeLock?.acquire(MAX_LOCK_DURATION_MS)
                 }
             } else if (wakeLock?.isHeld == true) {
                 wakeLock?.release()
@@ -208,7 +208,7 @@ class LanternForegroundService : Service() {
                     }
                 }
                 if (wifiLock?.isHeld != true) {
-                    wifiLock?.acquire()
+                    wifiLock?.acquire(MAX_LOCK_DURATION_MS)
                 }
             } else if (wifiLock?.isHeld == true) {
                 wifiLock?.release()
@@ -229,6 +229,8 @@ class LanternForegroundService : Service() {
         private const val TAG = "LanternForegroundSvc"
         private const val CHANNEL_ID = "lantern_active_session"
         private const val NOTIFICATION_ID = 4101
+        // A broken callback/state path must not hold CPU or Wi-Fi awake forever.
+        private const val MAX_LOCK_DURATION_MS = 6L * 60L * 60L * 1000L
         private const val ACTION_START = "com.localchat.app.ACTION_START_SESSION"
         private const val ACTION_STOP = "com.localchat.app.ACTION_STOP_SESSION"
         private const val EXTRA_STATUS = "status"
