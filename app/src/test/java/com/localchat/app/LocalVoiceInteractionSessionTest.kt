@@ -152,6 +152,16 @@ class LocalVoiceInteractionSessionTest {
     }
 
     @Test
+    fun frameworkHideDismissesSessionWithoutLaunchingChatOrIssuingToken() {
+        session.hide()
+
+        assertFalse(shadow.isWindowShowing)
+        assertTrue(shadow.voiceActivityIntents.isEmpty())
+        assertEquals("Framework dismissal must not call the trusted token issuer", 0, tokenIssueCount)
+        assertTrue(issuedTokens.isEmpty())
+    }
+
+    @Test
     fun failedChatLaunchLeavesAnAccessibleErrorMessageAndSessionOpen() {
         shadow.setStartVoiceActivityException(SecurityException("launch blocked"))
 
