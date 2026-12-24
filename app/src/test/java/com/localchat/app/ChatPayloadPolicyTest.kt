@@ -61,4 +61,27 @@ class ChatPayloadPolicyTest {
             )
         }
     }
+
+    @Test
+    fun acceptsFinalRequestAtUtf8ByteLimit() {
+        ChatPayloadPolicy.requireFinalRequestWithinLimit(
+            ChatPayloadPolicy.MAX_FINAL_REQUEST_UTF8_BYTES
+        )
+    }
+
+    @Test
+    fun rejectsFinalRequestAboveUtf8ByteLimit() {
+        assertThrows(IllegalArgumentException::class.java) {
+            ChatPayloadPolicy.requireFinalRequestWithinLimit(
+                ChatPayloadPolicy.MAX_FINAL_REQUEST_UTF8_BYTES + 1L
+            )
+        }
+    }
+
+    @Test
+    fun rejectsNegativeFinalRequestByteCount() {
+        assertThrows(IllegalArgumentException::class.java) {
+            ChatPayloadPolicy.requireFinalRequestWithinLimit(-1L)
+        }
+    }
 }

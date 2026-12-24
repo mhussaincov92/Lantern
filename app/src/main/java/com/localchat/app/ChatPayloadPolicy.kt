@@ -9,6 +9,13 @@ internal object ChatPayloadPolicy {
     const val MAX_IMAGE_ATTACHMENTS = 8
     const val MAX_ATTACHMENT_BASE64_CHARS = 12L * 1024L * 1024L
     const val MAX_TEXT_CHARS = 4L * 1024L * 1024L
+    const val MAX_FINAL_REQUEST_UTF8_BYTES = 20L * 1024L * 1024L
+
+    fun requireFinalRequestWithinLimit(utf8Bytes: Long) {
+        require(utf8Bytes in 0L..MAX_FINAL_REQUEST_UTF8_BYTES) {
+            "The complete chat request is too large to send safely. Start a new chat or remove older attachments."
+        }
+    }
 
     fun encodedBase64Chars(rawByteSize: Long): Long {
         require(rawByteSize >= 0L) { "Attachment size cannot be negative" }
