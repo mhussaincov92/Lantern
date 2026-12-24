@@ -195,48 +195,49 @@ class CameraActivity : ComponentActivity() {
                 imageAnalysis.setAnalyzer(executor) { frame ->
                     withImageFrameClosed(
                         analyze = {
-                    val now = System.currentTimeMillis()
-                    if (now - lastLumaSample >= 500) {
-                        lastLumaSample = now
-                        val plane = frame.planes.firstOrNull()
-                        if (plane != null) {
-                            val buffer = plane.buffer.duplicate(); var total = 0L; var squares = 0L; var count = 0
-                            val stride = maxOf(1, buffer.remaining() / 128)
-                            while (buffer.hasRemaining() && count < 128) { val sample = buffer.get().toInt() and 255; total += sample; squares += sample.toLong() * sample; count++; if (buffer.hasRemaining()) buffer.position((buffer.position() + stride - 1).coerceAtMost(buffer.limit())) }
-                            val luma = if (count > 0) total / count else 255L
-                            val contrast = if (count > 0) squares / count - (total / count) * (total / count) else 0L
-                            runOnUiThread {
-                                // Some GSI camera HALs omit AF_STATE callbacks. After a focus request,
-                                // use stable center-frame luminance contrast as a conservative fallback.
-                                if (focusRequestedAt > 0 && !focusAnnounced && now - focusRequestedAt > 500 && contrast > 180) {
-                                    sharpSamples++
-                                    if (sharpSamples >= 2 && prefs.getBoolean("guided_focus_cues", true)) {
-                                        focusAnnounced = true; focusRequestedAt = 0; sharpSamples = 0
-                                        if (prefs.getBoolean("focus_lock_speech", true)) announce("Image looks focused. Photo is ready to capture.")
-                                        if (prefs.getBoolean("focus_lock_haptic", true)) vibrateFocus()
+                        val now = System.currentTimeMillis()
+                        if (now - lastLumaSample >= 500) {
+                            lastLumaSample = now
+                            val plane = frame.planes.firstOrNull()
+                            if (plane != null) {
+                                val buffer = plane.buffer.duplicate(); var total = 0L; var squares = 0L; var count = 0
+                                val stride = maxOf(1, buffer.remaining() / 128)
+                                while (buffer.hasRemaining() && count < 128) { val sample = buffer.get().toInt() and 255; total += sample; squares += sample.toLong() * sample; count++; if (buffer.hasRemaining()) buffer.position((buffer.position() + stride - 1).coerceAtMost(buffer.limit())) }
+                                val luma = if (count > 0) total / count else 255L
+                                val contrast = if (count > 0) squares / count - (total / count) * (total / count) else 0L
+                                runOnUiThread {
+                                    // Some GSI camera HALs omit AF_STATE callbacks. After a focus request,
+                                    // use stable center-frame luminance contrast as a conservative fallback.
+                                    if (focusRequestedAt > 0 && !focusAnnounced && now - focusRequestedAt > 500 && contrast > 180) {
+                                        sharpSamples++
+                                        if (sharpSamples >= 2 && prefs.getBoolean("guided_focus_cues", true)) {
+                                            focusAnnounced = true; focusRequestedAt = 0; sharpSamples = 0
+                                            if (prefs.getBoolean("focus_lock_speech", true)) announce("Image looks focused. Photo is ready to capture.")
+                                            if (prefs.getBoolean("focus_lock_haptic", true)) vibrateFocus()
+                                        }
+                                    } else if (contrast <= 180) sharpSamples = 0
+                                    if (luma < 38) darkSamples++ else darkSamples = 0
+                                    if (luma > 100) brightSamples++ else brightSamples = 0
+                                    if (prefs.getBoolean("auto_torch_low_light", false) && darkSamples >= 2 && !torchOn && camera?.cameraInfo?.hasFlashUnit() == true) {
+                                        torchOn = true; torchSetAutomatically = true; camera?.cameraControl?.enableTorch(true)
+                                        darkSamples = 0
+                                        torchButton.text = "Flashlight on"; torchButton.contentDescription = "Flashlight on automatically in low light. Double tap to turn off"
+                                        announce("Low light detected. Flashlight is on.")
                                     }
-                                } else if (contrast <= 180) sharpSamples = 0
-                                if (luma < 38) darkSamples++ else darkSamples = 0
-                                if (luma > 100) brightSamples++ else brightSamples = 0
-                                if (prefs.getBoolean("auto_torch_low_light", false) && darkSamples >= 2 && !torchOn && camera?.cameraInfo?.hasFlashUnit() == true) {
-                                    torchOn = true; torchSetAutomatically = true; camera?.cameraControl?.enableTorch(true)
-                                    darkSamples = 0
-                                    torchButton.text = "Flashlight on"; torchButton.contentDescription = "Flashlight on automatically in low light. Double tap to turn off"
-                                    announce("Low light detected. Flashlight is on.")
-                                }
-                                if (brightSamples >= 4 && torchSetAutomatically) {
-                                    torchOn = false; torchSetAutomatically = false; camera?.cameraControl?.enableTorch(false)
-                                    brightSamples = 0
-                                    torchButton.text = "Flashlight off"; torchButton.contentDescription = "Flashlight off. Double tap to turn on"
-                                    announce("Lighting improved. Flashlight is off.")
+                                    if (brightSamples >= 4 && torchSetAutomatically) {
+                                        torchOn = false; torchSetAutomatically = false; camera?.cameraControl?.enableTorch(false)
+                                        brightSamples = 0
+                                        torchButton.text = "Flashlight off"; torchButton.contentDescription = "Flashlight off. Double tap to turn on"
+                                        announce("Lighting improved. Flashlight is off.")
+                                    }
                                 }
                             }
                         }
-                    }
                         },
                         closeFrame = { frame.close() }
                     )
-                }                analysis = imageAnalysis
+                }
+                analysis = imageAnalysis
                 previewView.setOnTouchListener { view, event ->
                     if (event.action == android.view.MotionEvent.ACTION_UP) {
                         focusAt(event.x, event.y, view.width, view.height)
