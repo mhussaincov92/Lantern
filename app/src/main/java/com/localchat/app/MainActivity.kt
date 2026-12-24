@@ -900,7 +900,12 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   val serverTypeHint=detectedServerType.ifBlank{savedServers.firstOrNull{serverDedupeKey(it.base)==newDedupe}?.serverType?:savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}?.serverType.orEmpty()}
   // Credentials belong to an exact server URL. A DHCP/IP change or a newly
   // discovered listener must not inherit the old endpoint's bearer token.
-  val reconnectKey=if(newDedupe==oldDedupe)key else savedServers.firstOrNull{serverDedupeKey(it.base)==newDedupe}?.key.orEmpty()
+  val reconnectKey=ServerCredentialPolicy.resolve(
+   norm,
+   base,
+   key,
+   savedServers.map{it.base to it.key}
+  )
   Log.i("LanternNetwork","reconnect attempt serverTypeHint=${serverTypeHint.ifBlank{"unknown"}} protocolHint=${protocolHint.ifBlank{"auto"}} authenticated=${reconnectKey.isNotBlank()}")
   val fetchResult=runCatching{fetchModels(norm,reconnectKey,protocolHint,serverTypeHint)}
   val fetched=fetchResult.getOrNull()
@@ -967,10 +972,12 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   }
  }
  fun useServer(server:Server){
-  val identity=serverDedupeKey(server.base)
-  val exactSavedKey=savedServers.firstOrNull{serverDedupeKey(it.base)==identity}?.key
-  val exactActiveKey=if(identity==serverDedupeKey(base))key else ""
-  val credential=exactSavedKey?:exactActiveKey
+  val credential=ServerCredentialPolicy.resolve(
+   server.base,
+   base,
+   key,
+   savedServers.map{it.base to it.key}
+  )
   connectAndLoadModels(server.base,credential,navigateOnSuccess=true,fromScreen=LanternScreen.SERVER_SETUP,knownProtocol=server.apiProtocol,knownServerType=server.serverType)
  }
  fun send(){
