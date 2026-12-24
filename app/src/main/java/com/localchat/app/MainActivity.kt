@@ -1135,6 +1135,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
       )
       id
      }
+     val lastStreamActivity = java.util.concurrent.atomic.AtomicLong(started)
      withContext(Dispatchers.Main){
       activeConversationId=conversationId
       livenessJob?.cancel()
@@ -1143,16 +1144,23 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
        while(isActive&&busy){
         delay(15_000)
         if(!busy)break
-        val alive=checkServerLiveness(requestBase,requestKey,requestApiProtocol,requestServerType)
-        if(alive){
+        val idleForMs=System.currentTimeMillis()-lastStreamActivity.get()
+        if(idleForMs<60_000L){
          consecutiveFailures=0
          if(firstToken==0L&&System.currentTimeMillis()-started>=15_000L){
           withContext(Dispatchers.Main){if(busy&&firstToken==0L&&liveStatus!="Model loading or analyzing…")liveStatus="Model loading or analyzing…"}
          }
+         continue
+        }
+        val alive=checkServerLiveness(requestBase,requestKey,requestApiProtocol,requestServerType)
+        if(alive){
+         consecutiveFailures=0
         }else{
          consecutiveFailures++
          if(consecutiveFailures>=2){
-          withContext(Dispatchers.Main){triggerDisconnect("Server disconnected")}
+          withContext(Dispatchers.Main){
+           triggerDisconnect("No response data is arriving and the server cannot be reached.")
+          }
           break
          }
         }
@@ -1161,7 +1169,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
 
      }
 
-     chat(requestBase,requestModel,requestKey,requestApiProtocol,requestTurns,requestSystemPrompt,requestTrimContext,requestNoThinkMode,requestSingleImageOpenAi,requestOllamaContext,requestOllamaKeepAlive,{reference->a.readAttachmentBase64(reference)},{call->conn=call;a.activeStreamingCall=call},{piece->
+     chat(requestBase,requestModel,requestKey,requestApiProtocol,requestTurns,requestSystemPrompt,requestTrimContext,requestNoThinkMode,requestSingleImageOpenAi,requestOllamaContext,requestOllamaKeepAlive,{reference->a.readAttachmentBase64(reference)},{call->conn=call;a.activeStreamingCall=call},{lastStreamActivity.set(System.currentTimeMillis())},{piece->
       val checkpoint=withContext(Dispatchers.Main){
        if(firstToken==0L)firstToken=System.currentTimeMillis()
        val last=turns.lastOrNull()?.takeIf{it.id==newTurn.id}?:newTurn.copy(answer=latestAssistantText,tokenCount=latestTokenCount)
@@ -2073,7 +2081,9 @@ private fun estimateTokens(text:String)=((text.length+3)/4).coerceAtLeast(1)
 private fun spokenReply(turn:Turn,includeStats:Boolean,stripThink:Boolean=true):String{val body=if(stripThink)stripThinkBlocks(turn.answer) else turn.answer;return body+if(includeStats)". ${turn.tokenCount} estimated tokens, ${"%.1f".format(turn.speedTps)} tokens per second." else ""}
 private val chatClient=OkHttpClient.Builder()
  .connectTimeout(30,TimeUnit.SECONDS)
- .readTimeout(0,TimeUnit.SECONDS)
+ // Per-read idle timeout, not a total request deadline. Reasoning streams may
+ // continue indefinitely while bytes arrive; a silent half-open socket may not.
+ .readTimeout(5,TimeUnit.MINUTES)
  .callTimeout(0,TimeUnit.SECONDS)
  // Inference endpoints are not redirecting web pages. Failing closed here
  // prevents an HTTPS endpoint from redirecting chat content or bearer keys
@@ -2455,7 +2465,7 @@ private suspend fun checkOllamaRam(base:String,apiProtocol:String):String=withCo
   lines.joinToString("\n")
  } finally { c.disconnect() }
 }
-private suspend fun chat(base:String,model:String,key:String,apiProtocol:String,history:List<Turn>,systemPrompt:String,trimContext:Boolean,noThinkMode:Boolean,singleImageOpenAi:Boolean,ollamaContext:String,ollamaKeepAlive:String,resolveAttachment:(StoredAttachmentReference)->String,onConnect:(Call)->Unit,onToken:suspend(String)->Unit){
+private suspend fun chat(base:String,model:String,key:String,apiProtocol:String,history:List<Turn>,systemPrompt:String,trimContext:Boolean,noThinkMode:Boolean,singleImageOpenAi:Boolean,ollamaContext:String,ollamaKeepAlive:String,resolveAttachment:(StoredAttachmentReference)->String,onConnect:(Call)->Unit,onActivity:()->Unit,onToken:suspend(String)->Unit){
  ServerUrlValidator.requireSafeConnectionTransport(base)
  val context=if(trimContext)history.takeLast(10)else history;val ollama=apiProtocol=="ollama";val hasAudio=context.any{!it.audio.isNullOrBlank()||it.audioReference!=null};val useNativeOllama=ollama&&!hasAudio;val effectiveSystem=if(noThinkMode&&systemPrompt.isNotBlank())"$systemPrompt\n/no_think" else systemPrompt;val messages=JSONArray().put(JSONObject().put("role","system").put("content",effectiveSystem))
  var totalSentImages=0
@@ -2496,7 +2506,7 @@ private suspend fun chat(base:String,model:String,key:String,apiProtocol:String,
  }
  Log.i("LanternVisionPayload","backend=${if(useNativeOllama)"ollama" else "openai-compatible"} imageCount=$totalSentImages audioIncluded=$hasAudio")
  val endpoint=base.trimEnd('/')+if(useNativeOllama)"/api/chat" else "/v1/chat/completions";Log.i("LanternNetwork","chat request protocol=${if(useNativeOllama)"ollama" else "openai_compatible"} endpoint=${if(useNativeOllama)"/api/chat" else "/v1/chat/completions"} model=$model historyTurns=${context.size}");val body=JSONObject().put("model",model).put("messages",messages).put("stream",true);if(useNativeOllama){if(ollamaContext!="Auto")body.put("options",JSONObject().put("num_ctx",ollamaContext.toInt()));body.put("keep_alive",when(ollamaKeepAlive){"Always"->-1;else->ollamaKeepAlive})};val payload=body.toString();val builder=Request.Builder().url(endpoint).header("Content-Type","application/json");if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);builder.header("Authorization","Bearer $key")};val request=builder.post(payload.toRequestBody("application/json; charset=utf-8".toMediaType())).build();val call=chatClient.newCall(request);onConnect(call)
- call.execute().use{response->Log.i("LanternNetwork","chat response http=${response.code} successful=${response.isSuccessful}");if(!response.isSuccessful){val errBody=response.body?.string().orEmpty();val msg=serverMessage(errBody);if(!useNativeOllama&&totalSentImages>1&&(response.code in listOf(400,413,422)||msg.contains("image",ignoreCase=true)||msg.contains("limit",ignoreCase=true)||msg.contains("max",ignoreCase=true))){throw IllegalStateException("This server rejected having more than one image in a turn. Enable Single-image mode for OpenAI servers in Camera Settings, or attach one photo at a time. ($msg)")};throw IllegalStateException("HTTP ${response.code}: $msg")};val source=response.body?.source()?:throw IllegalStateException("Server returned an empty response.");while(!source.exhausted()){val line=source.readUtf8Line()?:continue;val eventLine=if(useNativeOllama)line else if(line.startsWith("data:"))line.removePrefix("data:").trim()else continue;if(!useNativeOllama&&eventLine=="[DONE]")continue;val event=runCatching{JSONObject(eventLine)}.getOrNull()?:continue;if(event.has("error")){val error=event.opt("error");throw IllegalStateException(serverMessage(if(error is JSONObject)error.toString() else error?.toString().orEmpty()))};val value=if(useNativeOllama)event.optJSONObject("message")?.optString("content")else event.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")?.optString("content");if(!value.isNullOrBlank()&&value!="null")onToken(value)}}
+ call.execute().use{response->Log.i("LanternNetwork","chat response http=${response.code} successful=${response.isSuccessful}");if(!response.isSuccessful){val errBody=response.body?.string().orEmpty();val msg=serverMessage(errBody);if(!useNativeOllama&&totalSentImages>1&&(response.code in listOf(400,413,422)||msg.contains("image",ignoreCase=true)||msg.contains("limit",ignoreCase=true)||msg.contains("max",ignoreCase=true))){throw IllegalStateException("This server rejected having more than one image in a turn. Enable Single-image mode for OpenAI servers in Camera Settings, or attach one photo at a time. ($msg)")};throw IllegalStateException("HTTP ${response.code}: $msg")};val source=response.body?.source()?:throw IllegalStateException("Server returned an empty response.");while(!source.exhausted()){val line=source.readUtf8Line()?:continue;onActivity();val eventLine=if(useNativeOllama)line else if(line.startsWith("data:"))line.removePrefix("data:").trim()else continue;if(!useNativeOllama&&eventLine=="[DONE]")continue;val event=runCatching{JSONObject(eventLine)}.getOrNull()?:continue;if(event.has("error")){val error=event.opt("error");throw IllegalStateException(serverMessage(if(error is JSONObject)error.toString() else error?.toString().orEmpty()))};val value=if(useNativeOllama)event.optJSONObject("message")?.optString("content")else event.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")?.optString("content");if(!value.isNullOrBlank()&&value!="null")onToken(value)}}
 }
 
 
