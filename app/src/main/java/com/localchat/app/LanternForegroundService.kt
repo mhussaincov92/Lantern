@@ -11,7 +11,9 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.content.ContextCompat
@@ -27,6 +29,15 @@ class LanternForegroundService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var activeSpeaking = false
+    private val serviceHandler = Handler(Looper.getMainLooper())
+    private val wifiLockExpiry = Runnable {
+        runCatching {
+            if (wifiLock?.isHeld == true) {
+                wifiLock?.release()
+                Log.w(TAG, "Wi-Fi lock reached its maximum lease and was released")
+            }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -199,9 +210,11 @@ class LanternForegroundService : Service() {
                     }
                 }
                 if (wifiLock?.isHeld != true) {
-                    // WifiLock has no timed acquire overload. The service's
-                    // bounded Handler lease below provides the time limit.
+                    // WifiLock has no timed acquire overload. Use a service-
+                    // owned lease and release it on every normal exit path.
                     wifiLock?.acquire()
+                    serviceHandler.removeCallbacks(wifiLockExpiry)
+                    serviceHandler.postDelayed(wifiLockExpiry, MAX_LOCK_DURATION_MS)
                 }
             } else if (wifiLock?.isHeld == true) {
                 wifiLock?.release()
@@ -210,6 +223,7 @@ class LanternForegroundService : Service() {
     }
 
     private fun releaseLocks() {
+        serviceHandler.removeCallbacks(wifiLockExpiry)
         runCatching {
             if (wakeLock?.isHeld == true) wakeLock?.release()
         }
