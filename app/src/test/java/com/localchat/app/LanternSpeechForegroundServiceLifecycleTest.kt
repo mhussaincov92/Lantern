@@ -16,6 +16,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
@@ -26,6 +27,7 @@ import org.robolectric.annotation.Config
 class LanternSpeechForegroundServiceLifecycleTest {
     private lateinit var controller: ServiceController<LanternSpeechForegroundService>
     private lateinit var service: LanternSpeechForegroundService
+    private var destroyed = false
 
     @Before
     fun setUp() {
@@ -37,7 +39,7 @@ class LanternSpeechForegroundServiceLifecycleTest {
 
     @After
     fun tearDown() {
-        controller.destroy()
+        if (!destroyed) controller.destroy()
     }
 
     @Test
@@ -55,7 +57,7 @@ class LanternSpeechForegroundServiceLifecycleTest {
         assertTrue(foreground.isLastForegroundNotificationAttached)
 
         val notification = requireNotNull(foreground.lastForegroundNotification)
-        assertEquals(NOTIFICATION_ID, foreground.lastForegroundId)
+        assertEquals(NOTIFICATION_ID, foreground.lastForegroundNotificationId)
         assertEquals(CHANNEL_ID, notification.channelId)
         assertTrue((notification.flags and Notification.FLAG_FOREGROUND_SERVICE) != 0)
         assertTrue((notification.flags and Notification.FLAG_ONGOING_EVENT) != 0)
@@ -82,7 +84,7 @@ class LanternSpeechForegroundServiceLifecycleTest {
         val foreground = shadowOf(service)
         assertTrue(foreground.isLastForegroundNotificationAttached)
         assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK, service.foregroundServiceType)
-        assertEquals(NOTIFICATION_ID, foreground.lastForegroundId)
+        assertEquals(NOTIFICATION_ID, foreground.lastForegroundNotificationId)
         assertEquals(CHANNEL_ID, foreground.lastForegroundNotification?.channelId)
         assertEquals(
             first.extras.getCharSequence(Notification.EXTRA_TEXT).toString(),
@@ -115,6 +117,7 @@ class LanternSpeechForegroundServiceLifecycleTest {
         assertTrue(shadowOf(service).isLastForegroundNotificationAttached)
 
         controller.destroy()
+        destroyed = true
 
         assertTrue(shadowOf(service).isForegroundStopped)
         assertTrue(shadowOf(service).notificationShouldRemoved)
