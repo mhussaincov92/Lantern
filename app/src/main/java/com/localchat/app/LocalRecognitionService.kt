@@ -69,12 +69,12 @@ class LocalRecognitionService : RecognitionService() {
             }
 
             override fun onResults(results: android.os.Bundle?) {
-                if (!release(listener, recognizer)) return
-                if (results != null) {
-                    listener.results(results)
-                } else {
-                    listener.error(SpeechRecognizer.ERROR_NO_MATCH)
-                }
+                deliverFinalRecognitionResult(
+                    result = results,
+                    release = { release(listener, recognizer) },
+                    onResult = { listener.results(it) },
+                    onEmptyResult = { listener.error(SpeechRecognizer.ERROR_NO_MATCH) }
+                )
             }
 
             override fun onPartialResults(partialResults: android.os.Bundle?) {
