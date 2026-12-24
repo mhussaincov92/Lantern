@@ -162,3 +162,47 @@ class LanternSpeechForegroundServiceLifecycleTest {
         private const val NOTIFICATION_ID = 4102
     }
 }
+
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [26])
+class LanternSpeechForegroundServiceLegacyApiTest {
+    @Test
+    fun api26UsesTheLegacyTwoArgumentForegroundPromotionPath() {
+        val controller = Robolectric.buildService(LanternSpeechForegroundService::class.java)
+            .withIntent(Intent().setAction(ACTION_START))
+            .create()
+        try {
+            val service = controller.get()
+            assertEquals(
+                Service.START_NOT_STICKY,
+                service.onStartCommand(Intent().setAction(ACTION_START), 0, 1)
+            )
+
+            val foreground = shadowOf(service)
+            assertTrue(foreground.isLastForegroundNotificationAttached)
+            assertEquals(NOTIFICATION_ID, foreground.lastForegroundNotificationId)
+
+            val notification = requireNotNull(foreground.lastForegroundNotification)
+            assertEquals(CHANNEL_ID, notification.channelId)
+            assertTrue((notification.flags and Notification.FLAG_FOREGROUND_SERVICE) != 0)
+            assertTrue((notification.flags and Notification.FLAG_ONGOING_EVENT) != 0)
+
+            val manager = service.getSystemService(NotificationManager::class.java)
+            assertNotNull(manager.getNotificationChannel(CHANNEL_ID))
+
+            service.onStartCommand(Intent().setAction(ACTION_STOP), 0, 2)
+            assertTrue(shadowOf(service).isForegroundStopped)
+            assertFalse(shadowOf(service).isLastForegroundNotificationAttached)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    companion object {
+        private const val ACTION_START = "com.localchat.app.ACTION_START_SPEECH"
+        private const val ACTION_STOP = "com.localchat.app.ACTION_STOP_SPEECH"
+        private const val CHANNEL_ID = "lantern_speech_playback"
+        private const val NOTIFICATION_ID = 4102
+    }
+}
