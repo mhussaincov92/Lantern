@@ -3,6 +3,7 @@ package com.localchat.app
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.speech.RecognizerIntent
 import android.os.Looper
 import java.util.concurrent.TimeUnit
@@ -38,6 +39,73 @@ class MainActivityVoiceRecognitionLifecycleTest {
     @After
     fun tearDown() {
         if (!destroyed) controller.destroy()
+    }
+
+    @Test
+    fun microphonePermissionGrantResumesThePendingVoiceRequest() {
+        shadowOf(activity).denyPermissions(Manifest.permission.RECORD_AUDIO)
+        val transcripts = mutableListOf<String>()
+        activity.requestVoice { transcripts += it }
+
+        val permissionRequest = requireNotNull(shadowOf(activity).lastRequestedPermission)
+        assertEquals(
+            listOf(Manifest.permission.RECORD_AUDIO),
+            permissionRequest.requestedPermissions.toList()
+        )
+        assertNull(shadowOf(activity).nextStartedActivityForResult)
+
+        activity.onRequestPermissionsResult(
+            permissionRequest.requestCode,
+            arrayOf(Manifest.permission.RECORD_AUDIO),
+            intArrayOf(PackageManager.PERMISSION_GRANTED)
+        )
+
+        val launch = launchRecognizer()
+        shadowOf(activity).receiveResult(
+            launch.intent,
+            Activity.RESULT_OK,
+            Intent().putStringArrayListExtra(
+                RecognizerIntent.EXTRA_RESULTS,
+                arrayListOf("permission granted transcript")
+            )
+        )
+
+        assertEquals(listOf("permission granted transcript"), transcripts)
+    }
+
+    @Test
+    fun microphonePermissionDenialClearsPendingVoiceRequestAndAllowsRetry() {
+        shadowOf(activity).denyPermissions(Manifest.permission.RECORD_AUDIO)
+        val transcripts = mutableListOf<String>()
+        var permissionIssueCount = 0
+        activity.onPermissionIssue = { permissionIssueCount++ }
+        activity.requestVoice { transcripts += it }
+
+        val permissionRequest = requireNotNull(shadowOf(activity).lastRequestedPermission)
+        activity.onRequestPermissionsResult(
+            permissionRequest.requestCode,
+            arrayOf(Manifest.permission.RECORD_AUDIO),
+            intArrayOf(PackageManager.PERMISSION_DENIED)
+        )
+
+        assertEquals(1, permissionIssueCount)
+        assertNull(shadowOf(activity).nextStartedActivityForResult)
+        assertFalse(isVoiceRecognitionActive())
+
+        shadowOf(activity).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        activity.requestVoice { transcripts += it }
+        val retry = launchRecognizer()
+        shadowOf(activity).receiveResult(
+            retry.intent,
+            Activity.RESULT_OK,
+            Intent().putStringArrayListExtra(
+                RecognizerIntent.EXTRA_RESULTS,
+                arrayListOf("retry after permission denial")
+            )
+        )
+
+        assertEquals(listOf("retry after permission denial"), transcripts)
+        assertFalse(isVoiceRecognitionActive())
     }
 
     @Test
