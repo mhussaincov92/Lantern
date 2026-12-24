@@ -74,8 +74,9 @@ class LanternForegroundService : Service() {
         super.onTimeout(startId, fgsType)
         if ((fgsType and ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) == 0) return
 
-        Log.w(TAG, "dataSync foreground-service time limit reached; ending generation work")
+        Log.w(TAG, "dataSync foreground-service time limit reached; cancelling active generation")
         activeGenerating = false
+        (application as? LanternApplication)?.cancelActiveStreamingCall()
 
         if (activeSpeaking && Build.VERSION.SDK_INT >= 29) {
             if (promoteToForeground("Lantern is speaking…", generating = false, speaking = true)) {
