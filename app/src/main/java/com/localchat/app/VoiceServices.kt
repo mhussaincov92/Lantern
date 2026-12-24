@@ -69,6 +69,7 @@ class LocalSession(context: Context) : VoiceInteractionSession(context) {
             setOnClickListener {
                 val launch = Intent(context, MainActivity::class.java)
                     .setAction(Intent.ACTION_ASSIST)
+                    .putExtra(AssistantLaunchToken.EXTRA, AssistantLaunchToken.issue())
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 startVoiceActivity(launch)
                 hide()
