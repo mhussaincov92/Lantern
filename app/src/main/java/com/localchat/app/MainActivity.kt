@@ -410,6 +410,10 @@ class MainActivity:ComponentActivity(){
    announce("Stop the current audio recording before starting voice input.")
    return
   }
+  if(pendingAudioRecord){
+   announce("Audio recording is already waiting for microphone permission. Complete or cancel that request before starting voice input.")
+   return
+  }
   if(voiceRecognitionActive){
    announce("Voice recognition is already open. Finish or cancel it before starting another voice request.")
    return
@@ -421,7 +425,6 @@ class MainActivity:ComponentActivity(){
   stopSpeak()
   voiceLaunchJob?.cancel()
   voiceLaunchJob=null
-  pendingAudioRecord=false
   pendingVoice=cb
   if(ContextCompat.checkSelfPermission(this,Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)scheduleVoiceLaunch()
   else{announce("Lantern needs microphone permission for voice input.");microphonePermission.launch(Manifest.permission.RECORD_AUDIO)}
@@ -457,13 +460,14 @@ class MainActivity:ComponentActivity(){
  }
  fun requestAudioRecording(){
   if(isRecordingAudioFlag){stopWavRecording();return}
-  if(voiceRecognitionActive){
-   announce("Finish or cancel voice recognition before starting an audio recording.")
+  if(pendingAudioRecord){
+   announce("An audio recording request is already waiting for microphone permission.")
    return
   }
-  voiceLaunchJob?.cancel()
-  voiceLaunchJob=null
-  pendingVoice=null
+  if(voiceRecognitionActive||pendingVoice!=null){
+   announce("Finish or cancel voice input before starting an audio recording.")
+   return
+  }
   stopSpeak()
   if(ContextCompat.checkSelfPermission(this,Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){
    beginWavRecording()
@@ -691,6 +695,7 @@ class MainActivity:ComponentActivity(){
    voiceLaunchJob?.cancel()
    voiceLaunchJob=null
    pendingVoice=null
+   pendingAudioRecord=false
    voiceRecognitionActive=false
    isRecordingAudioFlag=false
    audioRecordJob?.cancel()
