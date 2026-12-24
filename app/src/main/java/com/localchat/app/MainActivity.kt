@@ -2195,7 +2195,7 @@ private fun isHttpEndpointResponding(base:String,path:String,key:String):Boolean
    ServerUrlValidator.requireSafeBearerTransport(base,key)
    connection.setRequestProperty("Authorization","Bearer $key")
   }
-  connection.responseCode in 100..599
+  EndpointReachabilityPolicy.hasHttpResponse(connection.responseCode)
  }catch(error:Exception){
   false
  }finally{
@@ -2234,7 +2234,7 @@ private suspend fun checkServerLiveness(base:String,key:String,apiProtocol:Strin
   // Any HTTP response proves that the configured endpoint itself is
   // reachable. Model-loading, auth, rate-limit and provider errors are not
   // network loss; fetchModels/chat will surface their actual status.
-  val reachable=code in 100..599
+  val reachable=EndpointReachabilityPolicy.hasHttpResponse(code)
   Log.d("LanternNetwork","liveness type=${serverType.ifBlank{"unknown"}} endpoint=$path http=$code reachable=$reachable")
   reachable
  }catch(e:Exception){
@@ -2315,9 +2315,23 @@ private fun throwIfProviderAuthenticationRejected(
  val code=connection.responseCode
  if(code!=401&&code!=403)return
  val body=runCatching {
-  (connection.errorStream?:connection.inputStream)?.bufferedReader()?.use{it.readText()}
+  val stream=connection.errorStream?:return@runCatching ""
+  stream.use { input ->
+   val reader=java.io.InputStreamReader(input,Charsets.UTF_8)
+   val output=StringBuilder()
+   val buffer=CharArray(1024)
+   while(output.length<8192){
+    val count=reader.read(buffer,0,minOf(buffer.size,8192-output.length))
+    if(count<0)break
+    output.append(buffer,0,count)
+   }
+   output.toString()
+  }
  }.getOrNull().orEmpty()
  val detail=serverMessage(body)
+  .replace('\n',' ')
+  .replace('\r',' ')
+  .take(512)
  throw ProviderAuthenticationException(code,detail)
 }
 
