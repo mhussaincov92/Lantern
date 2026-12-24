@@ -88,19 +88,7 @@ internal class ConversationRepository(
 
         val db = database.writableDatabase
         val newAttachmentPaths = mutableListOf<String>()
-        val oldAttachmentPaths = db.rawQuery(
-            """
-            SELECT a.relative_path
-            FROM attachments a
-            INNER JOIN messages m ON m.id = a.message_id
-            WHERE m.conversation_id = ? AND a.relative_path IS NOT NULL
-            """.trimIndent(),
-            arrayOf(conversation.id)
-        ).use { cursor ->
-            buildList {
-                while (cursor.moveToNext()) add(cursor.getString(0))
-            }
-        }
+        val oldAttachmentPaths = mutableListOf<String>()
         val retainedAttachmentPaths = conversation.turns.flatMap { turn ->
             turn.imageReferences.map { it.relativePath } +
                 listOfNotNull(turn.audioReference?.relativePath)
@@ -108,6 +96,20 @@ internal class ConversationRepository(
         var transactionCommitted = false
         db.beginTransaction()
         try {
+            // Read the paths from the same write transaction as the replacement.
+            // Concurrent saves must never clean up based on a stale pre-transaction snapshot.
+            db.rawQuery(
+                """
+                SELECT a.relative_path
+                FROM attachments a
+                INNER JOIN messages m ON m.id = a.message_id
+                WHERE m.conversation_id = ? AND a.relative_path IS NOT NULL
+                """.trimIndent(),
+                arrayOf(conversation.id)
+            ).use { cursor ->
+                while (cursor.moveToNext()) oldAttachmentPaths.add(cursor.getString(0))
+            }
+
             val existingCreatedAt = db.rawQuery(
                 "SELECT created_at FROM conversations WHERE id = ?",
                 arrayOf(conversation.id)
@@ -418,101 +420,112 @@ internal class ConversationRepository(
     }
 
     fun loadConversation(id: String): StoredConversation? {
-        val db = database.readableDatabase
-        val header = db.rawQuery(
-            """
-            SELECT id, title, created_at, updated_at, system_prompt, prompt_preset_id
-            FROM conversations
-            WHERE id = ?
-            """.trimIndent(),
-            arrayOf(id)
-        ).use { cursor ->
-            if (!cursor.moveToFirst()) return null
-            StoredConversationHeader(
-                id = cursor.getString(0),
-                title = cursor.getString(1),
-                createdAt = cursor.getLong(2),
-                updatedAt = cursor.getLong(3),
-                systemPrompt = cursor.getString(4),
-                promptPresetId = cursor.getString(5)
-            )
-        }
+        val db = database.writableDatabase
+        // Export/restore callers may already own a read/write snapshot. Reuse it;
+        // otherwise create one so the header, messages and attachments cannot be
+        // assembled from different streaming checkpoints.
+        val ownsTransaction = !db.inTransaction()
+        if (ownsTransaction) db.beginTransactionNonExclusive()
+        try {
+            val header = db.rawQuery(
+                """
+                SELECT id, title, created_at, updated_at, system_prompt, prompt_preset_id
+                FROM conversations
+                WHERE id = ?
+                """.trimIndent(),
+                arrayOf(id)
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) return null
+                StoredConversationHeader(
+                    id = cursor.getString(0),
+                    title = cursor.getString(1),
+                    createdAt = cursor.getLong(2),
+                    updatedAt = cursor.getLong(3),
+                    systemPrompt = cursor.getString(4),
+                    promptPresetId = cursor.getString(5)
+                )
+            }
 
-        val turns = mutableListOf<StoredTurn>()
-        db.rawQuery(
-            """
-            SELECT id, user_text, assistant_text, token_count, speed_tps, created_at
-            FROM messages
-            WHERE conversation_id = ?
-            ORDER BY position ASC
-            """.trimIndent(),
-            arrayOf(id)
-        ).use { cursor ->
-            while (cursor.moveToNext()) {
-                val messageId = cursor.getString(0)
-                val images = mutableListOf<String>()
-                val imageReferences = mutableListOf<StoredAttachmentReference>()
-                var audio: String? = null
-                var audioReference: StoredAttachmentReference? = null
-                db.rawQuery(
-                    """
-                    SELECT attachment_type, relative_path, legacy_data, mime_type, sha256, byte_size
-                    FROM attachments
-                    WHERE message_id = ?
-                    ORDER BY position ASC
-                    """.trimIndent(),
-                    arrayOf(messageId)
-                ).use { attachmentCursor ->
-                    while (attachmentCursor.moveToNext()) {
-                        val type = attachmentCursor.getString(0)
-                        val relativePath = attachmentCursor.getString(1)
-                        if (relativePath != null) {
-                            val reference = StoredAttachmentReference(
-                                relativePath = relativePath,
-                                mimeType = attachmentCursor.getString(3),
-                                sha256 = attachmentCursor.getString(4),
-                                byteSize = attachmentCursor.getLong(5)
-                            )
-                            when (type) {
-                                "image" -> imageReferences.add(reference)
-                                "audio" -> audioReference = reference
-                            }
-                        } else {
-                            val data = attachmentCursor.getString(2)
-                                ?: throw IllegalStateException("Attachment has no readable storage payload")
-                            when (type) {
-                                "image" -> images.add(data)
-                                "audio" -> audio = data
+            val turns = mutableListOf<StoredTurn>()
+            db.rawQuery(
+                """
+                SELECT id, user_text, assistant_text, token_count, speed_tps, created_at
+                FROM messages
+                WHERE conversation_id = ?
+                ORDER BY position ASC
+                """.trimIndent(),
+                arrayOf(id)
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val messageId = cursor.getString(0)
+                    val images = mutableListOf<String>()
+                    val imageReferences = mutableListOf<StoredAttachmentReference>()
+                    var audio: String? = null
+                    var audioReference: StoredAttachmentReference? = null
+                    db.rawQuery(
+                        """
+                        SELECT attachment_type, relative_path, legacy_data, mime_type, sha256, byte_size
+                        FROM attachments
+                        WHERE message_id = ?
+                        ORDER BY position ASC
+                        """.trimIndent(),
+                        arrayOf(messageId)
+                    ).use { attachmentCursor ->
+                        while (attachmentCursor.moveToNext()) {
+                            val type = attachmentCursor.getString(0)
+                            val relativePath = attachmentCursor.getString(1)
+                            if (relativePath != null) {
+                                val reference = StoredAttachmentReference(
+                                    relativePath = relativePath,
+                                    mimeType = attachmentCursor.getString(3),
+                                    sha256 = attachmentCursor.getString(4),
+                                    byteSize = attachmentCursor.getLong(5)
+                                )
+                                when (type) {
+                                    "image" -> imageReferences.add(reference)
+                                    "audio" -> audioReference = reference
+                                }
+                            } else {
+                                val data = attachmentCursor.getString(2)
+                                    ?: throw IllegalStateException("Attachment has no readable storage payload")
+                                when (type) {
+                                    "image" -> images.add(data)
+                                    "audio" -> audio = data
+                                }
                             }
                         }
                     }
-                }
-                turns.add(
-                    StoredTurn(
-                        user = cursor.getString(1),
-                        answer = cursor.getString(2),
-                        tokenCount = cursor.getInt(3),
-                        speedTps = cursor.getDouble(4),
-                        images = images,
-                        audio = audio,
-                        createdAt = cursor.getLong(5),
-                        id = messageId,
-                        imageReferences = imageReferences,
-                        audioReference = audioReference
+                    turns.add(
+                        StoredTurn(
+                            user = cursor.getString(1),
+                            answer = cursor.getString(2),
+                            tokenCount = cursor.getInt(3),
+                            speedTps = cursor.getDouble(4),
+                            images = images,
+                            audio = audio,
+                            createdAt = cursor.getLong(5),
+                            id = messageId,
+                            imageReferences = imageReferences,
+                            audioReference = audioReference
+                        )
                     )
-                )
+                }
             }
-        }
 
-        return StoredConversation(
-            id = header.id,
-            title = header.title,
-            createdAt = header.createdAt,
-            updatedAt = header.updatedAt,
-            systemPrompt = header.systemPrompt,
-            promptPresetId = header.promptPresetId,
-            turns = turns
-        )
+            val result = StoredConversation(
+                id = header.id,
+                title = header.title,
+                createdAt = header.createdAt,
+                updatedAt = header.updatedAt,
+                systemPrompt = header.systemPrompt,
+                promptPresetId = header.promptPresetId,
+                turns = turns
+            )
+            if (ownsTransaction) db.setTransactionSuccessful()
+            return result
+        } finally {
+            if (ownsTransaction) db.endTransaction()
+        }
     }
 
     /**
