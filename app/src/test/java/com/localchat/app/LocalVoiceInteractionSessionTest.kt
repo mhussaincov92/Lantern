@@ -102,6 +102,17 @@ class LocalVoiceInteractionSessionTest {
     }
 
     @Test
+    fun repeatedOpenChatActivationStartsOnlyOneVoiceActivity() {
+        val button = findButton("Open Lantern chat")
+
+        button.performClick()
+        button.performClick()
+
+        assertEquals(1, shadow.voiceActivityIntents.size)
+        assertFalse(shadow.isWindowShowing)
+    }
+
+    @Test
     fun dismissHidesSessionWithoutLaunchingChatOrIssuingToken() {
         findButton("Dismiss Lantern assistant").performClick()
 
