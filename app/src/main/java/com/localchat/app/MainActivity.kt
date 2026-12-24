@@ -2313,8 +2313,11 @@ private val chatClient=OkHttpClient.Builder()
  .connectTimeout(30,TimeUnit.SECONDS)
  // Per-read idle timeout, not a total request deadline. Reasoning streams may
  // continue indefinitely while bytes arrive; a silent half-open socket may not.
- .readTimeout(5,TimeUnit.MINUTES)
+ .readTimeout(10,TimeUnit.MINUTES)
  .callTimeout(0,TimeUnit.SECONDS)
+ // A chat request is a user-authored POST. Never transparently replay it after
+ // a socket failure; recovery is surfaced to the user with the partial reply.
+ .retryOnConnectionFailure(false)
  // Inference endpoints are not redirecting web pages. Failing closed here
  // prevents an HTTPS endpoint from redirecting chat content or bearer keys
  // to an unencrypted HTTP destination.
@@ -2657,8 +2660,8 @@ private suspend fun fetchModels(base:String,key:String,knownProtocol:String="",k
    connection.connectTimeout=5000;connection.readTimeout=5000
    if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);connection.setRequestProperty("Authorization","Bearer $key")}
    val code=connection.responseCode
-   val body=(if(code in 200..299)connection.inputStream else connection.errorStream)?.bufferedReader()?.use{it.readText()}.orEmpty()
-   if(code !in 200..299)throw IllegalStateException("HTTP $code: ${serverMessage(body)}")
+   val body=(if(code in 200..299)connection.inputStream else connection.errorStream)?.let{readBoundedUtf8(it,4*1024*1024)}.orEmpty()
+   if(code !in 200..299)throw providerHttpFailure(code,body,key)
    body
   }
   val j=if(discovered==null)JSONObject(payload) else JSONObject()
@@ -2685,6 +2688,37 @@ private suspend fun fetchModels(base:String,key:String,knownProtocol:String="",k
   FetchedModels(fetched,protocol,serverVersion=discovered?.serverVersion?:if(serverType=="koboldcpp")readKoboldCppVersion(base,key).orEmpty()else "",serverType=serverType,serverDetails=serverDetails)
  }finally{c?.disconnect()}
 }
+private fun readBoundedUtf8(input:InputStream,maxBytes:Int):String{
+ require(maxBytes>0){"Response size limit must be positive"}
+ input.use{stream->
+  val output=ByteArrayOutputStream(minOf(maxBytes,8192))
+  val buffer=ByteArray(8192)
+  var total=0
+  while(true){
+   val request=minOf(buffer.size,maxBytes-total+1)
+   val count=stream.read(buffer,0,request)
+   if(count<0)break
+   total+=count
+   if(total>maxBytes)throw IOException("Provider response exceeded the $maxBytes-byte limit")
+   output.write(buffer,0,count)
+  }
+  output.toByteArray().toString(Charsets.UTF_8)
+ }
+}
+
+private fun providerHttpFailure(statusCode:Int,body:String,key:String=""):ProviderHttpException{
+ val detail=serverMessage(body)
+  .replace('\n',' ')
+  .replace('\r',' ')
+  .let{message->if(key.isBlank())message else message.replace(key,"[redacted]")}
+  .take(512)
+ return if(statusCode==401||statusCode==403){
+  ProviderAuthenticationException(statusCode,detail)
+ }else{
+  ProviderHttpException(statusCode,detail)
+ }
+}
+
 private fun serverMessage(body:String):String=runCatching{val j=JSONObject(body);j.optJSONObject("error")?.optString("message")?.takeIf{it.isNotBlank()}?:j.optString("error").takeIf{it.isNotBlank()}?:body}.getOrDefault(body).ifBlank{"No error message returned by server."}
 private suspend fun fetchKoboldCppDiagnostics(base:String,key:String):String=withContext(Dispatchers.IO){
  ServerUrlValidator.requireSafeConnectionTransport(base)
@@ -2808,7 +2842,7 @@ private suspend fun chat(base:String,model:String,key:String,apiProtocol:String,
  }
  Log.i("LanternVisionPayload","backend=${if(useNativeOllama)"ollama" else "openai-compatible"} imageCount=$totalSentImages audioIncluded=$hasAudio")
  val endpoint=base.trimEnd('/')+if(useNativeOllama)"/api/chat" else "/v1/chat/completions";Log.i("LanternNetwork","chat request protocol=${if(useNativeOllama)"ollama" else "openai_compatible"} endpoint=${if(useNativeOllama)"/api/chat" else "/v1/chat/completions"} model=$model historyTurns=${context.size}");val body=JSONObject().put("model",model).put("messages",messages).put("stream",true);if(useNativeOllama){if(ollamaContext!="Auto")body.put("options",JSONObject().put("num_ctx",ollamaContext.toInt()));body.put("keep_alive",when(ollamaKeepAlive){"Always"->-1;else->ollamaKeepAlive})};val payload=body.toString();val builder=Request.Builder().url(endpoint).header("Content-Type","application/json");if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);builder.header("Authorization","Bearer $key")};val request=builder.post(payload.toRequestBody("application/json; charset=utf-8".toMediaType())).build();val call=chatClient.newCall(request);onConnect(call)
- call.execute().use{response->Log.i("LanternNetwork","chat response http=${response.code} successful=${response.isSuccessful}");if(!response.isSuccessful){val errBody=response.body?.string().orEmpty();val msg=serverMessage(errBody);if(!useNativeOllama&&totalSentImages>1&&(response.code in listOf(400,413,422)||msg.contains("image",ignoreCase=true)||msg.contains("limit",ignoreCase=true)||msg.contains("max",ignoreCase=true))){throw IllegalStateException("This server rejected having more than one image in a turn. Enable Single-image mode for OpenAI servers in Camera Settings, or attach one photo at a time. ($msg)")};throw IllegalStateException("HTTP ${response.code}: $msg")};val source=response.body?.source()?:throw IllegalStateException("Server returned an empty response.");while(!source.exhausted()){val line=source.readUtf8Line()?:continue;onActivity();val eventLine=if(useNativeOllama)line else if(line.startsWith("data:"))line.removePrefix("data:").trim()else continue;if(!useNativeOllama&&eventLine=="[DONE]")continue;val event=runCatching{JSONObject(eventLine)}.getOrNull()?:continue;if(event.has("error")){val error=event.opt("error");throw IllegalStateException(serverMessage(if(error is JSONObject)error.toString() else error?.toString().orEmpty()))};val value=if(useNativeOllama)event.optJSONObject("message")?.optString("content")else event.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")?.optString("content");if(!value.isNullOrBlank()&&value!="null")onToken(value)}}
+ call.execute().use{response->Log.i("LanternNetwork","chat response http=${response.code} successful=${response.isSuccessful}");if(!response.isSuccessful){val errBody=response.body?.byteStream()?.let{readBoundedUtf8(it,64*1024)}.orEmpty();val msg=serverMessage(errBody).replace(key,"[redacted]");if(!useNativeOllama&&totalSentImages>1&&(response.code in listOf(400,413,422)||msg.contains("image",ignoreCase=true)||msg.contains("limit",ignoreCase=true)||msg.contains("max",ignoreCase=true))){throw IllegalStateException("This server rejected having more than one image in a turn. Enable Single-image mode for OpenAI servers in Camera Settings, or attach one photo at a time. ($msg)")};throw providerHttpFailure(response.code,errBody,key)};val source=response.body?.source()?:throw IllegalStateException("Server returned an empty response.");while(true){val line=try{source.readUtf8LineStrict(1024L*1024L)}catch(_:EOFException){break};onActivity();val eventLine=if(useNativeOllama)line else if(line.startsWith("data:"))line.removePrefix("data:").trim()else continue;if(!useNativeOllama&&eventLine=="[DONE]")continue;val event=runCatching{JSONObject(eventLine)}.getOrNull()?:continue;if(event.has("error")){val error=event.opt("error");throw IllegalStateException(serverMessage(if(error is JSONObject)error.toString() else error?.toString().orEmpty()))};val value=if(useNativeOllama)event.optJSONObject("message")?.optString("content")else event.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")?.optString("content");if(!value.isNullOrBlank()&&value!="null")onToken(value)}}
 }
 
 
