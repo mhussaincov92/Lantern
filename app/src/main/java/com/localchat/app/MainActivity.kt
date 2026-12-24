@@ -898,8 +898,11 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   val newDedupe=serverDedupeKey(norm)
   val protocolHint=detectedProtocol.ifBlank{savedServers.firstOrNull{serverDedupeKey(it.base)==newDedupe}?.apiProtocol?:savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}?.apiProtocol.orEmpty()}
   val serverTypeHint=detectedServerType.ifBlank{savedServers.firstOrNull{serverDedupeKey(it.base)==newDedupe}?.serverType?:savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}?.serverType.orEmpty()}
-  Log.i("LanternNetwork","reconnect attempt serverTypeHint=${serverTypeHint.ifBlank{"unknown"}} protocolHint=${protocolHint.ifBlank{"auto"}}")
-  val fetchResult=runCatching{fetchModels(norm,key,protocolHint,serverTypeHint)}
+  // Credentials belong to an exact server URL. A DHCP/IP change or a newly
+  // discovered listener must not inherit the old endpoint's bearer token.
+  val reconnectKey=if(newDedupe==oldDedupe)key else savedServers.firstOrNull{serverDedupeKey(it.base)==newDedupe}?.key.orEmpty()
+  Log.i("LanternNetwork","reconnect attempt serverTypeHint=${serverTypeHint.ifBlank{"unknown"}} protocolHint=${protocolHint.ifBlank{"auto"}} authenticated=${reconnectKey.isNotBlank()}")
+  val fetchResult=runCatching{fetchModels(norm,reconnectKey,protocolHint,serverTypeHint)}
   val fetched=fetchResult.getOrNull()
   return withContext(Dispatchers.Main){
    if(fetched==null){
@@ -912,17 +915,12 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    if(norm!=base&&oldDedupe!=newDedupe){
     val oldEntry=savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}
     if(oldEntry!=null)migrateServerSettings(prefs,oldEntry.base,norm)
-    val backend=when(fetched.serverType){ "ollama"->"Ollama API"; "lm_studio"->"LM Studio"; "koboldcpp"->"KoboldCpp"; "lantern_kb"->"LanternKB"; "llama_cpp"->"llama.cpp"; else->"OpenAI-compatible API" }
-    val migrated=if(oldEntry!=null){
-     val updatedName=if(oldEntry.isCustomName&&oldEntry.name.isNotBlank())oldEntry.name else defaultServerName(norm,backend)
-     savedServers.filterNot{serverDedupeKey(it.base)==newDedupe}.map{if(serverDedupeKey(it.base)==oldDedupe)it.copy(base=norm,backend=backend,apiProtocol=fetched.apiProtocol,serverType=fetched.serverType,name=updatedName) else it}
-    }else upsertSavedServer(savedServers,norm,key,backend,fetched.apiProtocol,fetched.serverType)
-    savedServers=migrated;saveSavedServers(prefs,migrated)
    }
    val refreshedBackend=when(fetched.serverType){"ollama"->"Ollama API";"lm_studio"->"LM Studio";"koboldcpp"->"KoboldCpp";"lantern_kb"->"LanternKB";"llama_cpp"->"llama.cpp";else->"OpenAI-compatible API"}
-   savedServers=upsertSavedServer(savedServers,norm,key,refreshedBackend,fetched.apiProtocol,fetched.serverType)
+   savedServers=upsertSavedServer(savedServers,norm,reconnectKey,refreshedBackend,fetched.apiProtocol,fetched.serverType)
    saveSavedServers(prefs,savedServers)
    base=norm
+   key=reconnectKey
    koboldVersion=if(fetched.serverType=="koboldcpp")fetched.serverVersion else ""
    models=fetched.models
    val ready=fetched.models.filter{it.isDownloaded}
@@ -969,7 +967,11 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   }
  }
  fun useServer(server:Server){
-  connectAndLoadModels(server.base,key,navigateOnSuccess=true,fromScreen=LanternScreen.SERVER_SETUP,knownProtocol=server.apiProtocol,knownServerType=server.serverType)
+  val identity=serverDedupeKey(server.base)
+  val exactSavedKey=savedServers.firstOrNull{serverDedupeKey(it.base)==identity}?.key
+  val exactActiveKey=if(identity==serverDedupeKey(base))key else ""
+  val credential=exactSavedKey?:exactActiveKey
+  connectAndLoadModels(server.base,credential,navigateOnSuccess=true,fromScreen=LanternScreen.SERVER_SETUP,knownProtocol=server.apiProtocol,knownServerType=server.serverType)
  }
  fun send(){
    if(!busy&&activeServerType()=="lm_studio"&&models.none{it.id==model&&it.isDownloaded}){announce("The selected LM Studio model is not loaded. Open LM Studio Model Settings and load it before chatting.");return}
@@ -1531,7 +1533,13 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
       Button(onClick={scanWithPermission()},enabled=!scanning,modifier=Modifier.weight(1f).heightIn(min=52.dp).semantics{contentDescription="Scan local Wi-Fi network"}){Text(if(scanning)"Scanning…" else "Scan Network")}
       OutlinedButton(onClick={screen=LanternScreen.SAVED_SERVERS},modifier=Modifier.weight(1f).heightIn(min=52.dp).semantics{contentDescription="Open saved servers, ${savedServers.size} saved"}){Text("Saved Servers (${savedServers.size})")}
      }
-     OutlinedTextField(manualUrl,{manualUrl=it},modifier=Modifier.fillMaxWidth(),label={Text("Server URL including port")},placeholder={Text("http://192.168.1.20:11434")},singleLine=true)
+     OutlinedTextField(manualUrl,{nextUrl->
+      if(ServerUrlValidator.normalize(nextUrl)!=ServerUrlValidator.normalize(manualUrl)){
+       // Manual URL changes must not carry the previous server's API key.
+       manualKey=""
+      }
+      manualUrl=nextUrl
+     },modifier=Modifier.fillMaxWidth(),label={Text("Server URL including port")},placeholder={Text("http://192.168.1.20:11434")},singleLine=true)
      OutlinedTextField(
       manualKey,
       {manualKey=it},
