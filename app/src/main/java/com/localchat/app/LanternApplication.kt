@@ -1,6 +1,7 @@
 package com.localchat.app
 
 import android.app.Application
+import okhttp3.Call
 
 /**
  * Owns Lantern's durable conversation storage for the lifetime of the process.
@@ -10,6 +11,21 @@ import android.app.Application
  * objects here prevents Activity teardown from closing storage underneath it.
  */
 internal class LanternApplication : Application() {
+    @Volatile
+    private var activeStreamingCall: Call? = null
+
+    @Synchronized
+    internal fun setActiveStreamingCall(call: Call?) {
+        activeStreamingCall = call
+    }
+
+    @Synchronized
+    internal fun cancelActiveStreamingCall() {
+        val call = activeStreamingCall
+        activeStreamingCall = null
+        call?.cancel()
+    }
+
     internal val conversationDatabase: LanternDatabase by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         LanternDatabase(this)
     }
