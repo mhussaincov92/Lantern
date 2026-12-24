@@ -951,7 +951,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
  fun triggerDisconnect(message:String,shouldAnnounce:Boolean=true){
   livenessJob?.cancel();livenessJob=null
   conn?.cancel();a.activeStreamingCall?.cancel()
-  if(busy){busy=false;liveSpeed="";liveStatus=""}
+  if(busy){liveSpeed="";liveStatus="Connection lost; saving the partial reply…"}
   LanternForegroundService.sync(a,false,speaking)
   disconnected=true;connectionBanner=message;serverStatus=message
   if(shouldAnnounce&&screen!=LanternScreen.CHAT)announce(message)
@@ -1014,6 +1014,10 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
  }
  fun reconnectNow(){
   if(base.isBlank())return
+  if(busy){
+   announce("Lantern is saving the interrupted reply. Reconnection will start automatically when saving finishes.")
+   return
+  }
   if(!networkAvailable){
    announce("No active network connection")
    return
@@ -1061,8 +1065,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     livenessJob?.cancel();livenessJob=null
     a.cancelHandsFreePending();a.stopSpeak()
     conn?.cancel();a.activeStreamingCall?.cancel()
-    busy=false
-    liveStatus="Generation stopped"
+    liveStatus="Stopping generation and saving the partial reply…"
     announce("Stopping generation and saving the partial reply.")
     LanternForegroundService.sync(a,false,false)
     return
@@ -1284,7 +1287,11 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
       // includes the Reconnect Now action. Avoid announcing a second error card
       // at the same time.
       requestError=null
+      busy=false
+      liveSpeed=""
       liveStatus="Response interrupted; recovery needed"
+      // Re-open recovery only after the final SQLite checkpoint above succeeds
+      // or fails and the user is told which outcome occurred.
       triggerDisconnect(recoveryMessage)
      }
      if(!ioDisconnected){
@@ -1397,8 +1404,8 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     }
    }
   }
-  LaunchedEffect(disconnected,networkAvailable,reconnectTrigger,base){
-   if(!disconnected||!networkAvailable||base.isBlank())return@LaunchedEffect
+  LaunchedEffect(disconnected,networkAvailable,reconnectTrigger,base,busy){
+   if(!disconnected||busy||!networkAvailable||base.isBlank())return@LaunchedEffect
    reconnectJob?.cancel()
 
    // Snapshot the endpoint and credentials on Main. A network scan must never
@@ -2168,8 +2175,8 @@ if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null},tit
     Surface(color=MaterialTheme.colorScheme.errorContainer,modifier=Modifier.fillMaxWidth()){
      Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
       Text(connectionBanner,color=MaterialTheme.colorScheme.onErrorContainer,style=MaterialTheme.typography.labelLarge,modifier=Modifier.weight(1f).semantics{liveRegion=LiveRegionMode.Polite})
-      TextButton(onClick=onReconnectNow,modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Reconnect now"}){
-       Text("Reconnect Now",color=MaterialTheme.colorScheme.onErrorContainer)
+      TextButton(onClick=onReconnectNow,enabled=!busy,modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription=if(busy)"Saving the interrupted reply; reconnect will start automatically" else "Reconnect now"}){
+       Text(if(busy)"Saving…" else "Reconnect Now",color=MaterialTheme.colorScheme.onErrorContainer)
       }
      }
     }
