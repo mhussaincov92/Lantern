@@ -27,6 +27,8 @@ It intentionally does **not** claim that Lantern is now a full agent or a comple
 - Legacy plaintext preference keys are migrated to encrypted values as they are read.
 - Android cloud backup and device-to-device transfer exclude `shared_prefs/settings.xml`, which contains credentials.
 - All public cleartext HTTP endpoints are blocked, whether or not a Bearer key is configured.
+- API credentials are scoped to exact normalized server URLs. A newly discovered host, same-port listener, or DHCP/IP-change reconnect cannot inherit a previous endpoint key; only an exact saved profile can supply it.
+- Manual URL edits clear the pending API-key field, and a credential-free settings import that changes the active URL clears the active key.
 - Incoming images from exported `ACTION_SEND` entry points are attached for review and no longer auto-submitted; the user must press Send.
 - Text received through `ACTION_SEND` is populated into the composer and waits for user action.
 - Private/local HTTP remains supported for local inference servers but is explicitly warned as unencrypted.
@@ -124,7 +126,7 @@ Lantern needs HTTP support for local Ollama and other LAN-only inference servers
 - RFC1918 IPv4 private ranges.
 - IPv4 link-local.
 - IPv6 loopback, link-local, site-local and unique-local.
-- `localhost`, `.localhost`, `.local`, `.home.arpa` and single-label local hostnames.
+- `localhost`, `.localhost`, `.local` and `.home.arpa` names. Bare single-label names are deliberately rejected because resolver search domains could map them to public hosts; use a `.local` name or private IP address.
 
 These are still **unencrypted** connections. Other devices able to observe the LAN may see prompts, attachments and Bearer keys. The UI warns users and recommends HTTPS.
 
@@ -183,7 +185,8 @@ A future full archive must decrypt the device-bound credential only inside the p
 - Credential envelope round-trip, random IV, tamper detection, wrong-key rejection, unknown version and truncated envelope.
 - Legacy plaintext detection for migration.
 - One-use Assist token, expiry, blank and wrong-token behavior.
-- HTTPS, private LAN HTTP, local names, public HTTP, public numeric-host aliases and no-key public HTTP transport decisions.
+- HTTPS, private LAN HTTP, explicit local DNS suffixes, public HTTP, public numeric-host aliases and no-key public HTTP transport decisions.
+- Active-key reuse only for the same URL, exact saved-profile key resolution, and no key reuse for newly discovered same-port hosts or IP changes.
 - Generation-only, speech-only and combined foreground-service type selection.
 
 GitHub Actions workflow on this branch runs:
