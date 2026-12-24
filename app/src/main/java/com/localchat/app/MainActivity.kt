@@ -112,7 +112,7 @@ class MainActivity:ComponentActivity(){
  var availableTtsEngines:List<Pair<String,String>> = emptyList(); private set
  var availableTtsVoices:List<TtsVoiceOption> = emptyList(); private set
  var onTtsCatalogChanged:(()->Unit)?=null
- private var pendingVoice:((String)->Unit)?=null;private var pendingAudioRecord=false;private var pendingCameraPrompt:String?=null;private var pendingCameraQuick=false;private var pendingCameraMaxPhotos=4;private var pendingScan:(()->Unit)?=null;var ttsInitializationError=false
+ private var pendingVoice:((String)->Unit)?=null;private var voiceRecognitionActive=false;private var pendingAudioRecord=false;private var pendingCameraPrompt:String?=null;private var pendingCameraQuick=false;private var pendingCameraMaxPhotos=4;private var pendingScan:(()->Unit)?=null;var ttsInitializationError=false
  var handsFreeJob:Job?=null
  private var voiceLaunchJob:Job?=null
  private var audioRecordJob:Job?=null
@@ -248,6 +248,7 @@ class MainActivity:ComponentActivity(){
  private val notificationPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()){ _-> }
  private val wifiPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok)pendingScan?.invoke()else onPermissionIssue?.invoke("Nearby devices access is needed to discover local Wi-Fi servers. You can grant it in Lantern app settings.");pendingScan=null}
  private val voice=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){result->
+  voiceRecognitionActive=false
   val callback=pendingVoice
   pendingVoice=null
   voiceLaunchJob=null
@@ -332,6 +333,14 @@ class MainActivity:ComponentActivity(){
  fun requestCamera(prompt:String?=null,quick:Boolean=prompt!=null,maxPhotos:Int=4){pendingCameraPrompt=prompt;pendingCameraQuick=quick;pendingCameraMaxPhotos=maxPhotos.coerceIn(1,4);if(ContextCompat.checkSelfPermission(this,Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)launchCamera()else{announce("Lantern needs camera permission to take a photo.");cameraPermission.launch(Manifest.permission.CAMERA)}}
  private fun launchCamera(){quickPrompt=pendingCameraPrompt;pendingCameraPrompt=null;cameraScreen.launch(Intent(this,CameraActivity::class.java).putExtra("max_photos",if(pendingCameraQuick)1 else pendingCameraMaxPhotos))}
  fun requestVoice(cb:(String)->Unit){
+  if(isRecordingAudioFlag){
+   announce("Stop the current audio recording before starting voice input.")
+   return
+  }
+  if(voiceRecognitionActive){
+   announce("Voice recognition is already open. Finish or cancel it before starting another voice request.")
+   return
+  }
   stopSpeak()
   voiceLaunchJob?.cancel()
   voiceLaunchJob=null
@@ -349,13 +358,15 @@ class MainActivity:ComponentActivity(){
  }
  private fun launchVoice(){
   val callback=pendingVoice
-  if(callback==null)return
+  if(callback==null||voiceRecognitionActive)return
+  voiceRecognitionActive=true
   runCatching{
    voice.launch(
     Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
      .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
    )
   }.onFailure{
+   voiceRecognitionActive=false
    pendingVoice=null
    voiceLaunchJob=null
    onPermissionIssue?.invoke("Voice recognition is unavailable: ${it.message}")
@@ -558,7 +569,7 @@ class MainActivity:ComponentActivity(){
  fun announce(message:String){window.decorView.announceForAccessibility(message)}
   override fun onKeyDown(keyCode:Int,event:android.view.KeyEvent):Boolean{if(keyCode==android.view.KeyEvent.KEYCODE_VOLUME_DOWN&&event.repeatCount==0&&::tts.isInitialized&&tts.isSpeaking&&getSharedPreferences("settings",0).getBoolean("volume_down_voice",true)){stopSpeak();onHandsFreeVoice?.let{callback->requestVoice(callback)};return true};return super.onKeyDown(keyCode,event)}
  fun openAppSettings(){startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName")))}
-  override fun onDestroy(){handsFreeJob?.cancel();voiceLaunchJob?.cancel();voiceLaunchJob=null;pendingVoice=null;isRecordingAudioFlag=false;audioRecordJob?.cancel();activeStreamingCall?.cancel();activeStreamingCall=null;LanternForegroundService.sync(this,false,false);ttsGeneration++;if(::tts.isInitialized){tts.stop();tts.shutdown()};toneGenerator.release();super.onDestroy()}
+  override fun onDestroy(){handsFreeJob?.cancel();voiceLaunchJob?.cancel();voiceLaunchJob=null;pendingVoice=null;voiceRecognitionActive=false;isRecordingAudioFlag=false;audioRecordJob?.cancel();activeStreamingCall?.cancel();activeStreamingCall=null;LanternForegroundService.sync(this,false,false);ttsGeneration++;if(::tts.isInitialized){tts.stop();tts.shutdown()};toneGenerator.release();super.onDestroy()}
 }
 private enum class LanternScreen { CHAT, HISTORY, SERVER_SETUP, SAVED_SERVERS, SELECT_MODEL, SETTINGS, CAMERA_SETTINGS, TTS, TTS_ENGINE, TTS_VOICE, PROMPTS, BACKUP, FOCUS_ASSIST, VOICE_SETTINGS, ASSISTANT_SETTINGS, OLLAMA_SETTINGS, LM_STUDIO_SETTINGS, KOBOLDCPP_SETTINGS, RAM_SAVER }
 private fun validateSettingsBackup(json:JSONObject,allowedKeys:Set<String>){
