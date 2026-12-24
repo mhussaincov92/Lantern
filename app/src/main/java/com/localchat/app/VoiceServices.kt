@@ -38,7 +38,10 @@ class LocalVoiceInteractionSessionService : VoiceInteractionSessionService() {
  * forward assist structure to a model. Opening the full chat is an explicit
  * action. The Activity then owns voice recognition and chat lifecycle.
  */
-class LocalSession(context: Context) : VoiceInteractionSession(context) {
+class LocalSession(
+    context: Context,
+    private val issueAssistantLaunchToken: () -> String = { AssistantLaunchToken.issue() }
+) : VoiceInteractionSession(context) {
     private var statusText: TextView? = null
     private var chatLaunchInProgress = false
 
@@ -90,7 +93,7 @@ class LocalSession(context: Context) : VoiceInteractionSession(context) {
                 // window is fully hidden. Only one chat launch may be in flight.
                 if (chatLaunchInProgress) return@setOnClickListener
                 chatLaunchInProgress = true
-                val token = AssistantLaunchToken.issue()
+                val token = issueAssistantLaunchToken()
                 val launch = Intent(context, MainActivity::class.java)
                     .setAction(Intent.ACTION_ASSIST)
                     .putExtra(AssistantLaunchToken.EXTRA, token)

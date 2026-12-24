@@ -28,12 +28,19 @@ import org.robolectric.shadows.ShadowVoiceInteractionSession
 class LocalVoiceInteractionSessionTest {
     private lateinit var session: LocalSession
     private lateinit var shadow: ShadowVoiceInteractionSession
+    private var tokenIssueCount = 0
+    private val issuedTokens = mutableListOf<String>()
     private val context get() = RuntimeEnvironment.getApplication()
 
     @Before
     fun setUp() {
         AssistantLaunchToken.clearForTest()
-        session = LocalSession(context)
+        tokenIssueCount = 0
+        issuedTokens.clear()
+        session = LocalSession(context) {
+            tokenIssueCount++
+            AssistantLaunchToken.issue().also(issuedTokens::add)
+        }
         shadow = Shadow.extract(session)
         shadow.create()
         session.show(Bundle(), 0)
@@ -49,6 +56,7 @@ class LocalVoiceInteractionSessionTest {
     @Test
     fun createsAccessiblePaneWithHeadingStatusAndNamedActions() {
         assertTrue(shadow.isWindowShowing)
+        assertEquals("Showing the pane must not issue a trusted launch token", 0, tokenIssueCount)
 
         val decor = requireNotNull(requireNotNull(session.window).window).decorView
         val pane = descendants(decor)
@@ -97,6 +105,8 @@ class LocalVoiceInteractionSessionTest {
         assertNotNull(token)
         assertTrue(AssistantLaunchToken.consume(token))
         assertFalse(AssistantLaunchToken.consume(token))
+        assertEquals(1, tokenIssueCount)
+        assertEquals(token, issuedTokens.single())
 
         assertFalse(shadow.isWindowShowing)
     }
@@ -109,6 +119,7 @@ class LocalVoiceInteractionSessionTest {
         button.performClick()
 
         assertEquals(1, shadow.voiceActivityIntents.size)
+        assertEquals("Repeated activation must not mint another token", 1, tokenIssueCount)
         assertFalse(shadow.isWindowShowing)
     }
 
@@ -116,6 +127,7 @@ class LocalVoiceInteractionSessionTest {
     fun showingTheSessionAgainAllowsOneNewChatLaunch() {
         findButton("Open Lantern chat").performClick()
         assertEquals(1, shadow.voiceActivityIntents.size)
+        assertEquals(1, tokenIssueCount)
         assertFalse(shadow.isWindowShowing)
 
         session.show(Bundle(), 0)
@@ -125,6 +137,7 @@ class LocalVoiceInteractionSessionTest {
         findButton("Open Lantern chat").performClick()
 
         assertEquals(2, shadow.voiceActivityIntents.size)
+        assertEquals(2, tokenIssueCount)
         assertFalse(shadow.isWindowShowing)
     }
 
@@ -133,8 +146,9 @@ class LocalVoiceInteractionSessionTest {
         findButton("Dismiss Lantern assistant").performClick()
 
         assertTrue(shadow.voiceActivityIntents.isEmpty())
+        assertEquals("Dismiss must never call the trusted token issuer", 0, tokenIssueCount)
+        assertTrue(issuedTokens.isEmpty())
         assertFalse(shadow.isWindowShowing)
-        assertFalse(AssistantLaunchToken.consume(null))
     }
 
     @Test
@@ -150,6 +164,8 @@ class LocalVoiceInteractionSessionTest {
         assertTrue(requireNotNull(status).text.toString().contains("launch blocked"))
         assertTrue(shadow.isWindowShowing)
         assertTrue(shadow.voiceActivityIntents.isEmpty())
+        assertEquals(1, tokenIssueCount)
+        assertFalse("A failed launch must revoke its token", AssistantLaunchToken.consume(issuedTokens.single()))
     }
 
     private fun findButton(label: String): Button =
