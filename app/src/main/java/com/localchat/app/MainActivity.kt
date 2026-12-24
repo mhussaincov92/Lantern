@@ -1049,7 +1049,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
  fun send(){
    if(!busy&&activeServerType()=="lm_studio"&&models.none{it.id==model&&it.isDownloaded}){announce("The selected LM Studio model is not loaded. Open LM Studio Model Settings and load it before chatting.");return}
    if(!busy&&models.none{it.id==model&&it.isDownloaded}){announce("No available model is selected. Connect to a server and select an available model before chatting.");return}
-   if(busy){activeRequestCancellation.get()?.set(true);livenessJob?.cancel();livenessJob=null;a.cancelHandsFreePending();a.stopSpeak();conn?.cancel();a.activeStreamingCall?.cancel();work?.cancel();busy=false;liveStatus="Generation stopped";LanternForegroundService.sync(a,false,false);return}
+   if(busy){activeRequestCancellation.get()?.set(true);livenessJob?.cancel();livenessJob=null;a.cancelHandsFreePending();a.stopSpeak();conn?.cancel();a.activeStreamingCall?.cancel();work?.cancel();activeRequestCancellation.set(null);busy=false;liveStatus="Generation stopped";LanternForegroundService.sync(a,false,false);return}
    if(imageBatchCount>0){announce("Please wait. Photos are still being prepared.");return}
    if(recordingAudio){a.stopWavRecording();return}
    Log.i("LanternPhotoFlow","send imageCount=${images.size} audioPresent=${attachedAudio!=null} textPresent=${input.isNotBlank()}")
