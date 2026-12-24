@@ -6,27 +6,40 @@ import org.junit.Test
 
 class LanternForegroundServicePolicyTest {
     @Test
-    fun generationUsesDataSyncTypeOnly() {
+    fun generationServiceUsesOnlyDataSyncType() {
         assertEquals(
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-            activeForegroundServiceTypes(generating = true, speaking = false)
+            generationForegroundServiceType()
         )
     }
 
     @Test
-    fun speechUsesMediaPlaybackTypeOnly() {
+    fun speechServiceUsesOnlyMediaPlaybackType() {
         assertEquals(
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-            activeForegroundServiceTypes(generating = false, speaking = true)
+            speechForegroundServiceType()
         )
     }
 
     @Test
-    fun generationAndSpeechRequestBothForegroundTypes() {
+    fun generationAndSpeechAreSeparateForegroundServiceTypes() {
         assertEquals(
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-            activeForegroundServiceTypes(generating = true, speaking = true)
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+            generationForegroundServiceType()
+        )
+        assertEquals(
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+            speechForegroundServiceType()
+        )
+        assertEquals(
+            0,
+            generationForegroundServiceType() and
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        )
+        assertEquals(
+            0,
+            speechForegroundServiceType() and
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
         )
     }
 
