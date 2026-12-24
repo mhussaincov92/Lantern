@@ -43,8 +43,15 @@ internal object ServerUrlValidator {
         // search domains. They are not public fully-qualified Internet hosts.
         if (!host.contains('.') && !host.contains(':')) return host.isNotBlank()
 
-        val octets = host.split('.').mapNotNull { it.toIntOrNull() }
-        if (octets.size == 4 && octets.all { it in 0..255 }) {
+        val labels = host.split('.')
+        // Parse only an exact IPv4 literal. Do not discard non-numeric DNS
+        // labels: 192.168.1.5.attacker.example is a public hostname, not LAN.
+        if (labels.size == 4 && labels.all { label ->
+                label.isNotEmpty() && label.all(Char::isDigit) &&
+                    label.toIntOrNull()?.let { it in 0..255 } == true
+            }
+        ) {
+            val octets = labels.map { it.toInt() }
             val first = octets[0]
             val second = octets[1]
             return first == 10 ||
