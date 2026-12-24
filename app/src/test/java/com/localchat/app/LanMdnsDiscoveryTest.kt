@@ -33,16 +33,40 @@ class LanMdnsDiscoveryTest {
     }
 
     @Test
-    fun bracketsIpv6ServiceAddress() {
+    fun bracketsUnscopedIpv6ServiceAddress() {
         assertEquals(
-            "http://[fe80::1234]:1234/v1",
-            LanMdnsDiscovery.serviceUrl("fe80::1234", 1234)
+            "http://[fd00::1234]:1234/v1",
+            LanMdnsDiscovery.serviceUrl("fd00::1234", 1234)
         )
     }
 
     @Test
-    fun rejectsInvalidServiceAddressOrPort() {
+    fun skipsScopedAndLinkLocalIpv6WhenSelectingServiceAddress() {
+        assertEquals(
+            "http://192.168.1.20:1234/v1",
+            LanMdnsDiscovery.serviceUrl(
+                listOf("fe80::1234%wlan0", "fe80::5678", "192.168.1.20"),
+                1234
+            )
+        )
+    }
+
+    @Test
+    fun rejectsScopedOrUnscopedLinkLocalIpv6WithoutUsableFallback() {
+        assertNull(LanMdnsDiscovery.serviceUrl("fe80::1234%wlan0", 1234))
+        assertNull(LanMdnsDiscovery.serviceUrl("fe80::1234", 1234))
+    }
+
+    @Test
+    fun rejectsNonLiteralHostsFromResolvedAddressList() {
+        assertNull(LanMdnsDiscovery.serviceUrl("lm-studio.local", 1234))
+        assertNull(LanMdnsDiscovery.serviceUrl("192.168.001.20", 1234))
+    }
+
+    @Test
+    fun rejectsInvalidServicePortAndEmptyAddressList() {
         assertNull(LanMdnsDiscovery.serviceUrl("", 1234))
+        assertNull(LanMdnsDiscovery.serviceUrl(emptyList(), 1234))
         assertNull(LanMdnsDiscovery.serviceUrl("192.168.1.20", 0))
         assertNull(LanMdnsDiscovery.serviceUrl("192.168.1.20", 65536))
     }

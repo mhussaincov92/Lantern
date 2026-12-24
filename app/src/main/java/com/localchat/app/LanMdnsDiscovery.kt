@@ -42,11 +42,43 @@ internal object LanMdnsDiscovery {
         "_lmstudio-server._tcp."
     )
 
-    internal fun serviceUrl(hostAddress: String, port: Int): String? {
-        val host = hostAddress.trim().removePrefix("[").removeSuffix("]")
-        if (host.isBlank() || port !in 1..65535) return null
-        val formattedHost = if (host.contains(':')) "[$host]" else host
-        return "http://$formattedHost:$port/v1"
+    internal fun serviceUrl(hostAddress: String, port: Int): String? =
+        serviceUrl(listOf(hostAddress), port)
+
+    /**
+     * Selects a usable literal address from an mDNS response. OkHttp 4.12
+     * does not preserve IPv6 zone identifiers, so scoped and link-local IPv6
+     * addresses are skipped. Prefer IPv4 when the service publishes one.
+     */
+    internal fun serviceUrl(hostAddresses: List<String>, port: Int): String? {
+        if (port !in 1..65535) return null
+        val candidates = hostAddresses.mapNotNull { rawAddress ->
+            val host = rawAddress.trim().removePrefix("[").removeSuffix("]")
+            if (host.isBlank() || '%' in host) return@mapNotNull null
+
+            if (host.contains(':')) {
+                val address = runCatching { InetAddress.getByName(host) }.getOrNull()
+                    ?: return@mapNotNull null
+                if (address.address.size != 16 || address.isLinkLocalAddress) {
+                    return@mapNotNull null
+                }
+                "http://[$host]:$port/v1"
+            } else {
+                if (!isCanonicalIpv4Literal(host)) return@mapNotNull null
+                "http://$host:$port/v1"
+            }
+        }
+        return candidates.firstOrNull { "://[" !in it } ?: candidates.firstOrNull()
+    }
+
+    private fun isCanonicalIpv4Literal(host: String): Boolean {
+        val octets = host.split('.')
+        return octets.size == 4 && octets.all { label ->
+            label.isNotEmpty() &&
+                (label == "0" || !label.startsWith('0')) &&
+                label.all(Char::isDigit) &&
+                label.toIntOrNull()?.let { it in 0..255 } == true
+        }
     }
 
     suspend fun discoverLmStudio(
@@ -135,8 +167,12 @@ internal object LanMdnsDiscovery {
                                     ) = Unit
 
                                     override fun onServiceResolved(service: NsdServiceInfo) {
-                                        val address = service.host?.hostAddress ?: return
-                                        serviceUrl(address, service.port)?.let(found::add)
+                                        val addresses = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                                            service.hostAddresses.mapNotNull { it.hostAddress }
+                                        } else {
+                                            listOfNotNull(service.host?.hostAddress)
+                                        }
+                                        serviceUrl(addresses, service.port)?.let(found::add)
                                     }
                                 }
                             )

@@ -39,6 +39,16 @@ class ServerUrlValidatorTest {
         ServerUrlValidator.requireSafeBearerTransport("https://inference.example:8443", "secret")
     }
 
+    @Test fun rejectsScopedIpv6AddressesUnsupportedByTheHttpClient() {
+        listOf(
+            "http://[fe80::1234%wlan0]:8080",
+            "http://[fe80::1234%25wlan0]:8080"
+        ).forEach { url ->
+            assertEquals("", ServerUrlValidator.normalize(url))
+            assertTrue(!ServerUrlValidator.isSafeConnectionTransport(url))
+        }
+    }
+
     @Test fun acceptsBearerKeysForPrivateLanAndLocalHosts() {
         listOf(
             "http://192.168.1.20:11434",

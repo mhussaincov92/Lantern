@@ -35,6 +35,8 @@ internal object ServerUrlValidator {
 
     internal fun isPrivateOrLocalHost(rawHost: String): Boolean {
         val host = rawHost.trim().removePrefix("[").removeSuffix("]").lowercase(Locale.ROOT)
+        // OkHttp 4.12's IPv6 URL parser cannot retain interface zone identifiers.
+        if ('%' in host) return false
         if (host == "localhost" || host.endsWith(".localhost") ||
             host.endsWith(".local") || host.endsWith(".home.arpa")
         ) return true
@@ -82,6 +84,7 @@ internal object ServerUrlValidator {
             val host = (uri.host ?: "").lowercase(Locale.ROOT)
             require(scheme == "http" || scheme == "https")
             require(host.isNotBlank())
+            require('%' !in host) { "Scoped IPv6 addresses are not supported by this client." }
             require(uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null)
             require(uri.port == -1 || uri.port in 1..65535)
             buildString {
