@@ -33,7 +33,6 @@ internal object CredentialVault {
     private const val TAG_BITS = 128
     private const val KEY_BITS = 256
     private val aad = "com.localchat.app|credential-storage|v1".toByteArray(Charsets.UTF_8)
-    private val random = SecureRandom()
 
     fun isEncrypted(value: String): Boolean = value.startsWith(PREFIX)
 
@@ -41,7 +40,7 @@ internal object CredentialVault {
         if (value.isEmpty()) return ""
         // Callers pass runtime plaintext. Do not treat a user-supplied key
         // that happens to begin with our storage prefix as pre-encrypted.
-        return encryptWithKey(value, keystoreKey(), random)
+        return encryptWithKey(value, keystoreKey())
     }
 
     fun decrypt(value: String): String {
@@ -88,16 +87,16 @@ internal object CredentialVault {
         return stored
     }
 
-    internal fun encryptWithKey(
-        value: String,
-        key: SecretKey,
-        secureRandom: SecureRandom = SecureRandom()
-    ): String {
+    internal fun encryptWithKey(value: String, key: SecretKey): String {
         if (value.isEmpty()) return ""
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_BITS, ByteArray(IV_BYTES).also(secureRandom::nextBytes)))
+        // Let the Android Keystore/JCA provider generate the GCM nonce. The
+        // Keystore key has randomized encryption required, so callers must
+        // never supply or reuse an IV themselves.
+        cipher.init(Cipher.ENCRYPT_MODE, key)
         cipher.updateAAD(aad)
-        val iv = cipher.iv
+        val iv = cipher.iv ?: throw SecurityException("Credential cipher did not provide a GCM nonce")
+        require(iv.size == IV_BYTES) { "Credential cipher returned an invalid GCM nonce" }
         val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
         val envelope = ByteBuffer.allocate(1 + iv.size + encrypted.size)
             .order(ByteOrder.BIG_ENDIAN)
@@ -122,8 +121,8 @@ internal object CredentialVault {
         val buffer = ByteBuffer.wrap(envelope).order(ByteOrder.BIG_ENDIAN)
         val version = buffer.get().toInt() and 0xff
         require(version == VERSION) { "Unsupported Lantern credential version: $version" }
-        val iv = ByteArray(IV_BYTES).also(buffer::get)
-        val ciphertext = ByteArray(buffer.remaining()).also(buffer::get)
+        val iv = ByteArray(IV_BYTES).also { buffer.get(it) }
+        val ciphertext = ByteArray(buffer.remaining()).also { buffer.get(it) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, iv))
         cipher.updateAAD(aad)
