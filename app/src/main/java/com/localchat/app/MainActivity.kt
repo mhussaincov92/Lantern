@@ -974,18 +974,28 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   if(shouldAnnounce&&screen!=LanternScreen.CHAT)announce(message)
   reconnectTrigger++
  }
- suspend fun handleReconnected(newBase:String,detectedProtocol:String="",detectedServerType:String=""):Boolean{
+ suspend fun handleReconnected(newBase:String,detectedProtocol:String="",detectedServerType:String=""):ReconnectAttemptOutcome{
   val norm=normalizeServerUrl(newBase)
-  if(norm.isBlank()){Log.w("LanternNetwork","Rejected invalid server URL during reconnect");return false}
-  val oldDedupe=serverDedupeKey(base)
+  if(norm.isBlank()){
+   Log.w("LanternNetwork","Rejected invalid server URL during reconnect")
+   return ReconnectAttemptOutcome.WAIT_FOR_USER
+  }
+  val activeBaseAtStart=base
+  val oldDedupe=serverDedupeKey(activeBaseAtStart)
   val newDedupe=serverDedupeKey(norm)
-  val protocolHint=detectedProtocol.ifBlank{savedServers.firstOrNull{serverDedupeKey(it.base)==newDedupe}?.apiProtocol?:savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}?.apiProtocol.orEmpty()}
-  val serverTypeHint=detectedServerType.ifBlank{savedServers.firstOrNull{serverDedupeKey(it.base)==newDedupe}?.serverType?:savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}?.serverType.orEmpty()}
-  // Credentials belong to an exact server URL. A DHCP/IP change or a newly
-  // discovered listener must not inherit the old endpoint's bearer token.
+  val protocolHint=detectedProtocol.ifBlank{
+   savedServers.firstOrNull{serverDedupeKey(it.base)==newDedupe}?.apiProtocol
+    ?:savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}?.apiProtocol.orEmpty()
+  }
+  val serverTypeHint=detectedServerType.ifBlank{
+   savedServers.firstOrNull{serverDedupeKey(it.base)==newDedupe}?.serverType
+    ?:savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}?.serverType.orEmpty()
+  }
+  // Credentials belong to an exact endpoint. Never carry a key across a DHCP
+  // address change or to another listener merely because it uses the same port.
   val reconnectKey=ServerCredentialPolicy.resolve(
    norm,
-   base,
+   activeBaseAtStart,
    key,
    savedServers.map{it.base to it.key}
   )
@@ -993,24 +1003,39 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   val fetchResult=runCatching{fetchModels(norm,reconnectKey,protocolHint,serverTypeHint)}
   val fetched=fetchResult.getOrNull()
   return withContext(Dispatchers.Main){
-   // The user may have selected another server while this probe was in flight.
-   // Never let a stale automatic reconnect overwrite that newer selection.
-   if(normalizeServerUrl(base)!=norm)return@withContext false
+   // A user-selected replacement endpoint supersedes this recovery attempt.
+   if(normalizeServerUrl(base)!=norm)return@withContext ReconnectAttemptOutcome.STALE_SELECTION
    if(fetched==null){
-    val message="Server is reachable, but model discovery failed: ${fetchResult.exceptionOrNull()?.message?:"unknown error"}"
-    Log.w("LanternNetwork",message)
-    serverStatus=message;connectionBanner=message
+    val failure=fetchResult.exceptionOrNull()?:IllegalStateException("Unknown provider error")
+    val outcome=ReconnectPolicy.outcomeForFailure(failure)
+    val message=if(outcome==ReconnectAttemptOutcome.WAIT_FOR_USER){
+     "The server is responding but needs attention: ${failure.message?:failure.javaClass.simpleName}. Automatic retries are paused. Review Server Setup and test the URL or API key."
+    }else{
+     "The server is reachable but model discovery is temporarily unavailable: ${failure.message?:failure.javaClass.simpleName}. Lantern will retry with backoff."
+    }
+    Log.w("LanternNetwork",message,failure)
+    serverStatus=message
+    connectionBanner=message
+    reconnectRequiresUserAction=outcome==ReconnectAttemptOutcome.WAIT_FOR_USER
     if(lastReconnectFailureMessage!=message){
      lastReconnectFailureMessage=message
      if(screen!=LanternScreen.CHAT)announce(message)
     }
-    return@withContext false
+    return@withContext outcome
    }
+
    if(norm!=base&&oldDedupe!=newDedupe){
     val oldEntry=savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}
     if(oldEntry!=null)migrateServerSettings(prefs,oldEntry.base,norm)
    }
-   val refreshedBackend=when(fetched.serverType){"ollama"->"Ollama API";"lm_studio"->"LM Studio";"koboldcpp"->"KoboldCpp";"lantern_kb"->"LanternKB";"llama_cpp"->"llama.cpp";else->"OpenAI-compatible API"}
+   val refreshedBackend=when(fetched.serverType){
+    "ollama"->"Ollama API"
+    "lm_studio"->"LM Studio"
+    "koboldcpp"->"KoboldCpp"
+    "lantern_kb"->"LanternKB"
+    "llama_cpp"->"llama.cpp"
+    else->"OpenAI-compatible API"
+   }
    savedServers=upsertSavedServer(savedServers,norm,reconnectKey,refreshedBackend,fetched.apiProtocol,fetched.serverType)
    saveSavedServers(prefs,savedServers)
    base=norm
@@ -1018,21 +1043,31 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    koboldVersion=if(fetched.serverType=="koboldcpp")fetched.serverVersion else ""
    models=fetched.models
    val ready=fetched.models.filter{it.isDownloaded}
-   if(model.isBlank()||ready.none{it.id==model}){model=ready.firstOrNull()?.id?:""}
+   if(model.isBlank()||ready.none{it.id==model})model=ready.firstOrNull()?.id.orEmpty()
    saveSettings()
    disconnected=false
+   reconnectRequiresUserAction=false
    connectionBanner=""
    lastReconnectFailureMessage=""
    serverStatus="Connected"+fetched.serverDetails.takeIf{it.isNotBlank()}?.let{". $it."}.orEmpty()
    Log.i("LanternNetwork","reconnect success type=${fetched.serverType} protocol=${fetched.apiProtocol} models=${fetched.models.size}")
    announce(serverStatus)
-   true
+   ReconnectAttemptOutcome.CONNECTED
   }
  }
  fun reconnectNow(){
   if(base.isBlank())return
-  if(busy){
+  if(busy||finalizingTurn){
    announce("Lantern is saving the interrupted reply. Reconnection will start automatically when saving finishes.")
+   return
+  }
+  if(reconnectRequiresUserAction){
+   screen=LanternScreen.SERVER_SETUP
+   announce("Review the server URL or API key, then choose Test and Connect.")
+   return
+  }
+  if(deviceIdleMode){
+   announce("Android battery idle mode is restricting network activity. Lantern will retry when the device leaves idle mode.")
    return
   }
   if(!networkAvailable){
@@ -1433,9 +1468,11 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     }
    }
   }
-  LaunchedEffect(disconnected,networkAvailable,reconnectTrigger,base,key,busy){
-   if(!disconnected||busy||!networkAvailable||base.isBlank())return@LaunchedEffect
+  LaunchedEffect(disconnected,networkAvailable,reconnectTrigger,base,key,busy,testing,reconnectRequiresUserAction,deviceIdleMode,connectionAttemptId,finalizingTurn){
+   // Cancel the previous attempt before evaluating the new guard. Otherwise a
+   // stale loop can survive when the endpoint reconnects or manual testing starts.
    reconnectJob?.cancel()
+   if(!disconnected||busy||finalizingTurn||testing||reconnectRequiresUserAction||deviceIdleMode||!networkAvailable||base.isBlank())return@LaunchedEffect
 
    // Snapshot the endpoint and credentials on Main. A network scan must never
    // redirect this loop to some other host merely because it answers on the
@@ -1460,8 +1497,19 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
       reconnectProtocol,
       reconnectServerType
      )
-     if(alive&&handleReconnected(reconnectBase,reconnectProtocol,reconnectServerType))break
+     if(alive){
+      when(handleReconnected(reconnectBase,reconnectProtocol,reconnectServerType)){
+       ReconnectAttemptOutcome.CONNECTED,
+       ReconnectAttemptOutcome.WAIT_FOR_USER,
+       ReconnectAttemptOutcome.STALE_SELECTION->break
+       ReconnectAttemptOutcome.RETRY->Unit
+      }
+     }
 
+     if(isDeviceIdleMode(ctx)){
+      withContext(Dispatchers.Main){deviceIdleMode=true}
+      break
+     }
      failures++
      val now=System.currentTimeMillis()
      val elapsedSinceScan=if(lastSubnetScanAt==0L)Long.MAX_VALUE else now-lastSubnetScanAt
@@ -1621,7 +1669,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   announce("New chat started")
 },modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="New chat"}){Icon(Icons.Default.Add,"New chat")};IconButton(onClick={screen=LanternScreen.HISTORY},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Chat history"}){Icon(Icons.Default.History,"History")};IconButton(onClick={screen=LanternScreen.SERVER_SETUP},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Server setup"}){Icon(Icons.Default.Dns,"Server setup")};IconButton(onClick={screen=LanternScreen.SETTINGS},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Settings"}){Icon(Icons.Default.Settings,"Settings")};IconButton(onClick={a.exportText=turns.joinToString("\n\n"){"You: ${it.user}\n\nLantern: ${it.answer}"};a.export.launch("lantern-chat.txt")},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Export chat"}){Icon(Icons.Default.FileDownload,"Export")}}})}){padding->
   when(screen){
-   LanternScreen.CHAT->ChatScreenContent(turns,input,{input=it},images,imageBatchCount,{images=it},attachedAudio,attachedAudioSecs,{attachedAudio=null;attachedAudioSecs=0},recordingAudio,connectionBanner,::reconnectNow,busy,liveStatus,liveSpeed,showSpeed,showOcr,speakSpeed,stripThinkFromTts,quickChat,requestError,speaking,activeServerDisplayName(),model,{if(models.isNotEmpty()){modelReturnScreen=LanternScreen.CHAT;screen=LanternScreen.SELECT_MODEL}else{connectAndLoadModels(base,key,navigateOnSuccess=true,fromScreen=LanternScreen.CHAT)}},a,::send,{index->val selected=turns.getOrNull(index)?:return@ChatScreenContent;a.lifecycleScope.launch(Dispatchers.IO){val restored=runCatching{val restoredImages=selected.images.ifEmpty{selected.image?.let(::listOf).orEmpty()}+selected.imageReferences.map{a.readAttachmentBase64(it)};val restoredAudio=selected.audio?:selected.audioReference?.let{a.readAttachmentBase64(it)};restoredImages to restoredAudio};withContext(Dispatchers.Main){restored.onSuccess{(restoredImages,restoredAudio)->turns=turns.take(index);input=selected.user;images=restoredImages;attachedAudio=restoredAudio;requestError=null;send()}.onFailure{announce("Could not restore the selected attachments: ${it.message}")}}}},{index,instruction->val selected=turns.getOrNull(index)?:return@ChatScreenContent;turns=turns.take(index+1);images=emptyList();attachedAudio=null;input=instruction;requestError=null;send()},padding)
+   LanternScreen.CHAT->ChatScreenContent(turns,input,{input=it},images,imageBatchCount,{images=it},attachedAudio,attachedAudioSecs,{attachedAudio=null;attachedAudioSecs=0},recordingAudio,connectionBanner,::reconnectNow,reconnectRequiresUserAction,busy,liveStatus,liveSpeed,showSpeed,showOcr,speakSpeed,stripThinkFromTts,quickChat,requestError,speaking,activeServerDisplayName(),model,{if(models.isNotEmpty()){modelReturnScreen=LanternScreen.CHAT;screen=LanternScreen.SELECT_MODEL}else{connectAndLoadModels(base,key,navigateOnSuccess=true,fromScreen=LanternScreen.CHAT)}},a,::send,{index->val selected=turns.getOrNull(index)?:return@ChatScreenContent;a.lifecycleScope.launch(Dispatchers.IO){val restored=runCatching{val restoredImages=selected.images.ifEmpty{selected.image?.let(::listOf).orEmpty()}+selected.imageReferences.map{a.readAttachmentBase64(it)};val restoredAudio=selected.audio?:selected.audioReference?.let{a.readAttachmentBase64(it)};restoredImages to restoredAudio};withContext(Dispatchers.Main){restored.onSuccess{(restoredImages,restoredAudio)->turns=turns.take(index);input=selected.user;images=restoredImages;attachedAudio=restoredAudio;requestError=null;send()}.onFailure{announce("Could not restore the selected attachments: ${it.message}")}}}},{index,instruction->val selected=turns.getOrNull(index)?:return@ChatScreenContent;turns=turns.take(index+1);images=emptyList();attachedAudio=null;input=instruction;requestError=null;send()},padding)
     LanternScreen.HISTORY -> {
      LazyColumn(
       modifier = Modifier.fillMaxSize().padding(padding),
@@ -2186,7 +2234,7 @@ if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null},tit
  }
  bitmap?.let{Image(it.asImageBitmap(),"Attached photo $index",modifier)}
 }
-@Composable private fun ChatScreenContent(turns:List<Turn>,input:String,onInput:(String)->Unit,images:List<String>,imageBatchCount:Int,onImages:(List<String>)->Unit,attachedAudio:String?,attachedAudioSecs:Int,onRemoveAudio:()->Unit,recordingAudio:Boolean,connectionBanner:String,onReconnectNow:()->Unit,busy:Boolean,status:String,liveSpeed:String,showSpeed:Boolean,showOcr:Boolean,speakStatsEnabled:Boolean,stripThinkFromTts:Boolean,quickChat:Boolean,error:String?,speaking:Boolean,serverName:String,selectedModel:String,onChangeModel:()->Unit,a:MainActivity,onSend:()->Unit,onRegenerate:(Int)->Unit,onModify:(Int,String)->Unit,padding:PaddingValues){
+@Composable private fun ChatScreenContent(turns:List<Turn>,input:String,onInput:(String)->Unit,images:List<String>,imageBatchCount:Int,onImages:(List<String>)->Unit,attachedAudio:String?,attachedAudioSecs:Int,onRemoveAudio:()->Unit,recordingAudio:Boolean,connectionBanner:String,onReconnectNow:()->Unit,reconnectRequiresUserAction:Boolean,busy:Boolean,status:String,liveSpeed:String,showSpeed:Boolean,showOcr:Boolean,speakStatsEnabled:Boolean,stripThinkFromTts:Boolean,quickChat:Boolean,error:String?,speaking:Boolean,serverName:String,selectedModel:String,onChangeModel:()->Unit,a:MainActivity,onSend:()->Unit,onRegenerate:(Int)->Unit,onModify:(Int,String)->Unit,padding:PaddingValues){
  val ctx=LocalContext.current;var attachMenu by remember{mutableStateOf(false)};var modifyIndex by remember{mutableIntStateOf(-1)}
  val modelLabel=selectedModel.ifBlank{"No model selected"}
  Scaffold(modifier=Modifier.padding(top=padding.calculateTopPadding()),topBar={
@@ -2204,8 +2252,8 @@ if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null},tit
     Surface(color=MaterialTheme.colorScheme.errorContainer,modifier=Modifier.fillMaxWidth()){
      Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
       Text(connectionBanner,color=MaterialTheme.colorScheme.onErrorContainer,style=MaterialTheme.typography.labelLarge,modifier=Modifier.weight(1f).semantics{liveRegion=LiveRegionMode.Polite})
-      TextButton(onClick=onReconnectNow,enabled=!busy,modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription=if(busy)"Saving the interrupted reply; reconnect will start automatically" else "Reconnect now"}){
-       Text(if(busy)"Saving…" else "Reconnect Now",color=MaterialTheme.colorScheme.onErrorContainer)
+      TextButton(onClick=onReconnectNow,enabled=!busy,modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription=when{busy->"Saving the interrupted reply; reconnect will start automatically";reconnectRequiresUserAction->"Open Server Setup to review the server URL or API key";else->"Reconnect now"}}){
+       Text(when{busy->"Saving…";reconnectRequiresUserAction->"Review Server Setup";else->"Reconnect Now"},color=MaterialTheme.colorScheme.onErrorContainer)
       }
      }
     }
