@@ -18,6 +18,16 @@ import android.os.PowerManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 
+/**
+ * Android 14/API 34 remaps HIGH_PERF to LOW_LATENCY. LOW_LATENCY is inactive
+ * when the screen is off or Lantern is backgrounded, so acquiring it there
+ * cannot protect a background stream. Use HIGH_PERF only where it still has
+ * the documented screen-off behavior; on newer releases, don't acquire a
+ * Wi-Fi lock that cannot provide the requested protection.
+ */
+internal fun wifiLockModeForSdk(sdkInt: Int): Int? =
+    if (sdkInt < 34) WifiManager.WIFI_MODE_FULL_HIGH_PERF else null
+
 internal fun activeForegroundServiceTypes(generating: Boolean, speaking: Boolean): Int {
     var types = 0
     if (generating) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
@@ -197,24 +207,24 @@ class LanternForegroundService : Service() {
 
         runCatching {
             if (generating) {
-                if (wifiLock == null) {
-                    val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-                    val mode = if (Build.VERSION.SDK_INT >= 29) {
-                        WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                    } else {
+                val mode = wifiLockModeForSdk(Build.VERSION.SDK_INT)
+                if (mode != null) {
+                    if (wifiLock == null) {
+                        val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
                         @Suppress("DEPRECATION")
-                        WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                        run {
+                            wifiLock = wm.createWifiLock(mode, "Lantern::ActiveWifiLock").apply {
+                                setReferenceCounted(false)
+                            }
+                        }
                     }
-                    wifiLock = wm.createWifiLock(mode, "Lantern::ActiveWifiLock").apply {
-                        setReferenceCounted(false)
+                    if (wifiLock?.isHeld != true) {
+                        // WifiLock has no timed acquire overload. Use a service-
+                        // owned lease and release it on every normal exit path.
+                        wifiLock?.acquire()
+                        serviceHandler.removeCallbacks(wifiLockExpiry)
+                        serviceHandler.postDelayed(wifiLockExpiry, MAX_LOCK_DURATION_MS)
                     }
-                }
-                if (wifiLock?.isHeld != true) {
-                    // WifiLock has no timed acquire overload. Use a service-
-                    // owned lease and release it on every normal exit path.
-                    wifiLock?.acquire()
-                    serviceHandler.removeCallbacks(wifiLockExpiry)
-                    serviceHandler.postDelayed(wifiLockExpiry, MAX_LOCK_DURATION_MS)
                 }
             } else if (wifiLock?.isHeld == true) {
                 wifiLock?.release()
