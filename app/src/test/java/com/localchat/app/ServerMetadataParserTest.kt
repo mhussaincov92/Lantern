@@ -76,6 +76,41 @@ class ServerMetadataParserTest {
     }
 
     @Test
+    fun preservesLanternKbCachedAndLoadedModelFlags() {
+        val payload = JSONObject(
+            """
+            {
+              "object": "list",
+              "data": [
+                {"id": "qwen3:8b", "cached": true, "loaded": true},
+                {"id": "gemma4:4b", "cached": true, "loaded": true},
+                {"id": "broken", "cached": false, "loaded": false},
+                null
+              ]
+            }
+            """.trimIndent()
+        )
+        val catalogue = ServerMetadataParser.parseOpenAiModelCatalog(payload)
+        assertNotNull(catalogue)
+        assertTrue(catalogue!!.hasAvailabilityMetadata)
+        assertEquals(3, catalogue.models.size)
+        assertTrue(catalogue.models[0].loaded)
+        assertTrue(catalogue.models[1].loaded)
+        assertFalse(catalogue.models[2].loaded)
+    }
+
+    @Test
+    fun genericOpenAiCatalogueWithoutFlagsRemainsRecognisableAsMetadataFree() {
+        val payload = JSONObject(
+            """{"object":"list","data":[{"id":"model-a"},{"id":"model-b"}]}"""
+        )
+        val catalogue = ServerMetadataParser.parseOpenAiModelCatalog(payload)
+        assertNotNull(catalogue)
+        assertFalse(catalogue!!.hasAvailabilityMetadata)
+        assertEquals(2, catalogue.models.size)
+    }
+
+    @Test
     fun recognisesLlamaCppArchitectureModalitiesAndContext() {
         val model = JSONObject(
             """
