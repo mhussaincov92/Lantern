@@ -22,6 +22,16 @@ internal data class OpenAiModelCatalog(
     val hasAvailabilityMetadata: Boolean
 )
 
+internal data class KoboldCppDiagnostics(
+    val version: String?,
+    val features: List<String>,
+    val contextTokens: Int?,
+    val visionInput: Boolean?,
+    val audioInput: Boolean?,
+    val queueLength: Int?,
+    val lastTokensPerSecond: Double?
+)
+
 internal data class LanternKbHealth(
     val readiness: String,
     val cacheReady: Boolean,
@@ -37,6 +47,54 @@ internal data class LanternKbHealth(
  * implies identical model capabilities or server-specific routes.
  */
 internal object ServerMetadataParser {
+    fun parseKoboldCppDiagnostics(
+        versionPayload: JSONObject?,
+        props: JSONObject?,
+        contextPayload: JSONObject?,
+        performance: JSONObject?
+    ): KoboldCppDiagnostics {
+        val features = buildList {
+            val array = versionPayload?.optJSONArray("features")
+            if (array != null) {
+                for (index in 0 until array.length()) {
+                    array.optString(index).takeIf { it.isNotBlank() && it != "null" }?.let(::add)
+                }
+            } else {
+                listOf("llm", "vision", "audio", "transcribe", "tts", "embeddings", "jinja", "mcp")
+                    .filter { versionPayload?.optBoolean(it, false) == true }
+                    .forEach(::add)
+            }
+        }.distinct()
+
+        val modalities = props?.optJSONObject("modalities")
+        val context = contextPayload?.let { payload ->
+            sequenceOf("value", "context_length", "n_ctx", "max_context_length")
+                .mapNotNull { key -> payload.optInt(key, 0).takeIf { it > 0 } }
+                .firstOrNull()
+        } ?: props?.optInt("n_ctx", 0)?.takeIf { it > 0 }
+
+        val queue = performance?.let { payload ->
+            sequenceOf("queue", "queue_length", "queue_size", "queued")
+                .mapNotNull { key -> payload.optInt(key, -1).takeIf { it >= 0 } }
+                .firstOrNull()
+        }
+        val speed = performance?.let { payload ->
+            sequenceOf("tokens_per_second", "tokens_per_sec", "gen_tps", "speed")
+                .mapNotNull { key -> payload.optDouble(key, Double.NaN).takeIf { it.isFinite() && it >= 0 } }
+                .firstOrNull()
+        }
+
+        return KoboldCppDiagnostics(
+            version = versionPayload?.optString("version")?.takeIf { it.isNotBlank() && it != "null" },
+            features = features,
+            contextTokens = context,
+            visionInput = modalities?.optBoolean("vision"),
+            audioInput = modalities?.optBoolean("audio"),
+            queueLength = queue,
+            lastTokensPerSecond = speed
+        )
+    }
+
     fun parseOpenAiModelCatalog(payload: JSONObject, arrayKey: String = "data"): OpenAiModelCatalog? {
         val rows = payload.optJSONArray(arrayKey) ?: return null
         val hasMetadata = (0 until rows.length()).any { index ->
