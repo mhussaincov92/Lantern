@@ -4,7 +4,12 @@ import android.content.ComponentName
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class RecognitionServiceDelegatePolicyTest {
     private val own = ComponentName("com.localchat.app", "com.localchat.app.LocalRecognitionService")
     private val systemA = ComponentName("com.example.speech", "com.example.speech.RecognitionService")
