@@ -71,7 +71,7 @@ class LanternForegroundService : Service() {
                 this,
                 idleReceiver,
                 IntentFilter(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED),
-                ContextCompat.RECEIVER_EXPORTED
+                ContextCompat.RECEIVER_NOT_EXPORTED
             )
             idleReceiverRegistered = true
         }.onFailure {
