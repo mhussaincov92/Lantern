@@ -29,5 +29,17 @@ class AudioRecordReadPolicyTest {
                 classifyAudioRecordReadResult(errorCode)
             )
         }
+    }    @Test
+    fun minimumBufferSizeRejectsPlatformErrorCodes() {
+        listOf(-1, -2, -3, -6, 0).forEach { platformResult ->
+            assertEquals(null, audioRecordBufferSizeOrNull(platformResult))
+        }
+    }
+
+    @Test
+    fun minimumBufferSizeAppliesTheSafetyFloorOnlyToPositiveResults() {
+        assertEquals(3200, audioRecordBufferSizeOrNull(1024))
+        assertEquals(8192, audioRecordBufferSizeOrNull(8192))
     }
 }
+

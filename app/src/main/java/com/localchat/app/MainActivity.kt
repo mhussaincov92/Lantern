@@ -482,7 +482,13 @@ class MainActivity:ComponentActivity(){
   val sampleRate=16000
   val channelConfig=AudioFormat.CHANNEL_IN_MONO
   val audioFormat=AudioFormat.ENCODING_PCM_16BIT
-  val minBuf=AudioRecord.getMinBufferSize(sampleRate,channelConfig,audioFormat).coerceAtLeast(3200)
+  val minBuf=audioRecordBufferSizeOrNull(
+   AudioRecord.getMinBufferSize(sampleRate,channelConfig,audioFormat)
+  )
+  if(minBuf==null){
+   announce("Audio recording is not supported by this device with the selected audio format.")
+   return
+  }
   val recorder=try{
    AudioRecord(MediaRecorder.AudioSource.MIC,sampleRate,channelConfig,audioFormat,minBuf*2)
   }catch(e:SecurityException){

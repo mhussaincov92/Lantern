@@ -13,3 +13,14 @@ internal fun classifyAudioRecordReadResult(readResult: Int): AudioRecordReadOutc
         readResult == 0 -> AudioRecordReadOutcome.NoData
         else -> AudioRecordReadOutcome.Error(readResult)
     }
+
+/**
+ * AudioRecord.getMinBufferSize() returns a positive byte count on success and
+ * a negative platform error code when the requested recording format is unavailable.
+ * Never turn an error code into a plausible-looking buffer size.
+ */
+internal fun audioRecordBufferSizeOrNull(
+    platformResult: Int,
+    minimumBufferBytes: Int = 3200
+): Int? =
+    platformResult.takeIf { it > 0 }?.coerceAtLeast(minimumBufferBytes)
