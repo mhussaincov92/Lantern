@@ -31,6 +31,21 @@ class LanternForegroundServicePolicyTest {
     }
 
     @Test
+    fun wifiLockIsUsedOnlyWhereHighPerformanceModeIsNotRemapped() {
+        assertEquals(
+            android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF,
+            wifiLockModeForSdk(26)
+        )
+        assertEquals(
+            android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF,
+            wifiLockModeForSdk(33)
+        )
+        assertEquals(null, wifiLockModeForSdk(34))
+        assertEquals(null, wifiLockModeForSdk(35))
+        assertEquals(null, wifiLockModeForSdk(37))
+    }
+
+    @Test
     fun idleWorkRequestsNoForegroundType() {
         assertEquals(0, activeForegroundServiceTypes(generating = false, speaking = false))
     }
