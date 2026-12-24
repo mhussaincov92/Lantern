@@ -6,6 +6,7 @@ on:
       - main
       - fix/server-discovery-protocol
       - work/android-backend-interop
+      - fix/assistant-security-hardening
   pull_request:
     branches:
       - main
