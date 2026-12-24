@@ -1265,10 +1265,15 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
  }
  fun scan(){
   scanning=true;serverStatus="Scanning local Wi-Fi network…"
+  Log.i("LanternDiscovery","manual scan requested")
   a.lifecycleScope.launch(Dispatchers.IO){
+   val startedAt=System.currentTimeMillis()
    val result=runCatching{discover(ctx)}
+   val elapsedMs=System.currentTimeMillis()-startedAt
+   result.onFailure{Log.e("LanternDiscovery","manual scan failed after ${elapsedMs}ms: ${it.message}",it)}
    withContext(Dispatchers.Main){
     val found=result.getOrDefault(emptyList())
+    Log.i("LanternDiscovery","manual scan completed elapsedMs=$elapsedMs compatibleServers=${found.size} failed=${result.isFailure}")
     servers=found;scanning=false
     if(found.isNotEmpty()){
      var updated=savedServers
@@ -1689,7 +1694,21 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    // Cancel the previous attempt before evaluating the new guard. Otherwise a
    // stale loop can survive when the endpoint reconnects or manual testing starts.
    reconnectJob?.cancel()
-   if(!RuntimePowerPolicy.shouldAttemptAutomaticReconnect(disconnected,busy,finalizingTurn,testing,reconnectRequiresUserAction,deviceIdleMode,networkAvailable,base,lowPowerStandbyRestricted))return@LaunchedEffect
+   val shouldReconnect=RuntimePowerPolicy.shouldAttemptAutomaticReconnect(disconnected,busy,finalizingTurn,testing,reconnectRequiresUserAction,deviceIdleMode,networkAvailable,base,lowPowerStandbyRestricted)
+   if(!shouldReconnect){
+    if(disconnected)Log.i("LanternReconnect","automatic reconnect paused reason=${when{
+     base.isBlank()->"no_server_url"
+     !networkAvailable->"no_default_network"
+     deviceIdleMode->"device_idle"
+     lowPowerStandbyRestricted->"low_power_standby"
+     reconnectRequiresUserAction->"user_action_required"
+     busy||finalizingTurn->"request_or_save_in_progress"
+     testing->"manual_connection_test_in_progress"
+     else->"policy_guard"
+    }} networkAvailable=$networkAvailable deviceIdle=$deviceIdleMode lowPowerStandby=$lowPowerStandbyRestricted userActionRequired=$reconnectRequiresUserAction busy=$busy finalizing=$finalizingTurn testing=$testing")
+    return@LaunchedEffect
+   }
+   Log.i("LanternReconnect","automatic reconnect loop started serverType=${activeServerType().ifBlank{"unknown"}}")
 
    // Snapshot the endpoint and credentials on Main. A network scan must never
    // redirect this loop to some other host merely because it answers on the
@@ -2665,16 +2684,40 @@ private suspend fun discoverSinglePort(context:Context,port:Int,checkLmStudio:Bo
  (1..254).map{host->async{semaphore.withPermit{probe("http://$prefix$host:$port",checkLmStudio=checkLmStudio||port==1234,quickProbe=true)}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}
 }
 private suspend fun discover(context:Context):List<Server> = withContext(Dispatchers.IO){
- val mdnsCandidates=runCatching{withContext(Dispatchers.Main){LanMdnsDiscovery.discoverLmStudio(context)}}.getOrDefault(emptyList())
- val mdnsServers=mdnsCandidates.mapNotNull{url->probe(url,checkLmStudio=true,quickProbe=false)}
- val wifi=context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+ val appContext=context.applicationContext
+ val connectivity=appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+ val activeNetwork=connectivity.activeNetwork
+ val capabilities=activeNetwork?.let(connectivity::getNetworkCapabilities)
+ val linkProperties=activeNetwork?.let(connectivity::getLinkProperties)
+ val wifi=appContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
  val ip=runCatching{wifi.connectionInfo.ipAddress}.getOrDefault(0)
- if(ip==0)return@withContext mdnsServers.distinctBy{serverDedupeKey(it.base)}
+ val localIp=if(ip==0)null else "${ip and 255}.${ip shr 8 and 255}.${ip shr 16 and 255}.${ip shr 24 and 255}"
+ val transports=capabilities?.let{caps->buildList{
+  if(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))add("wifi")
+  if(caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR))add("cellular")
+  if(caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))add("ethernet")
+  if(caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))add("vpn")
+ }.joinToString(",")}?: "none"
+ Log.i("LanternDiscovery","network snapshot wifiEnabled=${wifi.isWifiEnabled} wifiIpv4=${localIp?: "unavailable"} activeNetwork=${activeNetwork!=null} validated=${capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)} internet=${capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)} transports=$transports interface=${linkProperties?.interfaceName?: "none"} linkAddresses=${linkProperties?.linkAddresses?.joinToString(",")?: "none"}")
+ val mdnsCandidates=runCatching{withContext(Dispatchers.Main){LanMdnsDiscovery.discoverLmStudio(context)}}.onFailure{
+  Log.e("LanternDiscovery","mDNS discovery call failed: ${it.message}",it)
+ }.getOrDefault(emptyList())
+ Log.i("LanternDiscovery","mDNS candidate count=${mdnsCandidates.size}")
+ val mdnsServers=mdnsCandidates.mapNotNull{url->probe(url,checkLmStudio=true,quickProbe=false)}
+ Log.i("LanternDiscovery","mDNS compatible server count=${mdnsServers.size}")
+ if(ip==0){
+  Log.w("LanternDiscovery","subnet scan skipped: Wi-Fi IPv4 address unavailable; mDNS compatible servers=${mdnsServers.size}")
+  return@withContext mdnsServers.distinctBy{serverDedupeKey(it.base)}
+ }
  val prefix="${ip and 255}.${ip shr 8 and 255}.${ip shr 16 and 255}."
  val semaphore=Semaphore(48)
  val ports=listOf(11434,5272,5001,8080,8000,5000,1234)
+ val totalTargets=254*ports.size
+ Log.i("LanternDiscovery","subnet scan started prefix=${prefix}0/24 ports=${ports.joinToString(",")} targets=$totalTargets concurrency=48")
  val scanned=(1..254).flatMap{host->ports.map{port->async{semaphore.withPermit{probe("http://$prefix$host:$port",checkLmStudio=true,quickProbe=true)}}}}.awaitAll().filterNotNull()
- (mdnsServers+scanned).distinctBy{serverDedupeKey(it.base)}
+ val unique=(mdnsServers+scanned).distinctBy{serverDedupeKey(it.base)}
+ Log.i("LanternDiscovery","subnet scan completed targets=$totalTargets compatibleResponses=${scanned.size} uniqueCompatibleServers=${unique.size}")
+ unique
 }
 private fun formatLanternKbHealth(health:LanternKbHealth):String=buildList{
  add(if(health.cacheReady)"RAG cache ready" else "RAG cache degraded")
