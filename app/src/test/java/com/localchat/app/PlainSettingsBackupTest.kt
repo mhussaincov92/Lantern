@@ -82,6 +82,7 @@ class PlainSettingsBackupTest {
                 .put("bearerToken", "nested-bearer")
                 .put("authToken", "nested-auth-token")
                 .put("serverKey", "nested-server-key")
+                .put("monkey", "ordinary-word-must-survive")
                 .put("cookie", "nested-cookie")))
             .put("auto_read", false)
 
@@ -96,6 +97,8 @@ class PlainSettingsBackupTest {
         assertFalse(safe.getJSONArray("system_prompts").getJSONObject(0).has("bearerToken"))
         assertFalse(safe.getJSONArray("system_prompts").getJSONObject(0).has("authToken"))
         assertFalse(safe.getJSONArray("system_prompts").getJSONObject(0).has("serverKey"))
+        assertTrue(safe.getJSONArray("system_prompts").getJSONObject(0).has("monkey"))
+        assertEquals("ordinary-word-must-survive", safe.getJSONArray("system_prompts").getJSONObject(0).getString("monkey"))
         assertFalse(safe.getJSONArray("system_prompts").getJSONObject(0).has("cookie"))
     }
 
