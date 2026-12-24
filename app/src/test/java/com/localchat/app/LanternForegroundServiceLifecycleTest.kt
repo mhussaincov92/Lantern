@@ -54,7 +54,7 @@ class LanternForegroundServiceLifecycleTest {
         val foreground = shadowOf(service)
         assertEquals(
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-            foreground.getForegroundServiceType()
+            service.foregroundServiceType
         )
         assertTrue(foreground.isLastForegroundNotificationAttached)
         val notification = foreground.lastForegroundNotification
@@ -208,7 +208,7 @@ class LanternForegroundServiceTimeoutTest {
 
         service.onTimeout(1, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
 
-        assertTrue(call.isCanceled)
+        assertTrue(call.isCanceled())
         assertTrue(shadowOf(service).isStoppedBySelf)
         assertTrue(shadowOf(service).isForegroundStopped)
         assertFalse(requireNotNull(ShadowPowerManager.getLatestWakeLock()).isHeld)
