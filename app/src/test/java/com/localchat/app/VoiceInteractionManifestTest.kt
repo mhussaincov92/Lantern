@@ -120,8 +120,13 @@ class VoiceInteractionManifestTest {
             android.content.Intent("android.service.voice.VoiceInteractionSessionService"),
             0
         )
+        val recognitionServices = packageManager.queryIntentServices(
+            android.content.Intent(android.speech.RecognitionService.SERVICE_INTERFACE),
+            0
+        )
 
         assertTrue(voiceServices.any { it.serviceInfo.name == LocalVoiceInteractionService::class.java.name })
         assertTrue(sessionServices.any { it.serviceInfo.name == LocalVoiceInteractionSessionService::class.java.name })
+        assertTrue(recognitionServices.any { it.serviceInfo.name == LocalRecognitionService::class.java.name })
     }
 }
