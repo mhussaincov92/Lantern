@@ -38,7 +38,9 @@ internal object CredentialVault {
     fun isEncrypted(value: String): Boolean = value.startsWith(PREFIX)
 
     fun encrypt(value: String): String {
-        if (value.isEmpty() || isEncrypted(value)) return value
+        if (value.isEmpty()) return ""
+        // Callers pass runtime plaintext. Do not treat a user-supplied key
+        // that happens to begin with our storage prefix as pre-encrypted.
         return encryptWithKey(value, keystoreKey(), random)
     }
 
