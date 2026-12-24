@@ -263,7 +263,7 @@ A pure policy test covers the API/extension boundary. This does not prove discov
 4. The full encrypted backup/archive restore pipeline remains unfinished and must not be treated as complete.
 5. Android Keystore migration needs testing on physical Android devices, including how credential recovery behaves after app-data restore/reinstall.
 6. The transport validator is a shared guard but must remain mandatory for every newly added network path. Redirects are deliberately disabled.
-7. Test the voice-interaction surface with TalkBack and SandFly where supported, including physical assistant gesture, explicit dismissal, auto-start off/on, repeated invocation and microphone permission denial.
+7. Run the full TalkBack/SandFly, keyboard and braille acceptance matrix in [ACCESSIBILITY_ACCEPTANCE.md](ACCESSIBILITY_ACCEPTANCE.md), including physical assistant gesture, explicit dismissal, auto-start off/on, repeated invocation and microphone permission denial.
 8. Test public HTTP refusal and private-LAN HTTP with both direct Ollama and LanternKB, then test HTTPS with a valid certificate.
 9. Test Android 17 local-network permission and Android 18 beta behavior separately; this branch does not claim API 37/38 device verification.
 
