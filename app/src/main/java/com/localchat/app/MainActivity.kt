@@ -1617,7 +1617,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      ctx,
      idleReceiver,
      IntentFilter(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED),
-     ContextCompat.RECEIVER_EXPORTED
+     ContextCompat.RECEIVER_NOT_EXPORTED
     )
     idleReceiverRegistered=true
    }.onFailure{Log.w("LanternPower","Could not register device-idle callback: ${it.message}")}
