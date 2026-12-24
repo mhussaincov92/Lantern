@@ -73,7 +73,9 @@ class LanternForegroundService : Service() {
      * user's spoken response.
      */
     override fun onTimeout(startId: Int, fgsType: Int) {
-        super.onTimeout(startId, fgsType)
+        if (Build.VERSION.SDK_INT >= 35) {
+            super.onTimeout(startId, fgsType)
+        }
         if (startId != latestStartId) {
             Log.i(TAG, "Ignoring stale foreground-service timeout for startId=$startId")
             return
