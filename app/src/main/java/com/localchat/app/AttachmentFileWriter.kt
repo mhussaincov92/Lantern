@@ -30,7 +30,7 @@ private object DefaultAttachmentFileOperations : AttachmentFileOperations {
                 val count = input.read(buffer)
                 if (count < 0) break
                 if (count == 0) continue
-                check(count.toLong() <= MAX_ATTACHMENT_BYTES - byteSize) {
+                check(count.toLong() <= AttachmentFileWriter.MAX_ATTACHMENT_BYTES - byteSize) {
                     "Attachment exceeds the supported ${MAX_ATTACHMENT_BYTES}-byte limit"
                 }
                 output.write(buffer, 0, count)
