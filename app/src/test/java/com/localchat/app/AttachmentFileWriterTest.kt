@@ -53,6 +53,22 @@ class AttachmentFileWriterTest {
     }
 
     @Test
+    fun rejectsMetadataAboveInjectedSizeLimitAndRemovesTemporaryFile() {
+        val operations = TestOperations()
+        val error = runCatching {
+            AttachmentFileWriter(
+                root = root,
+                operations = operations,
+                maxBytes = 2
+            ).write("payload.jpg", ByteArrayInputStream(byteArrayOf(1, 2, 3)))
+        }.exceptionOrNull()
+
+        assertTrue(error is IllegalArgumentException)
+        assertFalse(File(root, "payload.jpg.tmp").exists())
+        assertFalse(File(root, "payload.jpg").exists())
+    }
+
+    @Test
     fun removesTemporaryFileWhenWriteFailsAfterCreatingIt() {
         val operations = TestOperations(failAfterWrite = true)
 
