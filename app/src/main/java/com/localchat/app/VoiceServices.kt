@@ -1,21 +1,107 @@
 package com.localchat.app
 
+import android.content.Context
+import android.content.Intent
 import android.service.voice.VoiceInteractionService
 import android.service.voice.VoiceInteractionSession
 import android.service.voice.VoiceInteractionSessionService
-import android.content.Intent
 import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
 
 class LocalVoiceInteractionService : VoiceInteractionService()
+
 class LocalVoiceInteractionSessionService : VoiceInteractionSessionService() {
-    override fun onNewSession(args: android.os.Bundle?): VoiceInteractionSession = LocalSession(this)
+    override fun onNewSession(args: android.os.Bundle?): VoiceInteractionSession =
+        LocalSession(this)
 }
-class LocalSession(context: android.content.Context) : VoiceInteractionSession(context) {
+
+/**
+ * A small, accessible assistant entry surface.
+ *
+ * The session does not scrape the foreground screen, capture screenshots, or
+ * forward assist structure to a model. Opening the full chat is an explicit
+ * action. The Activity then owns voice recognition and chat lifecycle.
+ */
+class LocalSession(context: Context) : VoiceInteractionSession(context) {
+    private var statusText: TextView? = null
+
+    override fun onCreateContentView(): View {
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(32, 28, 32, 24)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        }
+
+        val heading = TextView(context).apply {
+            text = "Lantern assistant"
+            textSize = 22f
+            contentDescription = "Lantern assistant"
+            isFocusable = true
+        }
+        root.addView(
+            heading,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        statusText = TextView(context).apply {
+            text = "Lantern is ready. Open the chat to speak or type a request."
+            textSize = 16f
+            contentDescription = text
+            setPadding(0, 20, 0, 20)
+        }
+        root.addView(
+            statusText,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        val openChat = Button(context).apply {
+            text = "Open Lantern chat"
+            contentDescription = "Open Lantern chat"
+            minHeight = 56
+            setOnClickListener {
+                val launch = Intent(context, MainActivity::class.java)
+                    .setAction(Intent.ACTION_ASSIST)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                startVoiceActivity(launch)
+                hide()
+            }
+        }
+        root.addView(
+            openChat,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        val dismiss = Button(context).apply {
+            text = "Dismiss"
+            contentDescription = "Dismiss Lantern assistant"
+            minHeight = 56
+            setOnClickListener { hide() }
+        }
+        root.addView(
+            dismiss,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+        return root
+    }
+
     override fun onShow(args: android.os.Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
-        val i = Intent(context, MainActivity::class.java).setAction(Intent.ACTION_ASSIST).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        context.startActivity(i)
-        hide()
+        statusText?.text =
+            "Lantern is ready. It will not read the current screen unless you explicitly share content."
+        statusText?.contentDescription = statusText?.text
     }
-    override fun onCreateContentView(): View? = null
 }
