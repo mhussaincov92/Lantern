@@ -1860,8 +1860,11 @@ private suspend fun checkServerLiveness(base:String,key:String,apiProtocol:Strin
   c.connectTimeout=3000;c.readTimeout=3000
   if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
   val code=c.responseCode
-  Log.d("LanternNetwork","liveness type=${serverType.ifBlank{"unknown"}} endpoint=$path http=$code")
-  code in 200..299
+  // llama.cpp uses 503 while the model is still loading. That is a reachable
+  // server, although it is not ready to accept inference yet.
+  val reachable=code in 200..299 || (serverType=="llama_cpp" && code==503)
+  Log.d("LanternNetwork","liveness type=${serverType.ifBlank{"unknown"}} endpoint=$path http=$code reachable=$reachable")
+  reachable
  }catch(e:Exception){
   Log.w("LanternNetwork","liveness failed type=${serverType.ifBlank{"unknown"}} endpoint=$path: ${e.message}")
   false
@@ -1893,18 +1896,19 @@ private suspend fun probe(base:String,key:String="",checkLmStudio:Boolean=true,q
   Log.i("LanternNetwork","probe success type=ollama endpoint=/api/tags models=${native.first.size}")
   return@withContext Server("Ollama API",norm,native.first,"ollama",native.second,"ollama")
  }
+ val openAi=readModelEndpoint(norm,"/v1/models","data",key,quickProbe)?:return@withContext null
+ // Only spend native-product probes on hosts that already answered the
+ // OpenAI-compatible model-list request. This keeps subnet scans bounded.
  val lmStudio=if(checkLmStudio)readLmStudioModels(norm,key,quickProbe)else null
  if(lmStudio!=null){
-  Log.i("LanternNetwork","probe success type=lm_studio endpoint=/api/v1/models models=${lmStudio.size}")
+  Log.i("LanternNetwork","probe success type=lm_studio endpoint=/api/v1/models-or-v0/models models=${lmStudio.size}")
   return@withContext Server("LM Studio",norm,lmStudio,"openai",true,"lm_studio")
  }
  val lanternKbHealth=readLanternKbHealth(norm,key,quickProbe)
  if(lanternKbHealth!=null){
-  val kbModels=readModelEndpoint(norm,"/v1/models","data",key,quickProbe)?:return@withContext null
-  Log.i("LanternNetwork","probe success type=lantern_kb cacheReadiness=${lanternKbHealth.readiness} cacheReady=${lanternKbHealth.cacheReady} models=${kbModels.first.size}")
-  return@withContext Server("LanternKB",norm,kbModels.first,"openai",kbModels.second,"lantern_kb")
+  Log.i("LanternNetwork","probe success type=lantern_kb cacheReadiness=${lanternKbHealth.readiness} cacheReady=${lanternKbHealth.cacheReady} models=${openAi.first.size}")
+  return@withContext Server("LanternKB",norm,openAi.first,"openai",openAi.second,"lantern_kb")
  }
- val openAi=readModelEndpoint(norm,"/v1/models","data",key,quickProbe)?:return@withContext null
  val isLlamaCpp=openAi.first.any{it.capabilitySummary.isNotBlank()}
  val openAiType=if(isLlamaCpp)"llama_cpp" else "openai_compatible"
  val openAiName=if(isLlamaCpp)"llama.cpp" else "OpenAI-compatible API"
