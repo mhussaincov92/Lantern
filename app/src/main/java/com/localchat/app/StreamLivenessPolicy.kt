@@ -9,6 +9,15 @@ internal object StreamLivenessPolicy {
     fun shouldProbe(idleForMs: Long): Boolean =
         idleForMs >= IDLE_BEFORE_PROBE_MS
 
+    fun nextConsecutiveFailures(
+        currentFailures: Int,
+        probeSucceeded: Boolean,
+        pausedForPower: Boolean = false
+    ): Int = when {
+        pausedForPower || probeSucceeded -> 0
+        else -> (currentFailures + 1).coerceAtLeast(0)
+    }
+
     fun shouldDeclareDisconnected(consecutiveFailures: Int): Boolean =
         consecutiveFailures >= FAILED_PROBES_BEFORE_DISCONNECT
 }

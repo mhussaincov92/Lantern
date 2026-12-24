@@ -1257,6 +1257,13 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
         val idleNow = isDeviceIdleMode(ctx)
         val lowPowerStandbyNow = isLowPowerStandbyRestrictingApp(ctx)
         if(!RuntimePowerPolicy.shouldProbeNetwork(idleNow, lowPowerStandbyNow)){
+         // A deliberate power-state pause is not a failed server probe. Do not
+         // carry an earlier failure streak across Doze/Low Power Standby.
+         consecutiveFailures=StreamLivenessPolicy.nextConsecutiveFailures(
+          currentFailures=consecutiveFailures,
+          probeSucceeded=false,
+          pausedForPower=true
+         )
          withContext(Dispatchers.Main){
           deviceIdleMode=idleNow
           lowPowerStandbyRestricted=lowPowerStandbyNow
@@ -1289,16 +1296,15 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
          }
          false
         }
-        if(alive){
-         consecutiveFailures=0
-        }else{
-         consecutiveFailures++
-         if(StreamLivenessPolicy.shouldDeclareDisconnected(consecutiveFailures)){
-          withContext(Dispatchers.Main){
-           triggerDisconnect("The server stopped responding during this request. The question and any partial reply are being saved; Lantern will not automatically resend it.")
-          }
-          break
+        consecutiveFailures=StreamLivenessPolicy.nextConsecutiveFailures(
+         currentFailures=consecutiveFailures,
+         probeSucceeded=alive
+        )
+        if(!alive && StreamLivenessPolicy.shouldDeclareDisconnected(consecutiveFailures)){
+         withContext(Dispatchers.Main){
+          triggerDisconnect("The server stopped responding during this request. The question and any partial reply are being saved; Lantern will not automatically resend it.")
          }
+         break
         }
        }
       }
