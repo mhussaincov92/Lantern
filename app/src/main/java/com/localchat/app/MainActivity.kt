@@ -67,6 +67,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
 import org.json.*
 import java.io.*
@@ -1398,15 +1400,24 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      }
     }
     override fun onCapabilitiesChanged(network:Network,capabilities:NetworkCapabilities){
-     if(network!=currentDefaultNetwork)return
-     if(disconnected){
-      a.runOnUiThread{reconnectTrigger++}
+     if(!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))return
+     a.runOnUiThread{
+      if(currentDefaultNetwork==network&&disconnected)reconnectTrigger++
      }
     }
    }
+   val lifecycleObserver=LifecycleEventObserver{_,event->
+    if(event==Lifecycle.Event.ON_RESUME){
+     val nowAvailable=isDefaultNetworkAvailable(ctx)
+     networkAvailable=nowAvailable
+     if(disconnected&&nowAvailable)reconnectTrigger++
+    }
+   }
+   a.lifecycle.addObserver(lifecycleObserver)
    runCatching{cm.registerDefaultNetworkCallback(cb)}
     .onFailure{Log.w("LanternNetwork","Could not register default network callback: ${it.message}")}
    onDispose{
+    a.lifecycle.removeObserver(lifecycleObserver)
     runCatching{cm.unregisterNetworkCallback(cb)}
     livenessJob?.cancel()
     reconnectJob?.cancel()
@@ -2089,7 +2100,11 @@ private suspend fun checkServerLiveness(base:String,key:String,apiProtocol:Strin
   val code=c.responseCode
   // llama.cpp uses 503 while the model is still loading. That is a reachable
   // server, although it is not ready to accept inference yet.
-  val reachable=code in 200..299 || (serverType=="llama_cpp" && code==503)
+  // Authentication responses prove that the endpoint is back even
+  // though the saved credential may need attention. Let the model-list fetch
+  // report the actionable 401/403 error instead of treating it as no network.
+  val reachable=code in 200..299 || code==401 || code==403 ||
+   (serverType=="llama_cpp" && code==503)
   Log.d("LanternNetwork","liveness type=${serverType.ifBlank{"unknown"}} endpoint=$path http=$code reachable=$reachable")
   reachable
  }catch(e:Exception){
