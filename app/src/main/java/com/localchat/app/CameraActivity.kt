@@ -57,6 +57,8 @@ class CameraActivity : ComponentActivity() {
     private lateinit var previewView: PreviewView
     private var torchOn = false
     private var captureInProgress = false
+    private var photosDeliveredToCaller = false
+    private var pendingPhotoTarget: File? = null
     private var timer: CountDownTimer? = null
     private var countdownRemaining = 0
     private var lastLumaSample = 0L
@@ -331,12 +333,19 @@ class CameraActivity : ComponentActivity() {
         playPhotoCue()
         vibrateIfEnabled()
         val target = File(cacheDir, "quick_photo_${UUID.randomUUID()}.jpg")
+        pendingPhotoTarget = target
         val options = ImageCapture.OutputFileOptions.Builder(target).build()
         activeCapture.takePicture(options, executor, object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(result: ImageCapture.OutputFileResults) {
                 runOnUiThread {
+                    pendingPhotoTarget = null
+                    if (isFinishing || isDestroyed) {
+                        target.delete()
+                        return@runOnUiThread
+                    }
                     capturedPhotos.add(target.absolutePath)
                     if (maxPhotos == 1) {
+                        photosDeliveredToCaller = true
                         announce("Photo captured and attached")
                         setResult(RESULT_OK, intent.putExtra("photo_path", target.absolutePath).putStringArrayListExtra("photo_paths", arrayListOf(target.absolutePath)))
                         finish()
@@ -355,6 +364,8 @@ class CameraActivity : ComponentActivity() {
             override fun onError(error: ImageCaptureException) {
                 target.delete()
                 runOnUiThread {
+                    pendingPhotoTarget = null
+                    if (isFinishing || isDestroyed) return@runOnUiThread
                     runCatching { camera?.cameraControl?.enableTorch(false) }
                     torchOn = false
                     torchButton.text = "Flashlight off"
@@ -372,6 +383,7 @@ class CameraActivity : ComponentActivity() {
     private fun finishWithPhotos() {
         if (capturedPhotos.isEmpty()) { announce("Capture at least one photo first."); return }
         announce("${capturedPhotos.size} photos attached")
+        photosDeliveredToCaller = true
         setResult(RESULT_OK, intent.putExtra("photo_path", capturedPhotos.first()).putStringArrayListExtra("photo_paths", ArrayList(capturedPhotos)))
         finish()
     }
@@ -428,6 +440,11 @@ class CameraActivity : ComponentActivity() {
 
     override fun onDestroy() {
         cancelCountdown("Capture countdown canceled")
+        if (!photosDeliveredToCaller) {
+            pendingPhotoTarget?.delete()
+            capturedPhotos.forEach { File(it).delete() }
+            pendingPhotoTarget = null
+        }
         closeCamera()
         executor.shutdownNow()
         super.onDestroy()

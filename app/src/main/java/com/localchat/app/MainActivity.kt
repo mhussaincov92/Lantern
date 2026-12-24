@@ -577,9 +577,23 @@ class MainActivity:ComponentActivity(){
  fun openCamera(prompt:String?=null)=requestCamera(prompt)
  fun playCue(kind:String){if(!getSharedPreferences("settings",0).getBoolean("audio_cues",true))return;runCatching{toneGenerator.startTone(when(kind){"photo"->ToneGenerator.TONE_PROP_BEEP;"start"->ToneGenerator.TONE_PROP_PROMPT;else->ToneGenerator.TONE_PROP_ACK},110)}}
  fun clearPhotoCache(){File(cacheDir,"images").deleteRecursively();cacheDir.listFiles()?.filter{it.name.startsWith("quick_photo_")}?.forEach{it.delete()}}
+  private fun deleteCameraTempPhoto(uri:Uri){
+   if(uri.scheme!="file")return
+   val path=uri.path?:return
+   val file=CameraTempPhotoPolicy.resolveManagedFile(cacheDir,File(path))?:return
+   runCatching{
+    if(file.exists()&&!file.delete())throw IllegalStateException("Temporary camera image could not be deleted")
+   }.onFailure{Log.w("LanternPhotoFlow","Could not remove temporary camera image: ${it.message}")}
+  }
+
   fun process(uri:Uri,quick:Boolean=false,vibrateAttachment:Boolean=true){
    lifecycleScope.launch(Dispatchers.IO){
-    runCatching{imageDecodePermit.withPermit{encodeImage(uri)}}.onSuccess{encoded->withContext(Dispatchers.Main){Log.i("LanternPhotoFlow","image_encoded chars=${encoded.length} quick=$quick");
+    val result=try{
+     runCatching{imageDecodePermit.withPermit{encodeImage(uri)}}
+    }finally{
+     deleteCameraTempPhoto(uri)
+    }
+    result.onSuccess{encoded->withContext(Dispatchers.Main){Log.i("LanternPhotoFlow","image_encoded chars=${encoded.length} quick=$quick");
      if(vibrateAttachment){playCue("photo");vibratePhoto()}
      if(quick)onQuickImage?.invoke(encoded)else onImage?.invoke(encoded)
     }}.onFailure{error->withContext(Dispatchers.Main){Log.e("LanternPhotoFlow","image_decode_failed type=${error.javaClass.simpleName} message=${error.message}");announce("Could not load image: ${error.message}")}}
@@ -592,7 +606,13 @@ class MainActivity:ComponentActivity(){
    lifecycleScope.launch{
     onImageBatchState?.invoke(true,selected.size)
     try {
-     val results=withContext(Dispatchers.IO){selected.map{uri->runCatching{imageDecodePermit.withPermit{encodeImage(uri)}}}}
+     val results=withContext(Dispatchers.IO){
+      try{
+       selected.map{uri->runCatching{imageDecodePermit.withPermit{encodeImage(uri)}}}
+      }finally{
+       selected.forEach(::deleteCameraTempPhoto)
+      }
+     }
      val encoded=results.mapNotNull{it.getOrNull()}
      results.filter{it.isFailure}.forEach{error->announce("Could not load a photo: ${error.exceptionOrNull()?.message?:"image unavailable"}")}
      if(encoded.isNotEmpty()){
