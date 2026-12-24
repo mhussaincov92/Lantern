@@ -47,15 +47,36 @@ internal object CredentialVault {
         return decryptWithKey(value, keystoreKey())
     }
 
+    fun decryptForRuntime(value: String, description: String): String {
+        return try {
+            decrypt(value)
+        } catch (error: Exception) {
+            // A missing/reset Keystore key must not crash the chat UI or cause
+            // ciphertext to be sent as an API key. The user can re-enter it.
+            Log.e(TAG, "Could not unlock $description; clearing that credential", error)
+            ""
+        }
+    }
+
     /**
      * Reads a credential and transparently migrates a legacy plaintext value.
-     * A failed encryption or persistence step throws rather than silently
-     * claiming the credential has been protected.
+     * If an existing encrypted value can no longer be authenticated, it is
+     * cleared instead of being sent or causing the whole app to crash.
      */
     fun readPreference(preferences: SharedPreferences, name: String): String {
         val stored = preferences.getString(name, "").orEmpty()
         if (stored.isEmpty()) return ""
-        if (isEncrypted(stored)) return decrypt(stored)
+        if (isEncrypted(stored)) {
+            return try {
+                decrypt(stored)
+            } catch (error: Exception) {
+                Log.e(TAG, "Could not unlock active server credential; clearing it", error)
+                check(preferences.edit().remove(name).commit()) {
+                    "Lantern could not clear an unreadable saved API key."
+                }
+                ""
+            }
+        }
 
         val encrypted = encrypt(stored)
         check(preferences.edit().putString(name, encrypted).commit()) {
