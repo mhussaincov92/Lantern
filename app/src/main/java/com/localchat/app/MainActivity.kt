@@ -1946,7 +1946,7 @@ private suspend fun checkServerLiveness(base:String,key:String,apiProtocol:Strin
  }
  var c:HttpURLConnection?=null
  try{
-  c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection;c.instanceFollowRedirects=false
+  c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection;c?.instanceFollowRedirects=false
   c.connectTimeout=3000;c.readTimeout=3000
   if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
   val code=c.responseCode
@@ -2028,7 +2028,7 @@ private suspend fun probe(base:String,key:String="",checkLmStudio:Boolean=true,q
 private fun readKoboldCppVersion(base:String,key:String="",quickProbe:Boolean=false):String?{
  var c:HttpURLConnection?=null
  return try{
-  c=URL(base.trimEnd('/')+"/api/extra/version").openConnection() as HttpURLConnection;c.instanceFollowRedirects=false
+  c=URL(base.trimEnd('/')+"/api/extra/version").openConnection() as HttpURLConnection;c?.instanceFollowRedirects=false
   c.connectTimeout=if(quickProbe)1000 else 2500;c.readTimeout=if(quickProbe)1500 else 4000
   if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
   val code=c.responseCode
@@ -2046,7 +2046,7 @@ private fun readLmStudioModels(base:String,key:String="",quickProbe:Boolean=fals
  endpoints.forEach{path->
   var c:HttpURLConnection?=null
   try{
-   c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection;c.instanceFollowRedirects=false
+   c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection;c?.instanceFollowRedirects=false
    c.connectTimeout=if(quickProbe)1000 else 2500;c.readTimeout=if(quickProbe)1500 else 4000
    if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
    val code=c.responseCode
@@ -2078,7 +2078,7 @@ private fun readLmStudioModels(base:String,key:String="",quickProbe:Boolean=fals
 private fun readLanternKbHealth(base:String,key:String,quickProbe:Boolean=false):LanternKbHealth?{
  var c:HttpURLConnection?=null
  return try{
-  c=URL(base.trimEnd('/')+"/health").openConnection() as HttpURLConnection;c.instanceFollowRedirects=false
+  c=URL(base.trimEnd('/')+"/health").openConnection() as HttpURLConnection;c?.instanceFollowRedirects=false
   c.connectTimeout=if(quickProbe)1000 else 2500
   c.readTimeout=if(quickProbe)1500 else 4000
   if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
@@ -2092,7 +2092,7 @@ private fun readLanternKbHealth(base:String,key:String,quickProbe:Boolean=false)
 private fun readModelEndpoint(base:String,path:String,arrayKey:String,key:String="",quickProbe:Boolean=false):Pair<List<ModelOption>,Boolean>?{
  var c:HttpURLConnection?=null
  return try{
-  c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection;c.instanceFollowRedirects=false
+  c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection;c?.instanceFollowRedirects=false
   c.connectTimeout=if(quickProbe)1000 else 2500;c.readTimeout=if(quickProbe)1500 else 4000
   if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
   if(c.responseCode !in 200..299)return null
@@ -2104,7 +2104,7 @@ private fun readModelEndpoint(base:String,path:String,arrayKey:String,key:String
 }
 private fun fetchLoadedModelIds(base:String,key:String):Pair<Boolean,Set<String>>{
  val endpoint=base.trimEnd('/')+"/openai/loadedmodels"
- val c=URL(endpoint).openConnection() as HttpURLConnection;c.instanceFollowRedirects=false;c.instanceFollowRedirects=false
+ val c=URL(endpoint).openConnection() as HttpURLConnection;c?.instanceFollowRedirects=false;c.instanceFollowRedirects=false
  return try{
   c.connectTimeout=2000;c.readTimeout=2000
   if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
@@ -2142,7 +2142,7 @@ private fun fetchOllamaRuntimeInfo(base:String,key:String):Pair<String,List<Stri
  fun get(path:String):JSONObject?{
   var c:HttpURLConnection?=null
   return try{
-   c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection;c.instanceFollowRedirects=false
+   c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection;c?.instanceFollowRedirects=false
    c.connectTimeout=1800;c.readTimeout=1800
    if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
    if(c.responseCode !in 200..299)return null
@@ -2222,7 +2222,7 @@ private suspend fun fetchKoboldCppDiagnostics(base:String,key:String):String=wit
  fun get(path:String):String?{
   var connection:HttpURLConnection?=null
   return try{
-   connection=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection;connection.instanceFollowRedirects=false
+   connection=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection;connection?.instanceFollowRedirects=false
    connection.connectTimeout=3000;connection.readTimeout=4000
    if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);connection.setRequestProperty("Authorization","Bearer $key")}
    if(connection.responseCode !in 200..299)return null
@@ -2260,7 +2260,7 @@ private suspend fun loadLmStudioModel(base:String,key:String,model:String,contex
  require(model.isNotBlank()){"Select a model first."}
  val context=contextLength.trim().takeIf{it.isNotBlank()}?.toIntOrNull()
  require(contextLength.isBlank()||context!=null&&context>0){"Context length must be a positive whole number, or left blank for automatic."}
- val connection=URL(base.trimEnd('/')+"/api/v1/models/load").openConnection() as HttpURLConnection;connection.instanceFollowRedirects=false
+ val connection=URL(base.trimEnd('/')+"/api/v1/models/load").openConnection() as HttpURLConnection;connection?.instanceFollowRedirects=false
  try{
   connection.requestMethod="POST"
   connection.connectTimeout=5000;connection.readTimeout=120000
@@ -2282,7 +2282,7 @@ private suspend fun loadLmStudioModel(base:String,key:String,model:String,contex
 private suspend fun checkOllamaRam(base:String,apiProtocol:String):String=withContext(Dispatchers.IO){
  ServerUrlValidator.requireSafeConnectionTransport(base)
  require(apiProtocol=="ollama"){"This check is available for servers exposing the native Ollama API."}
- val c=URL(base.trimEnd('/')+"/api/ps").openConnection() as HttpURLConnection;c.instanceFollowRedirects=false
+ val c=URL(base.trimEnd('/')+"/api/ps").openConnection() as HttpURLConnection;c?.instanceFollowRedirects=false
  try {
   c.connectTimeout=5000;c.readTimeout=5000
   val code=c.responseCode
