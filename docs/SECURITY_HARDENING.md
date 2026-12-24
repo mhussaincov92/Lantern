@@ -113,7 +113,12 @@ This ensures credentials are not smuggled into old backup files and prevents a d
 
 ### Android OS backup
 
-The manifest now uses both legacy full-backup rules and Android 12+ data-extraction rules to exclude `shared_prefs/settings.xml` from cloud backup and device transfer. This file contains API keys. This also means ordinary settings in that same preferences file are not automatically restored by Android OS backup; use Lantern's manual JSON export for non-secret settings.
+The manifest now uses both legacy full-backup rules and Android 12+ data-extraction rules to exclude:
+- `shared_prefs/settings.xml`, which contains API keys and ordinary app settings.
+- The entire SQLite database domain, including `lantern.db`, which contains conversation prompts, replies and attachment metadata.
+- The app-private `files/attachments/` directory, which contains image and audio payloads.
+
+These exclusions apply to cloud backup and device-to-device transfer. Conversations and attachments therefore remain local unless the user explicitly exports them through Lantern. The manual JSON export can include text-only conversation history, but it does not include binary attachments. The full encrypted ZIP/SQLite/attachment archive is not yet integrated into the UI, so there is currently no one-click portable full backup. This is a deliberate privacy trade-off until that authenticated archive/restore path is complete.
 
 ---
 
