@@ -43,7 +43,7 @@ Photos are downsampled while decoding to a maximum dimension of 1024 pixels, or 
 
 The TTS Engine & Voice screen lists the system default and installed engines and voices, including engines such as Pocket TTS and Google TTS when installed and visible to Android. Select a voice, preview it with Test Voice, enable Auto-Read, and set speech rate from 0.75× to 2.5×. Long answers are split into safe sentence-oriented chunks. Each completed assistant reply has Listen/Stop, Copy, Share, Regenerate, and Shorter/Longer actions. Optional Hands-free Conversation Loop opens voice recognition one second after TTS finishes; Quick Chat sends recognized voice directly. Volume Down can stop TTS and launch voice recognition.
 
-Lantern registers `ACTION_ASSIST` and Android VoiceInteractionService components. To make Lantern the active assistant, open **Settings → Apps → Default apps → Digital assistant app** (wording may vary by Android build), select Lantern, then enable **Auto-start Voice Input when launched as Assistant** in Lantern settings if you want the assistant gesture to start listening immediately. Android may continue to use its own configured speech recognition provider for RecognizerIntent voice input.
+Lantern registers `ACTION_ASSIST` and Android VoiceInteractionService components. Its voice-interaction session presents a small, accessible Lantern entry surface with explicit **Open Lantern chat** and **Dismiss** actions. Opening chat uses a one-use in-process launch capability; an arbitrary app cannot force the optional auto-listening flow merely by sending an `ACTION_ASSIST` intent. To make Lantern the active assistant, open **Settings → Apps → Default apps → Digital assistant app** (wording may vary by Android build), select Lantern, then enable **Auto-start Voice Input when launched as Assistant** if you want the system assistant gesture to open speech recognition immediately. With it disabled, Lantern opens chat and waits for an explicit voice or text action. Lantern does not automatically capture or forward the foreground screen. Android may continue to use its own configured speech-recognition provider for RecognizerIntent voice input.
 
 ### Prompts, history, and performance
 
@@ -57,11 +57,15 @@ Lantern registers `ACTION_ASSIST` and Android VoiceInteractionService components
 
 ## Privacy
 
-Lantern contains no analytics, ads, account service, or Lantern-operated cloud telemetry. Prompts and attached images are sent to the server URL that the user selects. Automatic discovery probes the local Wi-Fi subnet. No inference endpoint is bundled with the app. The Android speech-recognition provider and installed TTS engines are system components with their own privacy behavior; voice input may use the provider selected in Android. Lantern's settings backup is a user-initiated file export and does not include conversations.
+Lantern contains no analytics, ads, account service, or Lantern-operated cloud telemetry. Prompts and attached images are sent to the server URL that the user selects. Automatic discovery probes the local Wi-Fi subnet. No inference endpoint is bundled with the app. The Android speech-recognition provider and installed TTS engines are system components with their own privacy behavior; voice input may use the provider selected in Android.
+
+Server API keys are stored using AES-GCM encryption with an Android Keystore key. Older plaintext preference values are migrated when read. The human-readable JSON settings transfer excludes active and saved-server credentials; importing an older JSON backup ignores its embedded secrets and retains only a matching credential already stored on the receiving device. Android cloud backup and device transfer exclude the settings preference file that contains server credentials.
+
+Lantern permits HTTP for private/local inference hosts because many local servers do not provide TLS. Those connections are not encrypted: prompts, images and any API key can be observed by devices able to monitor the LAN. Use only on a trusted private network. Lantern blocks requests to public cleartext HTTP hosts and disables automatic HTTP redirects so a server cannot redirect traffic to an unencrypted destination. Prefer HTTPS whenever available.
 
 ## Prepare a local model server
 
-The phone and server should be on the same trusted Wi-Fi network. The server must listen on a LAN interface, not only `127.0.0.1`; allow the configured port through the host firewall. Guest Wi-Fi isolation, VPN rules, or router client isolation can block discovery and requests. HTTP cleartext is enabled for local server compatibility; use HTTPS where your server supports it, especially across networks you do not control.
+The phone and server should be on the same trusted Wi-Fi network. The server must listen on a LAN interface, not only `127.0.0.1`; allow the configured port through the host firewall. Guest Wi-Fi isolation, VPN rules, or router client isolation can block discovery and requests. Lantern allows HTTP only for local/private network inference hosts; public HTTP endpoints are blocked. HTTP on a private LAN is still unencrypted, so use a trusted network and prefer HTTPS where available.
 
 ### Ollama
 
