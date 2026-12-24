@@ -118,7 +118,7 @@ class LocalVoiceInteractionSessionTest {
     }
 
     private fun findButton(label: String): Button =
-        descendants(session.window!!.window.decorView)
+        descendants(requireNotNull(session.window!!.window).decorView)
             .filterIsInstance<Button>()
             .first { it.contentDescription == label }
 
