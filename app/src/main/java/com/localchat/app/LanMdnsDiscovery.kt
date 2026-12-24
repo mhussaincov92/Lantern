@@ -11,7 +11,6 @@ import android.os.ext.SdkExtensions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import java.util.Locale
 import kotlin.coroutines.resume
 
 /**
@@ -102,9 +101,17 @@ internal object LanMdnsDiscovery {
             handler.postDelayed(timeout, timeoutMs.coerceAtLeast(250L))
 
             continuation.invokeOnCancellation {
-                handler.removeCallbacks(timeout)
-                stopAll()
-                releaseMulticastLock()
+                // NsdManager discovery operations are driven on the main
+                // looper. Marshal cancellation cleanup there as well so finish
+                // and cancellation cannot race to stop listeners/release locks.
+                handler.post {
+                    if (!finished) {
+                        finished = true
+                        handler.removeCallbacks(timeout)
+                        stopAll()
+                        releaseMulticastLock()
+                    }
+                }
             }
 
             serviceTypes.forEach { serviceType ->
