@@ -976,6 +976,9 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   val fetchResult=runCatching{fetchModels(norm,reconnectKey,protocolHint,serverTypeHint)}
   val fetched=fetchResult.getOrNull()
   return withContext(Dispatchers.Main){
+   // The user may have selected another server while this probe was in flight.
+   // Never let a stale automatic reconnect overwrite that newer selection.
+   if(normalizeServerUrl(base)!=norm)return@withContext false
    if(fetched==null){
     val message="Server is reachable, but model discovery failed: ${fetchResult.exceptionOrNull()?.message?:"unknown error"}"
     Log.w("LanternNetwork",message)
@@ -1273,9 +1276,12 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
        "Connection lost during the response. Your question and partial reply were saved. Lantern did not automatically resend it. Reconnect, then choose whether to retry or continue."
       else
        "Connection lost during the response. Your question was saved, but Lantern could not confirm that the latest partial reply was saved. It was not automatically resent. Reconnect, then choose whether to retry or continue."
-      requestError=recoveryMessage
+      // Keep one persistent, actionable live region: the connection banner
+      // includes the Reconnect Now action. Avoid announcing a second error card
+      // at the same time.
+      requestError=null
       liveStatus="Response interrupted; recovery needed"
-      triggerDisconnect("Connection lost. Lantern will retry automatically when the network is available.")
+      triggerDisconnect(recoveryMessage)
      }
      if(!ioDisconnected){
       if(userCancelledRequest.get()){
