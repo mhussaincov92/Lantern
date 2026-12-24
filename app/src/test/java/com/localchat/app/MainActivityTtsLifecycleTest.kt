@@ -2,6 +2,8 @@ package com.localchat.app
 
 import android.os.Looper
 import android.speech.tts.TextToSpeech
+import android.speech.tts.Voice
+import java.util.Locale
 import android.speech.tts.UtteranceProgressListener
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -107,6 +109,78 @@ class MainActivityTtsLifecycleTest {
         )
         assertFalse(speakingStates.last())
         assertEquals(1, finishedCount)
+    }
+
+    @Test
+    fun selectingAnInstalledVoiceAppliesItToTheCurrentEngine() {
+        val voice = Voice(
+            "lantern-test-en-gb",
+            Locale.UK,
+            Voice.QUALITY_NORMAL,
+            Voice.LATENCY_NORMAL,
+            false,
+            emptySet()
+        )
+        ShadowTextToSpeech.addVoice(voice)
+        val engine = initialiseCurrentEngine()
+
+        activity.selectTtsVoice(voice.name)
+
+        assertEquals(voice.name, shadowOf(engine).currentVoice?.name)
+    }
+
+    @Test
+    fun utteranceErrorDoesNotCloseTheUpstreamStreamingSession() {
+        val speakingStates = mutableListOf<Boolean>()
+        var errorCount = 0
+        var finishedCount = 0
+        activity.onSpeakingState = { speakingStates += it }
+        activity.onTtsError = { errorCount++ }
+        activity.onTtsFinished = { finishedCount++ }
+        val engine = initialiseCurrentEngine()
+        val listener = requireNotNull(shadowOf(engine).getUtteranceProgressListener())
+
+        activity.startStreamingSpeech()
+        activity.enqueueStreamingSentence("This utterance will fail.")
+        activity.enqueueStreamingSentence("This queued sentence is discarded after the error.")
+        val failedId = activeUtteranceId()
+        assertNotNull(failedId)
+
+        listener.onError(failedId)
+        assertEquals(1, errorCount)
+        assertEquals(0, finishedCount)
+        assertFalse(speakingStates.last())
+
+        activity.enqueueStreamingSentence("A later sentence can still be spoken.")
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(
+            listOf("This utterance will fail.", "A later sentence can still be spoken."),
+            shadowOf(engine).spokenTextList
+        )
+        assertTrue(speakingStates.last())
+        assertEquals(0, finishedCount)
+
+        activity.finishStreamingSpeech()
+
+        assertFalse(speakingStates.last())
+        assertEquals(1, finishedCount)
+    }
+
+    @Test
+    fun emptyStreamingSessionFinishesOnlyOnce() {
+        var finishedCount = 0
+        val speakingStates = mutableListOf<Boolean>()
+        activity.onSpeakingState = { speakingStates += it }
+        activity.onTtsFinished = { finishedCount++ }
+
+        initialiseCurrentEngine()
+        activity.startStreamingSpeech()
+        activity.finishStreamingSpeech()
+        activity.finishStreamingSpeech()
+
+        assertEquals(1, finishedCount)
+        assertFalse(speakingStates.last())
     }
 
     @Test

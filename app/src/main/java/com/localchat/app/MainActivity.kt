@@ -637,7 +637,14 @@ class MainActivity:ComponentActivity(){
   enqueueSplitChunks(sentence)
   if(!isQueueActive)pumpTtsQueue()
  }
- fun finishStreamingSpeech(){streamSessionOpen=false;if(!isQueueActive&&ttsQueue.isEmpty()){onSpeakingState?.invoke(false);onTtsFinished?.invoke()}}
+ fun finishStreamingSpeech(){
+  if(!streamSessionOpen)return
+  streamSessionOpen=false
+  if(!isQueueActive&&ttsQueue.isEmpty()){
+   onSpeakingState?.invoke(false)
+   onTtsFinished?.invoke()
+  }
+ }
  private fun pumpTtsQueue(){
   if(!isTtsReady||isQueueActive)return
   val next=ttsQueue.removeFirstOrNull()
@@ -656,7 +663,6 @@ class MainActivity:ComponentActivity(){
    activeUtteranceText=null
    ttsQueue.clear()
    isQueueActive=false
-   streamSessionOpen=false
    onSpeakingState?.invoke(false)
    onTtsError?.invoke()
   }
