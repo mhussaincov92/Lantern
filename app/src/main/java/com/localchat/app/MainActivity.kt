@@ -2496,7 +2496,7 @@ private fun readKoboldCppVersion(base:String,key:String="",quickProbe:Boolean=fa
   val code=c.responseCode
   throwIfProviderFailure(c,key,quickProbe)
   if(code !in 200..299)return null
-  val payload=JSONObject(c.inputStream.bufferedReader().use{it.readText()})
+  val payload=JSONObject(readBoundedUtf8(c.inputStream,131072))
   if(payload.optString("result")!="KoboldCpp")return null
   payload.optString("version").takeIf{it.isNotBlank()}
  }catch(e:Exception){
@@ -2519,7 +2519,7 @@ private fun readLmStudioModels(base:String,key:String="",quickProbe:Boolean=fals
     Log.d("LanternNetwork","LM Studio model discovery endpoint=$path HTTP $code")
     return@forEach
    }
-   val payload=JSONObject(c.inputStream.bufferedReader().use{it.readText()})
+   val payload=JSONObject(readBoundedUtf8(c.inputStream,4194304))
    val descriptors=ServerMetadataParser.parseLmStudioModels(payload) ?: return@forEach
    return descriptors.map{item->
     ModelOption(
@@ -2551,7 +2551,7 @@ private fun readLanternKbHealth(base:String,key:String,quickProbe:Boolean=false)
   val code=c.responseCode
   throwIfProviderFailure(c,key,quickProbe)
   if(code !in 200..299)return null
-  ServerMetadataParser.parseLanternKbHealth(JSONObject(c.inputStream.bufferedReader().use{it.readText()}))
+  ServerMetadataParser.parseLanternKbHealth(JSONObject(readBoundedUtf8(c.inputStream,131072)))
  }catch(e:Exception){
   if(e is ProviderHttpException&&!quickProbe)throw e
   Log.d("LanternNetwork","LanternKB fingerprint unavailable: ${e.message}")
@@ -2567,7 +2567,7 @@ private fun readModelEndpoint(base:String,path:String,arrayKey:String,key:String
   val code=c.responseCode
   throwIfProviderFailure(c,key,quickProbe)
   if(code !in 200..299)return null
-  val json=JSONObject(c.inputStream.bufferedReader().use{it.readText()})
+  val json=JSONObject(readBoundedUtf8(c.inputStream,4194304))
   val catalogue=ServerMetadataParser.parseOpenAiModelCatalog(json,arrayKey)?:return null
   val models=catalogue.models.map{item->ModelOption(item.id,item.loaded,capabilitySummary=item.capabilitySummary)}
   models to catalogue.hasAvailabilityMetadata
@@ -2583,7 +2583,7 @@ private fun fetchLoadedModelIds(base:String,key:String):Pair<Boolean,Set<String>
   c.connectTimeout=2000;c.readTimeout=2000
   if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
   if(c.responseCode !in 200..299) return false to emptySet()
-  val payload=c.inputStream.bufferedReader().use{it.readText()}.trim()
+  val payload=readBoundedUtf8(c.inputStream,524288).trim()
   val ids=mutableSetOf<String>()
   if(payload.startsWith("[")){
    val arr=JSONArray(payload)
@@ -2620,7 +2620,7 @@ private fun fetchOllamaRuntimeInfo(base:String,key:String):Pair<String,List<Stri
    c.connectTimeout=1800;c.readTimeout=1800
    if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
    if(c.responseCode !in 200..299)return null
-   JSONObject(c.inputStream.bufferedReader().use{it.readText()})
+   JSONObject(readBoundedUtf8(c.inputStream,262144))
   }catch(_:Exception){null}finally{runCatching{c?.disconnect()}}
  }
  val version=get("/api/version")?.optString("version").orEmpty()
@@ -2731,7 +2731,7 @@ private suspend fun fetchKoboldCppDiagnostics(base:String,key:String):String=wit
    connection.connectTimeout=3000;connection.readTimeout=4000
    if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);connection.setRequestProperty("Authorization","Bearer $key")}
    if(connection.responseCode !in 200..299)return null
-   connection.inputStream.bufferedReader().use{it.readText()}
+   readBoundedUtf8(connection.inputStream,262144)
   }catch(error:Exception){
    Log.d("LanternNetwork","KoboldCpp diagnostics endpoint=$path unavailable: ${error.message}")
    null
@@ -2776,7 +2776,7 @@ private suspend fun loadLmStudioModel(base:String,key:String,model:String,contex
   if(context!=null)body.put("context_length",context)
   connection.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))}
   val code=connection.responseCode
-  val response=(if(code in 200..299)connection.inputStream else connection.errorStream)?.bufferedReader()?.use{it.readText()}.orEmpty()
+  val response=(if(code in 200..299)connection.inputStream else connection.errorStream)?.let{readBoundedUtf8(it,64*1024)}.orEmpty()
   if(code !in 200..299)throw providerHttpFailure(code,response,key)
   val json=JSONObject(response)
   if(json.optString("status")!="loaded")throw IllegalStateException("LM Studio did not confirm that the model loaded.")
@@ -2791,8 +2791,8 @@ private suspend fun checkOllamaRam(base:String,apiProtocol:String):String=withCo
  try {
   c.connectTimeout=5000;c.readTimeout=5000
   val code=c.responseCode
-  val payload=(if(code in 200..299)c.inputStream else c.errorStream)?.bufferedReader()?.use{it.readText()}.orEmpty()
-  if(code !in 200..299)throw IllegalStateException("HTTP $code: ${serverMessage(payload)}")
+  val payload=(if(code in 200..299)c.inputStream else c.errorStream)?.let{readBoundedUtf8(it,1024*1024)}.orEmpty()
+  if(code !in 200..299)throw providerHttpFailure(code,payload)
   val models=JSONObject(payload).optJSONArray("models")?:JSONArray()
   if(models.length()==0) return@withContext "No Ollama models are currently loaded."
   val lines=(0 until models.length()).mapNotNull{i->models.optJSONObject(i)?.let{o->
