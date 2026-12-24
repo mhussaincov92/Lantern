@@ -114,6 +114,8 @@ class ServerMetadataParserTest {
               "cache_generation": 7,
               "cache_model": "nomic-embed-text",
               "configured_embed_model": "nomic-embed-text",
+              "embedding_provider": "ollama",
+              "embedding_storage_identity": "ollama:nomic-embed-text",
               "cached_rows": 0
             }
             """.trimIndent()
@@ -125,6 +127,8 @@ class ServerMetadataParserTest {
         assertFalse(parsed.cacheReady)
         assertEquals(7L, parsed.cacheGeneration)
         assertEquals("nomic-embed-text", parsed.configuredEmbeddingModel)
+        assertEquals("ollama", parsed.embeddingProvider)
+        assertEquals("ollama:nomic-embed-text", parsed.embeddingStorageIdentity)
 
         assertNull(ServerMetadataParser.parseLanternKbHealth(JSONObject("""{"status":"ok"}""")))
     }
