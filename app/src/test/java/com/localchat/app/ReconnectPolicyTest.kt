@@ -43,6 +43,21 @@ class ReconnectPolicyTest {
     }
 
     @Test
+    fun tlsCertificateAndHostnameFailuresRequireUserAction() {
+        listOf(
+            javax.net.ssl.SSLHandshakeException("certificate rejected"),
+            javax.net.ssl.SSLPeerUnverifiedException("hostname mismatch"),
+            java.security.cert.CertificateException("untrusted issuer"),
+            java.net.ProtocolException("malformed HTTP response")
+        ).forEach { error ->
+            assertEquals(
+                ReconnectAttemptOutcome.WAIT_FOR_USER,
+                ReconnectPolicy.outcomeForFailure(error)
+            )
+        }
+    }
+
+    @Test
     fun transientProviderResponsesAndNetworkFailuresRemainRetryable() {
         listOf(408, 425, 429, 500, 502, 503, 599).forEach { status ->
             assertEquals(
