@@ -141,7 +141,7 @@ internal object PlainSettingsBackup {
     }
 
     private fun serverIdentity(value: String): String =
-        value.trim().trimEnd('/').lowercase(Locale.ROOT)
+        ServerUrlValidator.normalize(value)
 
     private fun redactObject(source: JSONObject): JSONObject {
         val output = JSONObject()
@@ -178,7 +178,7 @@ internal object PlainSettingsBackup {
     private fun isSensitiveName(value: String): Boolean {
         val normalised = value.lowercase(Locale.ROOT).filter(Char::isLetterOrDigit)
         return normalised in sensitiveNames ||
-            normalised.endsWith("apikey") ||
+            normalised.endsWith("key") ||
             normalised.endsWith("token") ||
             normalised.endsWith("secret") ||
             normalised.endsWith("password") ||
