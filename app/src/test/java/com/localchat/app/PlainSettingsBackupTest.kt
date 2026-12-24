@@ -97,6 +97,34 @@ class PlainSettingsBackupTest {
     }
 
     @Test
+    fun activeCredentialIsClearedOnlyWhenImportedUrlChanges() {
+        assertFalse(
+            PlainSettingsBackup.shouldClearActiveCredential(
+                "http://192.168.1.20:11434/",
+                "http://192.168.1.20:11434"
+            )
+        )
+        assertTrue(
+            PlainSettingsBackup.shouldClearActiveCredential(
+                "http://192.168.1.20:11434",
+                "http://192.168.1.30:11434"
+            )
+        )
+        assertTrue(
+            PlainSettingsBackup.shouldClearActiveCredential(
+                "http://192.168.1.20:11434",
+                "https://inference.example"
+            )
+        )
+        assertFalse(
+            PlainSettingsBackup.shouldClearActiveCredential(
+                "http://192.168.1.20:11434",
+                null
+            )
+        )
+    }
+
+    @Test
     fun malformedSavedServersFailClosedInsteadOfPublishingPartialExport() {
         val failure = runCatching {
             PlainSettingsBackup.export(
