@@ -1,0 +1,110 @@
+package com.localchat.app
+
+import android.os.Looper
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowTextToSpeech
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class MainActivityTtsLifecycleTest {
+    private lateinit var controller: org.robolectric.android.controller.ActivityController<MainActivity>
+    private lateinit var activity: MainActivity
+
+    @Before
+    fun setUp() {
+        controller = Robolectric.buildActivity(MainActivity::class.java)
+        activity = controller.create().get()
+    }
+
+    @After
+    fun tearDown() {
+        controller.destroy()
+    }
+
+    @Test
+    fun switchingEngineDuringStreamingRestartsActiveChunkAndPreservesQueuedSentences() {
+        val speakingStates = mutableListOf<Boolean>()
+        var finishedCount = 0
+        activity.onSpeakingState = { speakingStates += it }
+        activity.onTtsFinished = { finishedCount++ }
+
+        val oldEngine = initialiseCurrentEngine()
+        activity.startStreamingSpeech()
+        activity.enqueueStreamingSentence("First streamed sentence.")
+        activity.enqueueStreamingSentence("Second streamed sentence.")
+
+        val oldUtteranceId = activeUtteranceId()
+        assertNotNull(oldUtteranceId)
+        val oldProgressListener: UtteranceProgressListener =
+            requireNotNull(shadowOf(oldEngine).getUtteranceProgressListener())
+
+        activity.selectTtsEngine("org.example.replacement.tts")
+        val replacementEngine = requireNotNull(ShadowTextToSpeech.getLastTextToSpeechInstance())
+        assertTrue(shadowOf(oldEngine).isShutdown)
+
+        shadowOf(replacementEngine).getOnInitListener().onInit(TextToSpeech.SUCCESS)
+
+        // A late callback from the old engine must not clear the replacement
+        // engine's active utterance or the sentences still waiting in its queue.
+        oldProgressListener.onStop(oldUtteranceId, true)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(
+            listOf("First streamed sentence.", "Second streamed sentence."),
+            shadowOf(replacementEngine).spokenTextList
+        )
+        assertTrue("Streaming remains open until generation explicitly finishes", speakingStates.lastOrNull() == true)
+        assertEquals(0, finishedCount)
+
+        activity.finishStreamingSpeech()
+
+        assertFalse(speakingStates.last())
+        assertEquals(1, finishedCount)
+    }
+
+    @Test
+    fun failedInitialisationClearsPendingSpeakingStateAndReportsAnError() {
+        val speakingStates = mutableListOf<Boolean>()
+        var errorCount = 0
+        activity.onSpeakingState = { speakingStates += it }
+        activity.onTtsError = { errorCount++ }
+
+        val engine = requireNotNull(ShadowTextToSpeech.getLastTextToSpeechInstance())
+        activity.speak("This waits for the speech engine.")
+
+        assertTrue(speakingStates.last())
+
+        shadowOf(engine).getOnInitListener().onInit(TextToSpeech.ERROR)
+
+        assertFalse(speakingStates.last())
+        assertEquals(1, errorCount)
+        assertFalse(activity.isTtsReady)
+        assertTrue(activity.ttsInitializationError)
+    }
+
+    private fun initialiseCurrentEngine(): TextToSpeech {
+        val engine = requireNotNull(ShadowTextToSpeech.getLastTextToSpeechInstance())
+        shadowOf(engine).getOnInitListener().onInit(TextToSpeech.SUCCESS)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(activity.isTtsReady)
+        return engine
+    }
+
+    private fun activeUtteranceId(): String? {
+        val field = MainActivity::class.java.getDeclaredField("activeUtteranceId")
+        field.isAccessible = true
+        return field.get(activity) as? String
+    }
+}
