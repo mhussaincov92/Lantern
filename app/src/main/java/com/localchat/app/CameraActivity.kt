@@ -193,6 +193,8 @@ class CameraActivity : ComponentActivity() {
                 val imageCapture = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build()
                 val imageAnalysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
                 imageAnalysis.setAnalyzer(executor) { frame ->
+                    withImageFrameClosed(
+                        analyze = {
                     val now = System.currentTimeMillis()
                     if (now - lastLumaSample >= 500) {
                         lastLumaSample = now
@@ -231,9 +233,10 @@ class CameraActivity : ComponentActivity() {
                             }
                         }
                     }
-                    frame.close()
-                }
-                analysis = imageAnalysis
+                        },
+                        closeFrame = { frame.close() }
+                    )
+                }                analysis = imageAnalysis
                 previewView.setOnTouchListener { view, event ->
                     if (event.action == android.view.MotionEvent.ACTION_UP) {
                         focusAt(event.x, event.y, view.width, view.height)
