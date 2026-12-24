@@ -1734,7 +1734,9 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      if(savedServers.isEmpty())item{Text("No saved servers yet. Connect to a server in Server Setup to save it.")}
      items(savedServers,key={serverDedupeKey(it.base)}){s->
       val isActive=serverDedupeKey(s.base)==activeKey
-      Card(Modifier.fillMaxWidth().semantics{contentDescription="${s.name}, ${s.base}${if(isActive)", Currently active" else ""}"}){
+      // Keep the server name/address as normal text nodes; the parent
+      // card must not create a duplicate focus stop before its action buttons.
+      Card(Modifier.fillMaxWidth()){
        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
          Text(s.name,style=MaterialTheme.typography.titleMedium,modifier=Modifier.weight(1f))
