@@ -1995,14 +1995,9 @@ private fun readModelEndpoint(base:String,path:String,arrayKey:String,key:String
   if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
   if(c.responseCode !in 200..299)return null
   val json=JSONObject(c.inputStream.bufferedReader().use{it.readText()})
-  val arr=json.optJSONArray(arrayKey)?:return null
-  val hasMetadata=(0 until arr.length()).any{i->arr.optJSONObject(i)?.let{o->o.has("cached")||o.has("loaded")||o.has("downloaded")||o.has("is_loaded")||o.has("is_downloaded")}==true}
-  val models=(0 until arr.length()).mapNotNull{i->arr.optJSONObject(i)?.let{o->(o.optString("name").takeIf{it.isNotBlank()}?:o.optString("id").takeIf{it.isNotBlank()})?.let{id->
-   val loaded=o.optBoolean("cached",false)||o.optBoolean("loaded",false)||o.optBoolean("downloaded",false)||o.optBoolean("is_loaded",false)||o.optBoolean("is_downloaded",false)
-   val capabilities=ServerMetadataParser.llamaCppCapabilitySummary(o).orEmpty()
-   ModelOption(id,loaded,capabilitySummary=capabilities)
-  }}}
-  models to hasMetadata
+  val catalogue=ServerMetadataParser.parseOpenAiModelCatalog(json,arrayKey)?:return null
+  val models=catalogue.models.map{item->ModelOption(item.id,item.loaded,capabilitySummary=item.capabilitySummary)}
+  models to catalogue.hasAvailabilityMetadata
  }catch(_:Exception){null}finally{runCatching{c?.disconnect()}}
 }
 private fun fetchLoadedModelIds(base:String,key:String):Pair<Boolean,Set<String>>{
