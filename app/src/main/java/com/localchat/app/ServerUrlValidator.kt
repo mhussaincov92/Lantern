@@ -1,5 +1,6 @@
 package com.localchat.app
 
+import java.net.InetAddress
 import java.net.URI
 import java.util.Locale
 
@@ -8,6 +9,48 @@ import java.util.Locale
  * Returns an empty string for invalid input; callers must fail closed.
  */
 internal object ServerUrlValidator {
+    /**
+     * Prevent bearer credentials from being sent over cleartext HTTP to a
+     * public host. HTTP remains available for local inference servers, but
+     * callers should warn that private-LAN traffic is still unencrypted.
+     */
+    fun requireSafeBearerTransport(rawBase: String, bearerKey: String) {
+        if (bearerKey.isBlank()) return
+        val normalized = normalize(rawBase)
+        require(normalized.isNotBlank()) { "The server URL is invalid." }
+        val uri = URI(normalized)
+        if (uri.scheme.equals("https", ignoreCase = true)) return
+        require(isPrivateOrLocalHost(uri.host.orEmpty())) {
+            "Lantern refused to send this API key over unencrypted HTTP to a public host. Switch the server to HTTPS. HTTP authentication is allowed only for local/private network addresses."
+        }
+    }
+
+    internal fun isPrivateOrLocalHost(rawHost: String): Boolean {
+        val host = rawHost.trim().removePrefix("[").removeSuffix("]").lowercase(Locale.ROOT)
+        if (host == "localhost" || host.endsWith(".localhost") ||
+            host.endsWith(".local") || host.endsWith(".home.arpa")
+        ) return true
+
+        val octets = host.split('.').mapNotNull { it.toIntOrNull() }
+        if (octets.size == 4 && octets.all { it in 0..255 }) {
+            val first = octets[0]
+            val second = octets[1]
+            return first == 10 ||
+                first == 127 ||
+                (first == 169 && second == 254) ||
+                (first == 172 && second in 16..31) ||
+                (first == 192 && second == 168)
+        }
+
+        // Resolve only IPv6 literals. Never perform DNS resolution here.
+        if (!host.contains(':')) return false
+        val address = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return false
+        val bytes = address.address
+        val uniqueLocalIpv6 = bytes.isNotEmpty() && (bytes[0].toInt() and 0xfe) == 0xfc
+        return address.isAnyLocalAddress || address.isLoopbackAddress ||
+            address.isLinkLocalAddress || address.isSiteLocalAddress || uniqueLocalIpv6
+    }
+
     fun normalize(raw: String): String {
         val trimmed = raw.trim().trimEnd('/')
         if (trimmed.isBlank()) return ""
