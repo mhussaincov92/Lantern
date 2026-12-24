@@ -1,7 +1,7 @@
 # Lantern full backup and restore design
 
 > Status: version-1 AES-GCM/PBKDF2 envelope, streaming ZIP writer, strict bounded ZIP reader/extractor, and a transactionally consistent logical SQLite snapshot are implemented with focused tests. The maintainer has locally verified the crypto/ZIP writer and, most recently, the SQLite snapshot fix plus the full current test/build suite. The new ZIP reader/extractor tests are committed but still require a local Gradle run. Attachment/settings packaging, staged database/settings validation, crash-recoverable restore, and UI integration remain outstanding.
-> Scope: Android repository `mhussaincov92/Lantern`, branch `fix/server-discovery-protocol`.
+> Scope: Android repository `mhussaincov92/Lantern`. The current security implementation is isolated on `fix/assistant-security-hardening`, based on `work/android-backend-interop`.
 > This document describes the full encrypted archive. It does not change or replace the existing JSON settings import/export format.
 
 ## Goals and invariants
@@ -12,15 +12,16 @@ The archive covers:
 
 - The canonical SQLite conversation database (`lantern.db`), including conversation/message rows, prompt snapshots/references, attachment metadata, and durable app state.
 - Every app-private attachment payload referenced by the database, preserving its relative path.
-- The recognized Lantern SharedPreferences settings, including saved servers, API keys, server-specific settings, TTS/accessibility preferences, and prompt preset data.
+- The recognized Lantern SharedPreferences settings, including saved servers, API keys, server-specific settings, TTS/accessibility preferences, and prompt preset data. Saved API keys are encrypted under the current device's Android Keystore key at rest; a full password-protected archive must decrypt them only inside the authenticated archive writer and re-encrypt them under the destination device's Keystore key during restore.
 - A versioned manifest describing the archive format, app/schema compatibility, entry names, byte lengths, and SHA-256 digests.
 
 It does not include cache files, transient camera images, generated APKs, model weights, the Python LanternKB database, or unrelated app-private files.
 
 ## Existing compatibility
 
-- Keep the existing JSON settings export/import working. It remains a separate, human-readable settings-transfer format with its existing 10 MiB limit and optional text-only conversation history.
+- Keep the existing JSON settings export/import working. It remains a separate, human-readable settings-transfer format with its existing 10 MiB limit and optional text-only conversation history. It deliberately excludes active and saved-server API credentials; on import, credentials are preserved only when the same server URL already has a key on the receiving device.
 - The JSON format does not become the full backup format and must not be silently reinterpreted as one.
+- Android cloud-backup and device-transfer rules exclude the `settings.xml` preferences file because it contains server credentials. The manual JSON settings transfer remains available for non-secret preferences and optional text-only history.
 - Current prompt presets are stored in SharedPreferences as JSON objects with stable UUID IDs, titles, text, and imported/read-only state. The selected preset is stored by ID; `loadSelectedPromptId` also migrates legacy positional selections. Preserve this representation in the first full-backup version rather than combining backup work with a prompt-storage migration.
 - SQLite is the canonical conversation store. Attachment files are app-private under `filesDir/attachments`; database rows carry relative paths, MIME types, sizes, and SHA-256 values. Older rows may contain legacy inline Base64 payloads; those remain inside the database snapshot and must continue to load.
 - Settings and SQLite are currently separate persistence resources. Existing JSON restore can report a partial restore if SQLite history import succeeds and the subsequent preferences commit fails. The full archive restore must provide a stronger staged/recovery protocol.
@@ -99,6 +100,16 @@ Do not store absolute paths, SAF URIs, device-specific paths, passwords, or deri
 7. Prepare a recoverable commit: retain the current database, attachment directory, and preferences snapshot until all replacement steps have succeeded. Use an app-private restore journal/marker so process death between filesystem and preferences operations can be detected and rolled back or safely resumed on next startup.
 8. Only after staging and validation succeed, quiesce storage access and commit the database, attachment payloads, and settings as one recoverable operation. Never delete the previous data until the new state is verified and the recovery marker is safely cleared.
 9. Reopen storage, reload settings/UI state, and report the exact result. Any failure must restore the previous state or leave a clearly detectable recovery state; never report a successful full restore after a partial commit.
+
+## Credential-storage and plain-JSON hardening update
+
+The settings transfer has now been hardened independently of the unfinished full archive:
+
+- Plain JSON export omits the active API key and recursively redacts key/token/authorization/password/secret fields from saved-server records.
+- Import of older JSON backups ignores embedded credentials. A credential already on the receiving device is retained only for the same saved-server URL; credentials are never imported from the file.
+- Active and saved-server API keys are encrypted with AES-256-GCM under an Android Keystore key. Legacy plaintext preference values are migrated when read. If encrypted data cannot be authenticated, Lantern clears that key and requires the user to re-enter it rather than sending ciphertext as a credential.
+- Android cloud backup and device-to-device transfer exclude the `settings.xml` preferences file containing server credentials. Android Keystore keys are not exported.
+- The JSON transfer remains a preferences/history convenience export, not a complete backup. The full AES-GCM/ZIP/SQLite archive is still not wired into the UI and has no crash-recoverable restore coordinator.
 
 ## Implementation sequence
 
