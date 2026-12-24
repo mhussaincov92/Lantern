@@ -129,15 +129,6 @@ class BackupDatabaseSnapshotTest {
                     assertFalse(it.moveToFirst())
                 }
             }
-                database.rawQuery("PRAGMA integrity_check", null).use {
-                    assertTrue(it.moveToFirst())
-                    assertEquals("ok", it.getString(0))
-                }
-                database.rawQuery("PRAGMA foreign_key_check", null).use {
-                    assertFalse(it.moveToFirst())
-                }
-            }
-
             source.rawQuery(
                 "SELECT COUNT(*) FROM messages WHERE id = ?",
                 arrayOf("message-1")
