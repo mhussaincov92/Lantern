@@ -1246,6 +1246,13 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
        while(isActive&&busy){
         delay(15_000)
         if(!busy)break
+        if(isDeviceIdleMode(ctx)){
+         withContext(Dispatchers.Main){
+          deviceIdleMode=true
+          if(busy)liveStatus="Waiting for Android battery idle mode to end…"
+         }
+         continue
+        }
         val idleForMs=System.currentTimeMillis()-lastStreamActivity.get()
         if(idleForMs<60_000L){
          consecutiveFailures=0
@@ -1590,11 +1597,39 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      }
     }
    }
+   val idleReceiver=object:BroadcastReceiver(){
+    override fun onReceive(context:Context?,intent:Intent?){
+     val nowIdle=isDeviceIdleMode(ctx)
+     if(deviceIdleMode!=nowIdle){
+      deviceIdleMode=nowIdle
+      if(nowIdle){
+       if(disconnected)announce("Android entered battery idle mode. Lantern has paused reconnect probes and will resume when the device leaves idle mode.")
+      }else if(disconnected&&networkAvailable){
+       announce("Android left battery idle mode. Lantern is checking the configured server again.")
+       reconnectTrigger++
+      }
+     }
+    }
+   }
+   var idleReceiverRegistered=false
+   runCatching{
+    ContextCompat.registerReceiver(
+     ctx,
+     idleReceiver,
+     IntentFilter(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED),
+     ContextCompat.RECEIVER_EXPORTED
+    )
+    idleReceiverRegistered=true
+   }.onFailure{Log.w("LanternPower","Could not register device-idle callback: ${it.message}")}
    val lifecycleObserver=LifecycleEventObserver{_,event->
     if(event==Lifecycle.Event.ON_RESUME){
      val nowAvailable=isDefaultNetworkAvailable(ctx)
      networkAvailable=nowAvailable
-     if(disconnected&&nowAvailable)reconnectTrigger++
+     val nowIdle=isDeviceIdleMode(ctx)
+     val wasIdle=deviceIdleMode
+     deviceIdleMode=nowIdle
+     if(disconnected&&nowAvailable&&!nowIdle)reconnectTrigger++
+     if(wasIdle&&!nowIdle&&disconnected&&nowAvailable)announce("Android left battery idle mode. Lantern is retrying the configured server.")
     }
    }
    a.lifecycle.addObserver(lifecycleObserver)
@@ -1602,6 +1637,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     .onFailure{Log.w("LanternNetwork","Could not register default network callback: ${it.message}")}
    onDispose{
     a.lifecycle.removeObserver(lifecycleObserver)
+    if(idleReceiverRegistered)runCatching{ctx.unregisterReceiver(idleReceiver)}
     runCatching{cm.unregisterNetworkCallback(cb)}
     livenessJob?.cancel()
     reconnectJob?.cancel()
@@ -2288,6 +2324,11 @@ private val chatClient=OkHttpClient.Builder()
 private fun isDefaultNetworkAvailable(context:Context):Boolean{
  val cm=context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
  return cm.activeNetwork!=null
+}
+
+private fun isDeviceIdleMode(context:Context):Boolean{
+ val power=context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+ return power?.isDeviceIdleMode==true
 }
 private fun isHttpEndpointResponding(base:String,path:String,key:String):Boolean{
  var connection:HttpURLConnection?=null
