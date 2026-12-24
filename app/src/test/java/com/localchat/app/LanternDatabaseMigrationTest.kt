@@ -35,6 +35,12 @@ class LanternDatabaseMigrationTest {
     }
 
     @Test
+    fun enablesWriteAheadLoggingForConcurrentConversationReads() {
+        database = LanternDatabase(context)
+        assertTrue(database!!.writableDatabase.isWriteAheadLoggingEnabled)
+    }
+
+    @Test
     fun versionOneUpgradePreservesRowsAndAssignsAttachmentPositionsInRowOrder() {
         createVersionOneDatabase()
 
