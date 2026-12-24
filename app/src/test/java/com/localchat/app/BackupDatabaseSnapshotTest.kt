@@ -97,14 +97,38 @@ class BackupDatabaseSnapshotTest {
                     "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?",
                     arrayOf("snapshot_test_trigger")
                 ).use { assertTrue(it.moveToFirst()) }
+            }
+
+            // Exercise the copied trigger through a separate writable handle.
+            // The read-only handle above remains dedicated to snapshot verification.
+            SQLiteDatabase.openDatabase(
+                snapshot.absolutePath,
+                null,
+                SQLiteDatabase.OPEN_READWRITE
+            ).use { writableSnapshot ->
                 try {
-                    database.execSQL(
+                    writableSnapshot.execSQL(
                         "INSERT INTO app_state(key, value) VALUES('blocked', 'no')"
                     )
                     throw AssertionError("Expected the copied trigger to reject the insert")
                 } catch (_: android.database.sqlite.SQLiteConstraintException) {
-                    // The trigger was recreated and remains active in the snapshot.
+                    // The copied trigger, rather than read-only mode, rejected the write.
                 }
+            }
+
+            SQLiteDatabase.openDatabase(
+                snapshot.absolutePath,
+                null,
+                SQLiteDatabase.OPEN_READONLY
+            ).use { database ->
+                database.rawQuery("PRAGMA integrity_check", null).use {
+                    assertTrue(it.moveToFirst())
+                    assertEquals("ok", it.getString(0))
+                }
+                database.rawQuery("PRAGMA foreign_key_check", null).use {
+                    assertFalse(it.moveToFirst())
+                }
+            }
                 database.rawQuery("PRAGMA integrity_check", null).use {
                     assertTrue(it.moveToFirst())
                     assertEquals("ok", it.getString(0))
