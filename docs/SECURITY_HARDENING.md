@@ -37,11 +37,16 @@ It intentionally does **not** claim that Lantern is now a full agent or a comple
 - Model generation and TTS now use separate foreground services: the generation component declares only `dataSync`, while the speech component declares only `mediaPlayback`. Each has its own notification and start/stop lifecycle.
 - Android 15+ `Service.onTimeout(startId, fgsType)` is handled for `dataSync`: the current OkHttp generation call is cancelled, locks are released, and the generation service calls `stopSelf()` immediately. The independent speech service is not part of that timeout path and can continue to represent active TTS playback.
 - Partial CPU wake locks are bounded to six-hour leases. Wi-Fi locks are used only on API 26–33, where high-performance mode can keep the radio active with the screen off; API 34+ remaps that mode to foreground-only low-latency behavior, so Lantern does not acquire an ineffective Wi-Fi lock there.
-- Chat streaming now has a five-minute per-read idle timeout plus stream-activity tracking. Liveness probes are deferred while bytes are actively arriving, so long reasoning streams are not interrupted by unnecessary model-list polls.
-- A data-sync timeout is always honored for the foreground-service type; it cancels the active generation and does not rely on an Activity start ID to decide whether the system deadline still applies.
-- CPU and Wi-Fi wake locks use six-hour maximum leases as a fail-safe; the Wi-Fi lock is held only during generation.
+- Chat streaming has a five-minute per-read idle timeout and stream-activity tracking. Liveness probes are deferred while bytes are actively arriving; long reasoning streams are not interrupted by unnecessary model-list polls.
+- Reconnection uses Android's default-network callback, an Activity-resume check, capped backoff from five seconds to two minutes, and periodic local-server suggestions. It never silently changes the configured endpoint.
+- HTTP 401/403 responses are treated as reachable endpoints with authentication errors, not network loss. Manual model discovery now surfaces a specific provider authentication exception.
+- Overlapping connection attempts are versioned; a slow earlier model-list result cannot overwrite a newer server selection.
+- Dropped streams are not automatically resent. The final partial response checkpoint is attempted in a non-cancellable storage section, and the user is told whether the latest checkpoint was confirmed.
+- Conversation storage uses SQLite WAL for concurrent readers and transactional checkpoint writes. The app restores the active conversation from SQLite after Activity/process recreation.
+- TalkBack-first Compose semantics use one focus node for switches/radio rows, headings and pane titles, polite live regions, and non-duplicated state announcements.
+- Android's network and audio limitations are stated honestly: deep Doze can suspend network access regardless of app wake locks; active TTS uses its own `mediaPlayback` service and does not take a redundant app wake lock.
 - The assistant entry surface uses density-independent padding and 56 dp actions for consistent touch targets.
-- Focused tests cover credential redaction, local credential retention, credential encryption/tampering, Assist launch tokens and transport policy.
+- Focused tests cover credential redaction, local credential retention, credential encryption/tampering, Assist launch tokens, provider authentication errors, reconnect backoff, foreground-service types, and transport policy.
 
 ---
 
@@ -160,7 +165,32 @@ This prevents accidental bearer-token forwarding when discovery finds another se
 
 The HTTPURLConnection-based probe paths set `instanceFollowRedirects=false`. The OkHttp chat client disables both HTTP and SSL redirects. An inference endpoint is not expected to behave like a browser page; redirect responses now fail closed instead of allowing a configured URL to bounce the client to another scheme/host.
 
-### Important limit
+### Connection recovery and provider responses
+
+The Android client now tracks the system default network rather than Wi-Fi alone. That lets public OpenAI-compatible endpoints recover across Wi-Fi, mobile-data and VPN transitions. The Activity checks the network again when it resumes, which is important after Doze or process backgrounding.
+
+Retry intervals are capped at 5, 10, 20, 30, 60 and 120 seconds. LAN subnet discovery is attempted only after repeated failures and is rate-limited; a different host discovered on the same port is presented as a choice, never silently selected. Credentials are resolved against the exact normalized URL before a connection attempt.
+
+Any HTTP response means the host is reachable. A 401/403 is surfaced as an authentication failure; 404, 429 and provider 5xx responses are provider/API status, not evidence that Wi-Fi disappeared. This keeps the reconnect loop from repeatedly treating a rate limit or invalid key as a disconnected network.
+
+The chat transport has no total request deadline, so long requests may finish while bytes continue to arrive. It does have a five-minute per-read idle ceiling. A 60-second stream-activity window suppresses unnecessary liveness probes while tokens/heartbeats are arriving; after inactivity, two failed reachability checks end the attempt. A dropped request is never automatically replayed, because retrying a non-idempotent generation request can create duplicate work. The latest assistant text is checkpointed before the UI reports the interruption.
+
+### Doze, power and foreground-service limits
+
+Android deep Doze can suspend background network access and ignores application wake locks. A foreground service and partial wake lock therefore cannot promise that a remote or local model stream will stay connected while a device is deeply idle. Lantern retries when Android exposes a usable network again and checks once more when its Activity resumes. The Keep Screen Awake option keeps the display on only while chat is visible; it is not a Doze bypass.
+
+Generation and speech have separate foreground-service components. Generation uses the `dataSync` type with a six-hour maximum CPU lock lease; Android 15+ timeout immediately cancels the active OkHttp call, releases locks and stops that service. TTS uses a separate `mediaPlayback` notification/service. It does not acquire a second partial wake lock because the Android audio playback stack already manages playback power. Wi-Fi high-performance locks are used only on API 26–33; on API 34+ Android remaps the old mode to a foreground-only low-latency mode, so Lantern does not acquire it while backgrounded.
+
+### Android 17 local-network permission gate
+
+This project currently compiles against SDK 36 and targets SDK 35. Android 17 (API 37) requires apps targeting 37 or higher to declare and request the dangerous `ACCESS_LOCAL_NETWORK` permission before direct LAN connections and discovery. Android's guidance is not to add/request it when targeting SDK 36 or lower; existing apps below 37 retain the legacy implicit grant. Therefore this branch deliberately does not add the permission prematurely.
+
+Before raising `targetSdk` to 37, the app must:
+- Move to a compile SDK that includes API 37.
+- Declare and request `ACCESS_LOCAL_NETWORK` with TalkBack-readable rationale and denial/revocation handling.
+- Gate direct private-IP connections, subnet scans and mDNS discovery on the permission.
+- Preserve public Internet endpoints on cellular/VPN where the platform says local-network gating does not apply.
+- Test denial, later grant, revocation, app resume, mDNS resolution and manual URL entry on Android 17.
 
 `android:usesCleartextTraffic="true"` remains in the manifest because local HTTP inference is still a supported feature. The security boundary is enforced in the shared URL validator and the request entry points. New server request code must call `ServerUrlValidator.requireSafeConnectionTransport(base)` before opening a connection. A future network client should centralise this policy further rather than introducing ad-hoc URL requests.
 
@@ -207,7 +237,9 @@ A future full archive must decrypt the device-bound credential only inside the p
 - One-use Assist token, expiry, blank and wrong-token behavior.
 - HTTPS, private LAN HTTP, explicit local DNS suffixes, public HTTP, public numeric-host aliases and no-key public HTTP transport decisions.
 - Active-key reuse only for the same URL, exact saved-profile key resolution, and no key reuse for newly discovered same-port hosts or IP changes.
+- Provider authentication error formatting and reconnect backoff / no-auto-switch policy.
 - Generation-only `dataSync` and speech-only `mediaPlayback` type selection, plus API-level Wi-Fi lock policy.
+- SQLite WAL activation and mDNS multicast-lock API boundaries.
 
 GitHub Actions workflow on this branch runs:
 
