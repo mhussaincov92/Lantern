@@ -120,6 +120,7 @@ class LanternSpeechForegroundService : Service() {
         private const val TAG = "LanternSpeechService"
         private const val CHANNEL_ID = "lantern_speech_playback"
         private const val NOTIFICATION_ID = 4102
+        private const val ACTION_START = "com.localchat.app.ACTION_START_SPEECH"
         private const val ACTION_STOP = "com.localchat.app.ACTION_STOP_SPEECH"
 
         @Volatile
@@ -128,7 +129,9 @@ class LanternSpeechForegroundService : Service() {
         fun sync(context: Context, speaking: Boolean) {
             val appContext = context.applicationContext
             if (speaking) {
-                if (lastActive) return
+                // Start/update on every active-state transition. If Android
+                // reclaimed the service while the Activity remained alive,
+                // this call re-establishes the mediaPlayback notification.
                 lastActive = true
                 try {
                     ContextCompat.startForegroundService(
