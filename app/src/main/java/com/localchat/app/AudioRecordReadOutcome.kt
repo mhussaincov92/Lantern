@@ -24,3 +24,7 @@ internal fun audioRecordBufferSizeOrNull(
     minimumBufferBytes: Int = 3200
 ): Int? =
     platformResult.takeIf { it > 0 }?.coerceAtLeast(minimumBufferBytes)
+
+/** Prevents the microphone from being activated after the coroutine or user request was cancelled. */
+internal fun shouldStartAudioCapture(coroutineActive: Boolean, recordingRequested: Boolean): Boolean =
+    coroutineActive && recordingRequested

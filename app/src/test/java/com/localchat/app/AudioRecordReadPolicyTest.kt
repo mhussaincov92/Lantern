@@ -41,5 +41,13 @@ class AudioRecordReadPolicyTest {
         assertEquals(3200, audioRecordBufferSizeOrNull(1024))
         assertEquals(8192, audioRecordBufferSizeOrNull(8192))
     }
+
+    @Test
+    fun delayedCaptureStartsOnlyWhileCoroutineAndUserRequestRemainActive() {
+        assertEquals(true, shouldStartAudioCapture(coroutineActive = true, recordingRequested = true))
+        assertEquals(false, shouldStartAudioCapture(coroutineActive = false, recordingRequested = true))
+        assertEquals(false, shouldStartAudioCapture(coroutineActive = true, recordingRequested = false))
+        assertEquals(false, shouldStartAudioCapture(coroutineActive = false, recordingRequested = false))
+    }
 }
 

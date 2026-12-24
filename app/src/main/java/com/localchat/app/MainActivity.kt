@@ -511,6 +511,7 @@ class MainActivity:ComponentActivity(){
    var readErrorCode:Int?=null
    try{
     delay(450)
+    if(!shouldStartAudioCapture(isActive,isRecordingAudioFlag))return@launch
     recorder.startRecording()
     while(isActive&&isRecordingAudioFlag&&pcmOut.size()<maxPcmBytes){
      val read=recorder.read(buf,0,minOf(buf.size,maxPcmBytes-pcmOut.size()))
