@@ -16,6 +16,13 @@ import android.os.PowerManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 
+internal fun activeForegroundServiceTypes(generating: Boolean, speaking: Boolean): Int {
+    var types = 0
+    if (generating) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+    if (speaking) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+    return types
+}
+
 class LanternForegroundService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
@@ -38,12 +45,18 @@ class LanternForegroundService : Service() {
             }
             return START_NOT_STICKY
         }
-        val text = intent?.getStringExtra(EXTRA_STATUS) ?: "Lantern is generating a response…"
-        if (!promoteToForeground(text)) {
+        val generating = intent?.getBooleanExtra(EXTRA_GENERATING, true) ?: true
+        val speaking = intent?.getBooleanExtra(EXTRA_SPEAKING, false) ?: false
+        val text = intent?.getStringExtra(EXTRA_STATUS) ?: when {
+            generating && speaking -> "Lantern is generating and speaking…"
+            speaking -> "Lantern is speaking…"
+            else -> "Lantern is generating a response…"
+        }
+        if (!promoteToForeground(text, generating, speaking)) {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        acquireLocks()
+        acquireLocks(generating, speaking)
         return START_NOT_STICKY
     }
 
@@ -89,11 +102,17 @@ class LanternForegroundService : Service() {
             .build()
     }
 
-    private fun promoteToForeground(statusText: String): Boolean {
+    private fun promoteToForeground(
+        statusText: String,
+        generating: Boolean,
+        speaking: Boolean
+    ): Boolean {
         return try {
             val notification = buildNotification(statusText)
             if (Build.VERSION.SDK_INT >= 29) {
-                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                val foregroundTypes = activeForegroundServiceTypes(generating, speaking)
+                require(foregroundTypes != 0) { "Lantern cannot start an idle foreground service" }
+                startForeground(NOTIFICATION_ID, notification, foregroundTypes)
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
@@ -114,9 +133,10 @@ class LanternForegroundService : Service() {
         }
     }
 
-    private fun acquireLocks() {
+    private fun acquireLocks(generating: Boolean, speaking: Boolean) {
         runCatching {
-            if (wakeLock == null) {
+            if (generating || speaking) {
+                if (wakeLock == null) {
                 val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
                 wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Lantern::ActiveSessionLock").apply {
                     setReferenceCounted(false)
@@ -124,10 +144,14 @@ class LanternForegroundService : Service() {
             }
             if (wakeLock?.isHeld != true) {
                 wakeLock?.acquire()
+                }
+            } else if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
             }
         }
         runCatching {
-            if (wifiLock == null) {
+            if (generating) {
+                if (wifiLock == null) {
                 val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
                 val mode = if (Build.VERSION.SDK_INT >= 29) {
                     WifiManager.WIFI_MODE_FULL_LOW_LATENCY
@@ -141,6 +165,9 @@ class LanternForegroundService : Service() {
             }
             if (wifiLock?.isHeld != true) {
                 wifiLock?.acquire()
+                }
+            } else if (wifiLock?.isHeld == true) {
+                wifiLock?.release()
             }
         }
     }
@@ -161,6 +188,8 @@ class LanternForegroundService : Service() {
         private const val ACTION_START = "com.localchat.app.ACTION_START_SESSION"
         private const val ACTION_STOP = "com.localchat.app.ACTION_STOP_SESSION"
         private const val EXTRA_STATUS = "status"
+        private const val EXTRA_GENERATING = "generating"
+        private const val EXTRA_SPEAKING = "speaking"
 
         @Volatile
         private var lastActive = false
@@ -186,6 +215,8 @@ class LanternForegroundService : Service() {
             val intent = Intent(appCtx, LanternForegroundService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_STATUS, status)
+                .putExtra(EXTRA_GENERATING, generating)
+                .putExtra(EXTRA_SPEAKING, speaking)
             try {
                 ContextCompat.startForegroundService(appCtx, intent)
             } catch (e: Exception) {
