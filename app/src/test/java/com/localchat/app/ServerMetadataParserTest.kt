@@ -78,6 +78,39 @@ class ServerMetadataParserTest {
     }
 
     @Test
+    fun parsesKoboldCppCapabilitiesContextAndPerformance() {
+        val version = JSONObject(
+            """{"result":"KoboldCpp","version":"1.124.2","features":["llm","vision","audio","jinja"]}"""
+        )
+        val props = JSONObject(
+            """{"n_ctx":8192,"modalities":{"vision":true,"audio":false}}"""
+        )
+        val context = JSONObject("""{"value":16384}""")
+        val performance = JSONObject("""{"queue":2,"tokens_per_second":34.6}""")
+
+        val diagnostics = ServerMetadataParser.parseKoboldCppDiagnostics(version, props, context, performance)
+        assertEquals("1.124.2", diagnostics.version)
+        assertTrue(diagnostics.features.contains("vision"))
+        assertEquals(16384, diagnostics.contextTokens)
+        assertEquals(true, diagnostics.visionInput)
+        assertEquals(false, diagnostics.audioInput)
+        assertEquals(2, diagnostics.queueLength)
+        assertEquals(34.6, diagnostics.lastTokensPerSecond!!, 0.001)
+    }
+
+    @Test
+    fun handlesMissingOptionalKoboldCppDiagnostics() {
+        val diagnostics = ServerMetadataParser.parseKoboldCppDiagnostics(null, null, null, null)
+        assertTrue(diagnostics.features.isEmpty())
+        assertNull(diagnostics.version)
+        assertNull(diagnostics.contextTokens)
+        assertNull(diagnostics.visionInput)
+        assertNull(diagnostics.audioInput)
+        assertNull(diagnostics.queueLength)
+        assertNull(diagnostics.lastTokensPerSecond)
+    }
+
+    @Test
     fun preservesLanternKbCachedAndLoadedModelFlags() {
         val payload = JSONObject(
             """
