@@ -174,6 +174,16 @@ class LocalVoiceInteractionSessionTest {
     }
 
     @Test
+    fun lockscreenDismissalHidesSessionWithoutLaunchingChatOrIssuingToken() {
+        session.onLockscreenShown()
+
+        assertFalse(shadow.isWindowShowing)
+        assertTrue(shadow.voiceActivityIntents.isEmpty())
+        assertEquals("Lockscreen dismissal must not call the trusted token issuer", 0, tokenIssueCount)
+        assertTrue(issuedTokens.isEmpty())
+    }
+
+    @Test
     fun failedChatLaunchLeavesAnAccessibleErrorMessageAndSessionOpen() {
         shadow.setStartVoiceActivityException(SecurityException("launch blocked"))
 
