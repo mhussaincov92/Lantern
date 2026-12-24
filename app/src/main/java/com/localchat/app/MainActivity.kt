@@ -164,6 +164,14 @@ class MainActivity:ComponentActivity(){
       // Merge only safe values present in the backup. Partial backups must
       // never erase newer settings that they do not know about.
       val editor = prefs.edit()
+      if (safeImport.has("url") && PlainSettingsBackup.shouldClearActiveCredential(
+        prefs.getString("url", ""),
+        safeImport.optString("url")
+      )) {
+       // A local key belongs to the old active endpoint. Never carry it across
+       // a server URL change during restore.
+       editor.remove("key")
+      }
       safeImport.keys().asSequence()
        .filter { it in settingsBackupKeys || it.startsWith("server_settings_") }
        .forEach { key ->
