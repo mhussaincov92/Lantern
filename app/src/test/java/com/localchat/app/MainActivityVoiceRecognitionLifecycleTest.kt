@@ -196,6 +196,26 @@ class MainActivityVoiceRecognitionLifecycleTest {
     }
 
     @Test
+    fun secondRequestDuringDelayedLaunchDoesNotReplaceFirstPendingCallback() {
+        val transcripts = mutableListOf<String>()
+        activity.requestVoice { transcripts += "first:$it" }
+        activity.requestVoice { transcripts += "second:$it" }
+
+        val launch = launchRecognizer()
+        shadowOf(activity).receiveResult(
+            launch.intent,
+            Activity.RESULT_OK,
+            Intent().putStringArrayListExtra(
+                RecognizerIntent.EXTRA_RESULTS,
+                arrayListOf("single recognition result")
+            )
+        )
+
+        assertEquals(listOf("first:single recognition result"), transcripts)
+        assertFalse(isVoiceRecognitionActive())
+    }
+
+    @Test
     fun secondRequestWhileRecognizerIsOpenDoesNotReplaceFirstCallback() {
         val received = mutableListOf<String>()
         activity.requestVoice { received += "first:$it" }
