@@ -1265,6 +1265,10 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     }
 
     withContext(Dispatchers.Main){
+     // Clear the process-owned call only when it is still this turn's call.
+     // Android's dataSync timeout may already have cleared it in Application.
+     if(a.activeStreamingCall===conn)a.activeStreamingCall=null
+     conn=null
      if(finalCheckpoint.isFailure){
       requestError=requestError?: "The response could not be fully saved."
       // The request-error card is exposed as a polite live region.
