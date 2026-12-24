@@ -2323,21 +2323,21 @@ private fun turnList(arr:JSONArray):List<Turn> =(0 until arr.length()).map{idx->
 private fun loadCurrentTurns(prefs:android.content.SharedPreferences):List<Turn> = runCatching { turnList(JSONArray(prefs.getString("current_chat","[]"))) }.getOrDefault(emptyList())
 private fun estimateTokens(text:String)=((text.length+3)/4).coerceAtLeast(1)
 private fun spokenReply(turn:Turn,includeStats:Boolean,stripThink:Boolean=true):String{val body=if(stripThink)stripThinkBlocks(turn.answer) else turn.answer;return body+if(includeStats)". ${turn.tokenCount} estimated tokens, ${"%.1f".format(turn.speedTps)} tokens per second." else ""}
-private val chatClient=OkHttpClient.Builder()
- .connectTimeout(30,TimeUnit.SECONDS)
- // Per-read idle timeout, not a total request deadline. Reasoning streams may
- // continue indefinitely while bytes arrive; a silent half-open socket may not.
- .readTimeout(10,TimeUnit.MINUTES)
- .callTimeout(0,TimeUnit.SECONDS)
- // A chat request is a user-authored POST. Never transparently replay it after
- // a socket failure; recovery is surfaced to the user with the partial reply.
- .retryOnConnectionFailure(false)
- // Inference endpoints are not redirecting web pages. Failing closed here
- // prevents an HTTPS endpoint from redirecting chat content or bearer keys
- // to an unencrypted HTTP destination.
- .followRedirects(false)
- .followSslRedirects(false)
- .build()
+internal fun createLanternChatHttpClient():OkHttpClient =
+ OkHttpClient.Builder()
+  .connectTimeout(30,TimeUnit.SECONDS)
+  // A model may spend several minutes reasoning before its first token.
+  // The separate health watchdog distinguishes slow generation from outages.
+  .readTimeout(10,TimeUnit.MINUTES)
+  .callTimeout(0,TimeUnit.SECONDS)
+  // Chat requests are user-authored POSTs. Never transparently replay them
+  // after a socket failure; save the partial reply and let the user decide.
+  .retryOnConnectionFailure(false)
+  .followRedirects(false)
+  .followSslRedirects(false)
+  .build()
+
+private val chatClient=createLanternChatHttpClient()
 private fun isDefaultNetworkAvailable(context:Context):Boolean{
  val cm=context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
  return cm.activeNetwork!=null
