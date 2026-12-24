@@ -25,6 +25,7 @@ import androidx.core.content.ContextCompat
  * the documented screen-off behavior; on newer releases, don't acquire a
  * Wi-Fi lock that cannot provide the requested protection.
  */
+@Suppress("DEPRECATION")
 internal fun wifiLockModeForSdk(sdkInt: Int): Int? =
     if (sdkInt < 34) WifiManager.WIFI_MODE_FULL_HIGH_PERF else null
 
@@ -185,6 +186,7 @@ class LanternForegroundService : Service() {
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun acquireLocks(generating: Boolean, speaking: Boolean) {
         runCatching {
             if (generating || speaking) {
@@ -211,11 +213,8 @@ class LanternForegroundService : Service() {
                 if (mode != null) {
                     if (wifiLock == null) {
                         val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-                        @Suppress("DEPRECATION")
-                        run {
-                            wifiLock = wm.createWifiLock(mode, "Lantern::ActiveWifiLock").apply {
-                                setReferenceCounted(false)
-                            }
+                        wifiLock = wm.createWifiLock(mode, "Lantern::ActiveWifiLock").apply {
+                            setReferenceCounted(false)
                         }
                     }
                     if (wifiLock?.isHeld != true) {
