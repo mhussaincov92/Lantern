@@ -199,7 +199,9 @@ class LanternForegroundService : Service() {
                     }
                 }
                 if (wifiLock?.isHeld != true) {
-                    wifiLock?.acquire(MAX_LOCK_DURATION_MS)
+                    // WifiLock has no timed acquire overload. The service's
+                    // bounded Handler lease below provides the time limit.
+                    wifiLock?.acquire()
                 }
             } else if (wifiLock?.isHeld == true) {
                 wifiLock?.release()
