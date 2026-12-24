@@ -113,6 +113,22 @@ class LocalVoiceInteractionSessionTest {
     }
 
     @Test
+    fun showingTheSessionAgainAllowsOneNewChatLaunch() {
+        findButton("Open Lantern chat").performClick()
+        assertEquals(1, shadow.voiceActivityIntents.size)
+        assertFalse(shadow.isWindowShowing)
+
+        session.show(Bundle(), 0)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(shadow.isWindowShowing)
+
+        findButton("Open Lantern chat").performClick()
+
+        assertEquals(2, shadow.voiceActivityIntents.size)
+        assertFalse(shadow.isWindowShowing)
+    }
+
+    @Test
     fun dismissHidesSessionWithoutLaunchingChatOrIssuingToken() {
         findButton("Dismiss Lantern assistant").performClick()
 

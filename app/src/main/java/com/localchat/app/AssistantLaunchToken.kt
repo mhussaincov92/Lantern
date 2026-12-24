@@ -1,5 +1,6 @@
 package com.localchat.app
 
+import android.os.SystemClock
 import java.util.UUID
 
 /**
@@ -19,7 +20,7 @@ internal object AssistantLaunchToken {
     private var issuedAtMs: Long = 0L
 
     @Synchronized
-    fun issue(nowMs: Long = System.currentTimeMillis()): String {
+    fun issue(nowMs: Long = SystemClock.elapsedRealtime()): String {
         val token = UUID.randomUUID().toString()
         pendingToken = token
         issuedAtMs = nowMs
@@ -27,13 +28,21 @@ internal object AssistantLaunchToken {
     }
 
     @Synchronized
-    fun consume(candidate: String?, nowMs: Long = System.currentTimeMillis()): Boolean {
+    fun consume(candidate: String?, nowMs: Long = SystemClock.elapsedRealtime()): Boolean {
         val expected = pendingToken ?: return false
         if (candidate.isNullOrBlank() || candidate != expected) return false
         val age = nowMs - issuedAtMs
         pendingToken = null
         issuedAtMs = 0L
         return age in 0..MAX_AGE_MS
+    }
+
+    @Synchronized
+    fun revoke(candidate: String?) {
+        if (candidate != null && candidate == pendingToken) {
+            pendingToken = null
+            issuedAtMs = 0L
+        }
     }
 
     @Synchronized

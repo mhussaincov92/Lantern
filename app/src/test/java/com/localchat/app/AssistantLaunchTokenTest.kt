@@ -58,6 +58,27 @@ class AssistantLaunchTokenTest {
     }
 
     @Test
+    fun revokingPendingTokenInvalidatesIt() {
+        AssistantLaunchToken.clearForTest()
+        val token = AssistantLaunchToken.issue(nowMs = 1_000L)
+
+        AssistantLaunchToken.revoke(token)
+
+        assertFalse(AssistantLaunchToken.consume(token, nowMs = 1_100L))
+    }
+
+    @Test
+    fun revokingAnOldTokenDoesNotRevokeTheReplacementCapability() {
+        AssistantLaunchToken.clearForTest()
+        val first = AssistantLaunchToken.issue(nowMs = 1_000L)
+        val second = AssistantLaunchToken.issue(nowMs = 1_100L)
+
+        AssistantLaunchToken.revoke(first)
+
+        assertTrue(AssistantLaunchToken.consume(second, nowMs = 1_200L))
+    }
+
+    @Test
     fun blankCandidatesAreRejected() {
         AssistantLaunchToken.clearForTest()
         AssistantLaunchToken.issue(nowMs = 1_000L)

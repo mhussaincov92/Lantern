@@ -77,15 +77,17 @@ class LocalSession(context: Context) : VoiceInteractionSession(context) {
                 // window is fully hidden. Only one chat launch may be in flight.
                 if (chatLaunchInProgress) return@setOnClickListener
                 chatLaunchInProgress = true
+                val token = AssistantLaunchToken.issue()
                 val launch = Intent(context, MainActivity::class.java)
                     .setAction(Intent.ACTION_ASSIST)
-                    .putExtra(AssistantLaunchToken.EXTRA, AssistantLaunchToken.issue())
+                    .putExtra(AssistantLaunchToken.EXTRA, token)
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 runCatching {
                     startVoiceActivity(launch)
                     hide()
                 }.onFailure { error ->
                     chatLaunchInProgress = false
+                    AssistantLaunchToken.revoke(token)
                     val message = "Lantern could not open chat: ${error.message ?: "unknown error"}"
                     statusText?.text = message
                     statusText?.announceForAccessibility(message)
