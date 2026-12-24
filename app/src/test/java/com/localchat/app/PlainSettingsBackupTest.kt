@@ -38,7 +38,7 @@ class PlainSettingsBackupTest {
         assertFalse(output.toString().contains("other-secret"))
         assertFalse(output.has("unrelated_secret"))
 
-        val saved = output.getJSONArray("saved_servers")
+        val saved = JSONArray(output.getString("saved_servers"))
         assertFalse(saved.getJSONObject(0).has("key"))
         assertFalse(saved.getJSONObject(1).has("api_key"))
         assertEquals("LanternKB", saved.getJSONObject(0).getString("name"))
@@ -46,18 +46,18 @@ class PlainSettingsBackupTest {
 
     @Test
     fun importingLegacyPlaintextBackupIgnoresItsSecretsAndRetainsMatchingLocalKey() {
-        val oldBackup = JSONObject().put("key", "old-active-secret").put(
-            "saved_servers",
-            JSONArray()
-                .put(JSONObject()
-                    .put("name", "LanternKB")
-                    .put("base", "http://192.168.1.20:8080/")
-                    .put("key", "old-proxy-secret"))
-                .put(JSONObject()
-                    .put("name", "New server")
-                    .put("base", "https://example.test")
-                    .put("authorization", "old-bearer"))
-        )
+        val oldSavedServers = JSONArray()
+            .put(JSONObject()
+                .put("name", "LanternKB")
+                .put("base", "http://192.168.1.20:8080/")
+                .put("key", "old-proxy-secret"))
+            .put(JSONObject()
+                .put("name", "New server")
+                .put("base", "https://example.test")
+                .put("authorization", "old-bearer"))
+        val oldBackup = JSONObject()
+            .put("key", "old-active-secret")
+            .put("saved_servers", oldSavedServers.toString())
         val existing = JSONArray()
             .put(JSONObject()
                 .put("name", "My LanternKB")
@@ -67,7 +67,7 @@ class PlainSettingsBackupTest {
 
         val safe = PlainSettingsBackup.sanitizeForImport(oldBackup, existing)
         assertFalse(safe.has("key"))
-        val servers = safe.getJSONArray("saved_servers")
+        val servers = JSONArray(safe.getString("saved_servers"))
         assertEquals("current-local-secret", servers.getJSONObject(0).getString("key"))
         assertFalse(servers.getJSONObject(1).has("key"))
         assertFalse(safe.toString().contains("old-active-secret"))
