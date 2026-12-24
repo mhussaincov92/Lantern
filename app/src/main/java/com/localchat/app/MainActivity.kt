@@ -2471,32 +2471,20 @@ private suspend fun probe(base:String,key:String="",checkLmStudio:Boolean=true,q
  Log.i("LanternNetwork","probe success type=$openAiType endpoint=/v1/models models=${openAi.first.size}")
  Server(openAiName,norm,openAi.first,"openai",openAi.second,openAiType)
 }
-private fun throwIfProviderAuthenticationRejected(
+private fun throwIfProviderFailure(
  connection: HttpURLConnection,
+ key: String,
  quickProbe: Boolean
 ) {
  if(quickProbe)return
  val code=connection.responseCode
- if(code!=401&&code!=403)return
+ val shouldSurface=code==401||code==403||
+  code==408||code==425||code==429||code in 500..599
+ if(!shouldSurface)return
  val body=runCatching {
-  val stream=connection.errorStream?:return@runCatching ""
-  stream.use { input ->
-   val reader=java.io.InputStreamReader(input,Charsets.UTF_8)
-   val output=StringBuilder()
-   val buffer=CharArray(1024)
-   while(output.length<8192){
-    val count=reader.read(buffer,0,minOf(buffer.size,8192-output.length))
-    if(count<0)break
-    output.append(buffer,0,count)
-   }
-   output.toString()
-  }
+  connection.errorStream?.let{readBoundedUtf8(it,8*1024)}.orEmpty()
  }.getOrNull().orEmpty()
- val detail=serverMessage(body)
-  .replace('\n',' ')
-  .replace('\r',' ')
-  .take(512)
- throw ProviderAuthenticationException(code,detail)
+ throw providerHttpFailure(code,body,key)
 }
 
 private fun readKoboldCppVersion(base:String,key:String="",quickProbe:Boolean=false):String?{
@@ -2506,13 +2494,13 @@ private fun readKoboldCppVersion(base:String,key:String="",quickProbe:Boolean=fa
   c.connectTimeout=if(quickProbe)1000 else 2500;c.readTimeout=if(quickProbe)1500 else 4000
   if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
   val code=c.responseCode
-  throwIfProviderAuthenticationRejected(c,quickProbe)
+  throwIfProviderFailure(c,key,quickProbe)
   if(code !in 200..299)return null
   val payload=JSONObject(c.inputStream.bufferedReader().use{it.readText()})
   if(payload.optString("result")!="KoboldCpp")return null
   payload.optString("version").takeIf{it.isNotBlank()}
  }catch(e:Exception){
-  if(e is ProviderAuthenticationException&&!quickProbe)throw e
+  if(e is ProviderHttpException&&!quickProbe)throw e
   Log.d("LanternNetwork","KoboldCpp fingerprint unavailable: ${e.message}")
   null
  }finally{runCatching{c?.disconnect()}}
@@ -2526,7 +2514,7 @@ private fun readLmStudioModels(base:String,key:String="",quickProbe:Boolean=fals
    c.connectTimeout=if(quickProbe)1000 else 2500;c.readTimeout=if(quickProbe)1500 else 4000
    if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
    val code=c.responseCode
-   throwIfProviderAuthenticationRejected(c,quickProbe)
+   throwIfProviderFailure(c,key,quickProbe)
    if(code !in 200..299){
     Log.d("LanternNetwork","LM Studio model discovery endpoint=$path HTTP $code")
     return@forEach
@@ -2545,7 +2533,7 @@ private fun readLmStudioModels(base:String,key:String="",quickProbe:Boolean=fals
     )
    }
   }catch(e:Exception){
-   if(e is ProviderAuthenticationException&&!quickProbe)throw e
+   if(e is ProviderHttpException&&!quickProbe)throw e
    Log.d("LanternNetwork","LM Studio model discovery failed endpoint=$path: ${e.message}")
   }finally{
    runCatching{c?.disconnect()}
@@ -2561,11 +2549,11 @@ private fun readLanternKbHealth(base:String,key:String,quickProbe:Boolean=false)
   c.readTimeout=if(quickProbe)1500 else 4000
   if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
   val code=c.responseCode
-  throwIfProviderAuthenticationRejected(c,quickProbe)
+  throwIfProviderFailure(c,key,quickProbe)
   if(code !in 200..299)return null
   ServerMetadataParser.parseLanternKbHealth(JSONObject(c.inputStream.bufferedReader().use{it.readText()}))
  }catch(e:Exception){
-  if(e is ProviderAuthenticationException&&!quickProbe)throw e
+  if(e is ProviderHttpException&&!quickProbe)throw e
   Log.d("LanternNetwork","LanternKB fingerprint unavailable: ${e.message}")
   null
  }finally{runCatching{c?.disconnect()}}
@@ -2577,14 +2565,14 @@ private fun readModelEndpoint(base:String,path:String,arrayKey:String,key:String
   c.connectTimeout=if(quickProbe)1000 else 2500;c.readTimeout=if(quickProbe)1500 else 4000
   if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
   val code=c.responseCode
-  throwIfProviderAuthenticationRejected(c,quickProbe)
+  throwIfProviderFailure(c,key,quickProbe)
   if(code !in 200..299)return null
   val json=JSONObject(c.inputStream.bufferedReader().use{it.readText()})
   val catalogue=ServerMetadataParser.parseOpenAiModelCatalog(json,arrayKey)?:return null
   val models=catalogue.models.map{item->ModelOption(item.id,item.loaded,capabilitySummary=item.capabilitySummary)}
   models to catalogue.hasAvailabilityMetadata
  }catch(error:Exception){
-  if(error is ProviderAuthenticationException&&!quickProbe)throw error
+  if(error is ProviderHttpException&&!quickProbe)throw error
   null
  }finally{runCatching{c?.disconnect()}}
 }
@@ -2789,7 +2777,7 @@ private suspend fun loadLmStudioModel(base:String,key:String,model:String,contex
   connection.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))}
   val code=connection.responseCode
   val response=(if(code in 200..299)connection.inputStream else connection.errorStream)?.bufferedReader()?.use{it.readText()}.orEmpty()
-  if(code !in 200..299)throw IllegalStateException("HTTP $code: ${serverMessage(response)}")
+  if(code !in 200..299)throw providerHttpFailure(code,response,key)
   val json=JSONObject(response)
   if(json.optString("status")!="loaded")throw IllegalStateException("LM Studio did not confirm that the model loaded.")
   val seconds=json.optDouble("load_time_seconds",-1.0)
