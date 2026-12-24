@@ -39,22 +39,17 @@ internal object ServerUrlValidator {
             host.endsWith(".local") || host.endsWith(".home.arpa")
         ) return true
 
-        // Single-label names are commonly supplied by local DNS or mDNS
-        // search domains. Do not treat legacy numeric IPv4 encodings as local
-        // hostnames: 2130706433 and 0x7f000001 can represent public/loopback
-        // addresses without containing dots.
-        if (!host.contains('.') && !host.contains(':')) {
-            val decimalAddress = host.all(Char::isDigit)
-            val hexAddress = host.startsWith("0x") &&
-                host.length > 2 && host.drop(2).all { it in '0'..'9' || it in 'a'..'f' }
-            return host.isNotBlank() && !decimalAddress && !hexAddress
-        }
+        // Never treat a bare single-label hostname as private. Resolver search
+        // domains can send it to a public host. Use .local/.home.arpa or a
+        // private IP literal instead. Also reject legacy numeric aliases.
+        if (!host.contains('.') && !host.contains(':')) return false
 
         val labels = host.split('.')
         // Parse only an exact IPv4 literal. Do not discard non-numeric DNS
         // labels: 192.168.1.5.attacker.example is a public hostname, not LAN.
         if (labels.size == 4 && labels.all { label ->
-                label.isNotEmpty() && label.all(Char::isDigit) &&
+                label.isNotEmpty() && (label == "0" || !label.startsWith('0')) &&
+                    label.all(Char::isDigit) &&
                     label.toIntOrNull()?.let { it in 0..255 } == true
             }
         ) {
