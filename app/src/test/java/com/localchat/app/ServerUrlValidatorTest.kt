@@ -86,14 +86,23 @@ class ServerUrlValidatorTest {
         ServerUrlValidator.requireSafeConnectionTransport("http://192.168.1.20:11434")
     }
 
-    @Test fun allowsSingleLabelLocalHostnames() {
-        assertTrue(ServerUrlValidator.isPrivateOrLocalHost("acer"))
-        assertTrue(ServerUrlValidator.isSafeConnectionTransport("http://acer:8080"))
+    @Test fun requiresExplicitLocalSuffixForHostnames() {
+        assertTrue(ServerUrlValidator.isPrivateOrLocalHost("acer.local"))
+        assertTrue(ServerUrlValidator.isSafeConnectionTransport("http://acer.local:8080"))
+        assertTrue(!ServerUrlValidator.isPrivateOrLocalHost("acer"))
+        assertTrue(!ServerUrlValidator.isSafeConnectionTransport("http://acer:8080"))
     }
 
     @Test fun rejectsLegacyNumericIpv4AddressAliases() {
         listOf("2130706433", "0x7f000001", "134744072").forEach { host ->
             assertTrue("$host is not a local DNS hostname", !ServerUrlValidator.isPrivateOrLocalHost(host))
+            assertTrue("$host must not be allowed over HTTP", !ServerUrlValidator.isSafeConnectionTransport("http://$host"))
+        }
+    }
+
+    @Test fun rejectsOctalLookingIpv4Literals() {
+        listOf("010.0.0.1", "001.2.3.4", "192.168.001.5").forEach { host ->
+            assertTrue("$host is not canonical IPv4", !ServerUrlValidator.isPrivateOrLocalHost(host))
             assertTrue("$host must not be allowed over HTTP", !ServerUrlValidator.isSafeConnectionTransport("http://$host"))
         }
     }
