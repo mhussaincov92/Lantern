@@ -57,8 +57,26 @@ class ServerUrlValidatorTest {
         assertTrue(failure is IllegalArgumentException)
     }
 
-    @Test fun blankKeysDoNotTriggerTransportRestrictions() {
+    @Test fun blankKeysDoNotTriggerBearerSpecificRestriction() {
         ServerUrlValidator.requireSafeBearerTransport("http://inference.example:8080", "")
+    }
+
+    @Test fun blocksAllPublicHttpConnectionsEvenWithoutBearerAuthentication() {
+        assertTrue(!ServerUrlValidator.isSafeConnectionTransport("http://inference.example:8080"))
+        val failure = runCatching {
+            ServerUrlValidator.requireSafeConnectionTransport("http://inference.example:8080")
+        }.exceptionOrNull()
+        assertTrue(failure is IllegalArgumentException)
+    }
+
+    @Test fun allowsPrivateLanHttpConnectionsWithoutKeys() {
+        assertTrue(ServerUrlValidator.isSafeConnectionTransport("http://192.168.1.20:11434"))
+        ServerUrlValidator.requireSafeConnectionTransport("http://192.168.1.20:11434")
+    }
+
+    @Test fun allowsSingleLabelLocalHostnames() {
+        assertTrue(ServerUrlValidator.isPrivateOrLocalHost("acer"))
+        assertTrue(ServerUrlValidator.isSafeConnectionTransport("http://acer:8080"))
     }
 
     @Test fun acceptsHostnameWithoutExplicitPort() {
