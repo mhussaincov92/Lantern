@@ -2120,7 +2120,7 @@ private fun readModelEndpoint(base:String,path:String,arrayKey:String,key:String
 }
 private fun fetchLoadedModelIds(base:String,key:String):Pair<Boolean,Set<String>>{
  val endpoint=base.trimEnd('/')+"/openai/loadedmodels"
- val c=URL(endpoint).openConnection() as HttpURLConnection;c?.instanceFollowRedirects=false;c.instanceFollowRedirects=false
+ val c=URL(endpoint).openConnection() as HttpURLConnection;c.instanceFollowRedirects=false
  return try{
   c.connectTimeout=2000;c.readTimeout=2000
   if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
