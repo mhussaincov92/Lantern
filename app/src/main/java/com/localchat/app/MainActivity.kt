@@ -1845,8 +1845,10 @@ private fun isWifiCurrentlyConnected(context:Context):Boolean{
 }
 private suspend fun checkServerLiveness(base:String,key:String,apiProtocol:String,serverType:String=""):Boolean=withContext(Dispatchers.IO){
  if(base.isBlank()||apiProtocol.isBlank())return@withContext false
+ // LM Studio v0-only installations remain valid connections; use the same
+ // v1-then-v0 model-list fallback as initial discovery.
+ if(serverType=="lm_studio")return@withContext readLmStudioModels(base,key,quickProbe=true)!=null
  val path=when{
-  serverType=="lm_studio"->"/api/v1/models"
   serverType=="koboldcpp"->"/api/extra/version"
   serverType=="lantern_kb"||serverType=="llama_cpp"->"/health"
   apiProtocol=="ollama"->"/api/tags"
@@ -2062,7 +2064,7 @@ private suspend fun fetchModels(base:String,key:String,knownProtocol:String="",k
  if(serverType=="lm_studio"){
   val lmModels=discovered?.takeIf{it.serverType=="lm_studio"}?.models
    ?:readLmStudioModels(base,key)
-   ?:throw IllegalStateException("LM Studio was identified, but its native /api/v1/models endpoint could not be read.")
+   ?:throw IllegalStateException("LM Studio was identified, but neither its native /api/v1/models nor /api/v0/models endpoint could be read.")
   Log.i("LanternNetwork","models loaded type=lm_studio count=${lmModels.size} ready=${lmModels.count{it.isDownloaded}}")
   return@withContext FetchedModels(lmModels,"openai",serverType="lm_studio")
  }
