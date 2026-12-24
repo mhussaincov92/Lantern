@@ -84,7 +84,7 @@ class VoiceInteractionManifestTest {
         )
         assertTrue(recognitionService.exported)
         assertEquals(
-            Manifest.permission.BIND_SPEECH_RECOGNITION,
+            "android.permission.BIND_SPEECH_RECOGNITION",
             recognitionService.permission
         )
 

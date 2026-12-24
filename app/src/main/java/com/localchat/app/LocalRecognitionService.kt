@@ -22,6 +22,10 @@ private const val VOICE_RECOGNITION_SERVICE_SETTING = "voice_recognition_service
  * bind back to itself if Android has selected this bridge as the voice
  * interaction recognizer.
  */
+private const val BIND_SPEECH_RECOGNITION_PERMISSION =
+    "android.permission.BIND_SPEECH_RECOGNITION"
+private const val VOICE_RECOGNITION_SERVICE_SETTING = "voice_recognition_service"
+
 class LocalRecognitionService : RecognitionService() {
     private val activeRecognizers = LinkedHashMap<Callback, SpeechRecognizer>()
 
