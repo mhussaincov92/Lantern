@@ -1,0 +1,174 @@
+package com.localchat.app
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.os.Looper
+import java.util.concurrent.TimeUnit
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class MainActivityVoiceRecognitionLifecycleTest {
+    private lateinit var controller: ActivityController<MainActivity>
+    private lateinit var activity: MainActivity
+    private var destroyed = false
+
+    @Before
+    fun setUp() {
+        controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        activity = controller.get()
+        shadowOf(activity).grantPermissions(Manifest.permission.RECORD_AUDIO)
+    }
+
+    @After
+    fun tearDown() {
+        if (!destroyed) controller.destroy()
+    }
+
+    @Test
+    fun launchesFreeFormRecognitionAndDeliversFirstUsableTranscriptOnce() {
+        val transcripts = mutableListOf<String>()
+        activity.requestVoice { transcripts += it }
+
+        val launch = launchRecognizer()
+        assertEquals(RecognizerIntent.ACTION_RECOGNIZE_SPEECH, launch.intent.action)
+        assertEquals(
+            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+            launch.intent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL)
+        )
+
+        val result = Intent().putStringArrayListExtra(
+            RecognizerIntent.EXTRA_RESULTS,
+            arrayListOf("   ", "  turn on the lights  ", "another alternative")
+        )
+        shadowOf(activity).receiveResult(launch.intent, Activity.RESULT_OK, result)
+
+        assertEquals(listOf("turn on the lights"), transcripts)
+        assertFalse(isVoiceRecognitionActive())
+    }
+
+    @Test
+    fun cancelledRecognitionClearsThePendingRequestAndAllowsASecondRequest() {
+        var callbackCount = 0
+        activity.requestVoice { callbackCount++ }
+        val firstLaunch = launchRecognizer()
+
+        shadowOf(activity).receiveResult(
+            firstLaunch.intent,
+            Activity.RESULT_CANCELED,
+            null
+        )
+
+        assertEquals(0, callbackCount)
+        assertFalse(isVoiceRecognitionActive())
+
+        activity.requestVoice { callbackCount++ }
+        val secondLaunch = launchRecognizer()
+        assertEquals(RecognizerIntent.ACTION_RECOGNIZE_SPEECH, secondLaunch.intent.action)
+
+        shadowOf(activity).receiveResult(
+            secondLaunch.intent,
+            Activity.RESULT_OK,
+            Intent().putStringArrayListExtra(
+                RecognizerIntent.EXTRA_RESULTS,
+                arrayListOf("second request transcript")
+            )
+        )
+
+        assertEquals(1, callbackCount)
+        assertFalse(isVoiceRecognitionActive())
+    }
+
+    @Test
+    fun emptyRecognitionResultDoesNotInvokeCallbackAndAllowsRetry() {
+        var callbackCount = 0
+        activity.requestVoice { callbackCount++ }
+        val firstLaunch = launchRecognizer()
+
+        shadowOf(activity).receiveResult(
+            firstLaunch.intent,
+            Activity.RESULT_OK,
+            Intent().putStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS, arrayListOf("", "  "))
+        )
+
+        assertEquals(0, callbackCount)
+        assertFalse(isVoiceRecognitionActive())
+
+        activity.requestVoice { callbackCount++ }
+        val retry = launchRecognizer()
+        shadowOf(activity).receiveResult(
+            retry.intent,
+            Activity.RESULT_OK,
+            Intent().putStringArrayListExtra(
+                RecognizerIntent.EXTRA_RESULTS,
+                arrayListOf("usable retry")
+            )
+        )
+
+        assertEquals(1, callbackCount)
+        assertFalse(isVoiceRecognitionActive())
+    }
+
+    @Test
+    fun secondRequestWhileRecognizerIsOpenDoesNotReplaceFirstCallback() {
+        val received = mutableListOf<String>()
+        activity.requestVoice { received += "first:$it" }
+        val firstLaunch = launchRecognizer()
+
+        activity.requestVoice { received += "second:$it" }
+
+        shadowOf(activity).receiveResult(
+            firstLaunch.intent,
+            Activity.RESULT_OK,
+            Intent().putStringArrayListExtra(
+                RecognizerIntent.EXTRA_RESULTS,
+                arrayListOf("original request")
+            )
+        )
+
+        assertEquals(listOf("first:original request"), received)
+        assertFalse(isVoiceRecognitionActive())
+        assertNull(shadowOf(activity).nextStartedActivityForResult)
+    }
+
+    @Test
+    fun destroyingActivityBeforeDelayedLaunchPreventsRecognizerFromOpening() {
+        activity.requestVoice { }
+        assertNull(shadowOf(activity).nextStartedActivityForResult)
+
+        controller.destroy()
+        destroyed = true
+        shadowOf(Looper.getMainLooper()).idleFor(1, TimeUnit.SECONDS)
+
+        assertNull(shadowOf(activity).nextStartedActivityForResult)
+        assertFalse(isVoiceRecognitionActive())
+    }
+
+    private fun launchRecognizer(): org.robolectric.shadows.ShadowActivity.IntentForResult {
+        shadowOf(Looper.getMainLooper()).idleFor(500, TimeUnit.MILLISECONDS)
+        return requireNotNull(shadowOf(activity).nextStartedActivityForResult) {
+            "The recognizer Activity should have been launched after the delay"
+        }
+    }
+
+    private fun isVoiceRecognitionActive(): Boolean {
+        val field = MainActivity::class.java.getDeclaredField("voiceRecognitionActive")
+        field.isAccessible = true
+        return field.getBoolean(activity)
+    }
+}
