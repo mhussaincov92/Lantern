@@ -31,7 +31,7 @@ private object DefaultAttachmentFileOperations : AttachmentFileOperations {
                 if (count < 0) break
                 if (count == 0) continue
                 check(count.toLong() <= AttachmentFileWriter.MAX_ATTACHMENT_BYTES - byteSize) {
-                    "Attachment exceeds the supported ${MAX_ATTACHMENT_BYTES}-byte limit"
+                    "Attachment exceeds the supported ${AttachmentFileWriter.MAX_ATTACHMENT_BYTES}-byte limit"
                 }
                 output.write(buffer, 0, count)
                 digest.update(buffer, 0, count)
