@@ -414,6 +414,10 @@ class MainActivity:ComponentActivity(){
    announce("Voice recognition is already open. Finish or cancel it before starting another voice request.")
    return
   }
+  if(pendingVoice!=null){
+   announce("A voice input request is already waiting for microphone permission or is being prepared. Finish or cancel it before starting another request.")
+   return
+  }
   stopSpeak()
   voiceLaunchJob?.cancel()
   voiceLaunchJob=null

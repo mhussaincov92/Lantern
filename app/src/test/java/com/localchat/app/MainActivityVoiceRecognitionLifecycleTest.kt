@@ -196,6 +196,38 @@ class MainActivityVoiceRecognitionLifecycleTest {
     }
 
     @Test
+    fun secondRequestWhileMicrophonePermissionIsPendingDoesNotReplaceFirstCallback() {
+        shadowOf(activity).denyPermissions(Manifest.permission.RECORD_AUDIO)
+        val transcripts = mutableListOf<String>()
+        activity.requestVoice { transcripts += "first:$it" }
+
+        val permissionRequest = requireNotNull(shadowOf(activity).lastRequestedPermission)
+        val permissionPrompt = requireNotNull(shadowOf(activity).nextStartedActivityForResult)
+        assertTrue(permissionPrompt.intent.action != RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+
+        activity.requestVoice { transcripts += "second:$it" }
+        assertNull(shadowOf(activity).nextStartedActivityForResult)
+
+        activity.onRequestPermissionsResult(
+            permissionRequest.requestCode,
+            arrayOf(Manifest.permission.RECORD_AUDIO),
+            intArrayOf(PackageManager.PERMISSION_GRANTED)
+        )
+
+        val recognizer = launchRecognizer()
+        shadowOf(activity).receiveResult(
+            recognizer.intent,
+            Activity.RESULT_OK,
+            Intent().putStringArrayListExtra(
+                RecognizerIntent.EXTRA_RESULTS,
+                arrayListOf("permission pending transcript")
+            )
+        )
+
+        assertEquals(listOf("first:permission pending transcript"), transcripts)
+    }
+
+    @Test
     fun secondRequestDuringDelayedLaunchDoesNotReplaceFirstPendingCallback() {
         val transcripts = mutableListOf<String>()
         activity.requestVoice { transcripts += "first:$it" }
