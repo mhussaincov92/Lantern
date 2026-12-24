@@ -1,5 +1,13 @@
 package com.localchat.app
 
+/** Outcome of one probe-and-model-catalog reconnect attempt. */
+internal enum class ReconnectAttemptOutcome {
+    CONNECTED,
+    RETRY,
+    WAIT_FOR_USER,
+    STALE_SELECTION
+}
+
 /** Backoff and discovery guardrails for automatic endpoint recovery. */
 internal object ReconnectPolicy {
     private val delaysMs = longArrayOf(
@@ -10,6 +18,15 @@ internal object ReconnectPolicy {
         60_000L,
         120_000L
     )
+
+    fun outcomeForFailure(error: Throwable): ReconnectAttemptOutcome =
+        if (error is ProviderAuthenticationException ||
+            (error is ProviderHttpException && !error.isRetryable)
+        ) {
+            ReconnectAttemptOutcome.WAIT_FOR_USER
+        } else {
+            ReconnectAttemptOutcome.RETRY
+        }
 
     fun delayAfterFailureMs(failureCount: Int): Long {
         if (failureCount <= 0) return 0L
