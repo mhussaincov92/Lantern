@@ -215,6 +215,12 @@ The build/test result must be checked on the current branch head before treating
 
 ---
 
+### mDNS discovery reliability
+
+The Android client now acquires a short-lived `WifiManager.MulticastLock` while performing DNS-SD discovery on Android 12 and earlier, and on Android 13 devices before T extension 7. It releases the lock on normal timeout/completion and coroutine cancellation. Android 13 T extension 7+ and later releases use the platform-managed behavior.
+
+A pure policy test covers the API/extension boundary. This does not prove discovery works on every router, VLAN or Wi-Fi chipset; physical-device discovery still needs verification. The lock is deliberately scoped only to the short discovery interval and is never retained during chat or inference.
+
 ## 7. Remaining risks and next work
 
 1. A real assistant session needs a durable controller and dedicated UI state rather than the current Activity hand-off.
