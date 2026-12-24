@@ -27,10 +27,13 @@ class LocalVoiceInteractionSessionService : VoiceInteractionSessionService() {
 class LocalSession(context: Context) : VoiceInteractionSession(context) {
     private var statusText: TextView? = null
 
+    private fun dp(value: Int): Int =
+        (value * context.resources.displayMetrics.density + 0.5f).toInt()
+
     override fun onCreateContentView(): View {
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(32, 28, 32, 24)
+            setPadding(dp(24), dp(20), dp(24), dp(20))
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         }
 
@@ -52,7 +55,7 @@ class LocalSession(context: Context) : VoiceInteractionSession(context) {
             text = "Lantern is ready. Open the chat to speak or type a request."
             textSize = 16f
             contentDescription = text
-            setPadding(0, 20, 0, 20)
+            setPadding(0, dp(16), 0, dp(16))
         }
         root.addView(
             statusText,
@@ -65,7 +68,7 @@ class LocalSession(context: Context) : VoiceInteractionSession(context) {
         val openChat = Button(context).apply {
             text = "Open Lantern chat"
             contentDescription = "Open Lantern chat"
-            minHeight = 56
+            minHeight = dp(56)
             setOnClickListener {
                 val launch = Intent(context, MainActivity::class.java)
                     .setAction(Intent.ACTION_ASSIST)
