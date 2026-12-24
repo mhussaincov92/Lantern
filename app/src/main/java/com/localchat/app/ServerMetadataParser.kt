@@ -15,7 +15,9 @@ internal data class LanternKbHealth(
     val cacheReady: Boolean,
     val cacheGeneration: Long?,
     val cacheModel: String?,
-    val configuredEmbeddingModel: String?
+    val configuredEmbeddingModel: String?,
+    val embeddingProvider: String?,
+    val embeddingStorageIdentity: String?
 )
 
 /**
@@ -126,6 +128,10 @@ internal object ServerMetadataParser {
             cacheGeneration = generation,
             cacheModel = payload.optString("cache_model").takeIf { it.isNotBlank() && it != "null" },
             configuredEmbeddingModel = payload.optString("configured_embed_model")
+                .takeIf { it.isNotBlank() && it != "null" },
+            embeddingProvider = payload.optString("embedding_provider")
+                .takeIf { it.isNotBlank() && it != "null" },
+            embeddingStorageIdentity = payload.optString("embedding_storage_identity")
                 .takeIf { it.isNotBlank() && it != "null" }
         )
     }
