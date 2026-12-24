@@ -2,6 +2,8 @@ package com.localchat.app
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.view.accessibility.AccessibilityEvent
 import android.service.voice.VoiceInteractionService
 import android.service.voice.VoiceInteractionSession
 import android.service.voice.VoiceInteractionSessionService
@@ -25,6 +27,8 @@ class LocalVoiceInteractionSessionService : VoiceInteractionSessionService() {
  * action. The Activity then owns voice recognition and chat lifecycle.
  */
 class LocalSession(context: Context) : VoiceInteractionSession(context) {
+    private var rootView: LinearLayout? = null
+    private var headingView: TextView? = null
     private var statusText: TextView? = null
 
     private fun dp(value: Int): Int =
@@ -35,14 +39,17 @@ class LocalSession(context: Context) : VoiceInteractionSession(context) {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(20), dp(24), dp(20))
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            if (Build.VERSION.SDK_INT >= 28) accessibilityPaneTitle = "Lantern assistant"
         }
+        rootView = root
 
         val heading = TextView(context).apply {
             text = "Lantern assistant"
             textSize = 22f
-            contentDescription = "Lantern assistant"
             isFocusable = true
+            if (Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
         }
+        headingView = heading
         root.addView(
             heading,
             LinearLayout.LayoutParams(
@@ -54,7 +61,7 @@ class LocalSession(context: Context) : VoiceInteractionSession(context) {
         statusText = TextView(context).apply {
             text = "Lantern is ready. Open the chat to speak or type a request."
             textSize = 16f
-            contentDescription = text
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
             setPadding(0, dp(16), 0, dp(16))
         }
         root.addView(
@@ -74,8 +81,14 @@ class LocalSession(context: Context) : VoiceInteractionSession(context) {
                     .setAction(Intent.ACTION_ASSIST)
                     .putExtra(AssistantLaunchToken.EXTRA, AssistantLaunchToken.issue())
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                startVoiceActivity(launch)
-                hide()
+                runCatching {
+                    startVoiceActivity(launch)
+                    hide()
+                }.onFailure { error ->
+                    val message = "Lantern could not open chat: ${error.message ?: "unknown error"}"
+                    statusText?.text = message
+                    statusText?.announceForAccessibility(message)
+                }
             }
         }
         root.addView(
@@ -104,8 +117,14 @@ class LocalSession(context: Context) : VoiceInteractionSession(context) {
 
     override fun onShow(args: android.os.Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
-        statusText?.text =
+        val message =
             "Lantern is ready. It will not read the current screen unless you explicitly share content."
-        statusText?.contentDescription = statusText?.text
+        statusText?.text = message
+        if (Build.VERSION.SDK_INT >= 28) rootView?.accessibilityPaneTitle = "Lantern assistant"
+        headingView?.requestFocus()
+        // Make the opening state available to TalkBack and other accessibility
+        // services even when the assistant overlay takes focus from the app.
+        rootView?.sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+        statusText?.announceForAccessibility(message)
     }
 }
