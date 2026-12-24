@@ -93,6 +93,15 @@ internal object PlainSettingsBackup {
         return output
     }
 
+    internal fun shouldClearActiveCredential(
+        existingBaseUrl: String?,
+        importedBaseUrl: String?
+    ): Boolean {
+        if (importedBaseUrl == null) return false
+        return ServerUrlValidator.normalize(existingBaseUrl.orEmpty()) !=
+            ServerUrlValidator.normalize(importedBaseUrl)
+    }
+
     internal fun redactSavedServers(serialized: String): String {
         val servers = JSONArray(serialized)
         val output = JSONArray()
