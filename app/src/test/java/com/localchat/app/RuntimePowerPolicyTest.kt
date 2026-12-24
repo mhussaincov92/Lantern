@@ -6,15 +6,27 @@ import org.junit.Test
 
 class RuntimePowerPolicyTest {
     @Test
-    fun networkProbesPauseOnlyDuringDeviceIdle() {
-        assertTrue(RuntimePowerPolicy.shouldProbeNetwork(deviceIdle = false))
-        assertFalse(RuntimePowerPolicy.shouldProbeNetwork(deviceIdle = true))
+    fun lowPowerStandbyBlocksOnlyWhenEnabledNonInteractiveAndNotExempt() {
+        assertFalse(RuntimePowerPolicy.isLowPowerStandbyBlocking(32, true, false))
+        assertFalse(RuntimePowerPolicy.isLowPowerStandbyBlocking(35, false, false))
+        assertFalse(RuntimePowerPolicy.isLowPowerStandbyBlocking(35, true, true))
+        assertFalse(RuntimePowerPolicy.isLowPowerStandbyBlocking(35, true, false, exempt = true))
+        assertTrue(RuntimePowerPolicy.isLowPowerStandbyBlocking(33, true, false))
+        assertTrue(RuntimePowerPolicy.isLowPowerStandbyBlocking(35, true, false))
     }
 
     @Test
-    fun generationLocksAreNotHeldDuringDoze() {
+    fun networkProbesPauseDuringDozeOrLowPowerStandby() {
+        assertTrue(RuntimePowerPolicy.shouldProbeNetwork(deviceIdle = false))
+        assertFalse(RuntimePowerPolicy.shouldProbeNetwork(deviceIdle = true))
+        assertFalse(RuntimePowerPolicy.shouldProbeNetwork(deviceIdle = false, lowPowerStandbyRestricted = true))
+    }
+
+    @Test
+    fun generationLocksAreNotHeldDuringDozeOrLowPowerStandby() {
         assertTrue(RuntimePowerPolicy.shouldHoldGenerationLocks(true, false))
         assertFalse(RuntimePowerPolicy.shouldHoldGenerationLocks(true, true))
+        assertFalse(RuntimePowerPolicy.shouldHoldGenerationLocks(true, false, lowPowerStandbyRestricted = true))
         assertFalse(RuntimePowerPolicy.shouldHoldGenerationLocks(false, false))
     }
 

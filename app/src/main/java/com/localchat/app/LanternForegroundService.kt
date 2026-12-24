@@ -41,12 +41,12 @@ class LanternForegroundService : Service() {
     private var idleReceiverRegistered = false
     private val idleReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            val idle = isDeviceIdle()
-            if (idle) {
-                Log.i(TAG, "Device entered Doze; releasing Lantern CPU and Wi-Fi locks")
+            val powerRestricted = isDeviceIdle() || isLowPowerStandbyRestrictingApp(this@LanternForegroundService)
+            if (powerRestricted) {
+                Log.i(TAG, "Android power restrictions active; releasing Lantern CPU and Wi-Fi locks")
                 releaseLocks()
             } else if (activeGenerating) {
-                Log.i(TAG, "Device left Doze; restoring generation locks")
+                Log.i(TAG, "Android power restrictions lifted; restoring generation locks")
                 acquireLocks(generating = true)
             }
         }
@@ -68,10 +68,17 @@ class LanternForegroundService : Service() {
         super.onCreate()
         ensureNotificationChannel()
         runCatching {
+            val powerStateFilter = IntentFilter(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED).apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    addAction(PowerManager.ACTION_LOW_POWER_STANDBY_ENABLED_CHANGED)
+                }
+            }
             ContextCompat.registerReceiver(
                 this,
                 idleReceiver,
-                IntentFilter(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED),
+                powerStateFilter,
                 ContextCompat.RECEIVER_NOT_EXPORTED
             )
             idleReceiverRegistered = true
@@ -207,7 +214,12 @@ class LanternForegroundService : Service() {
     @Suppress("DEPRECATION")
     private fun acquireLocks(generating: Boolean) {
         serviceHandler.removeCallbacks(lockLeaseRefresh)
-        if (!RuntimePowerPolicy.shouldHoldGenerationLocks(generating, isDeviceIdle())) {
+        if (!RuntimePowerPolicy.shouldHoldGenerationLocks(
+                generating,
+                isDeviceIdle(),
+                isLowPowerStandbyRestrictingApp(this)
+            )
+        ) {
             releaseLocks()
             return
         }
@@ -234,14 +246,14 @@ class LanternForegroundService : Service() {
         // Android automatically expires timed wake locks. Refresh both leases
         // before the six-hour safety limit while this generation remains active.
         // The same refresh is used for Wi-Fi because WifiLock has no timed acquire.
-        if (activeGenerating && !isDeviceIdle()) {
+        if (activeGenerating && !isDeviceIdle() && !isLowPowerStandbyRestrictingApp(this)) {
             serviceHandler.postDelayed(lockLeaseRefresh, LOCK_LEASE_REFRESH_INTERVAL_MS)
         }
     }
 
     @Suppress("DEPRECATION")
     private fun acquireWifiLockIfSupported() {
-        if (!activeGenerating || isDeviceIdle()) return
+        if (!activeGenerating || isDeviceIdle() || isLowPowerStandbyRestrictingApp(this)) return
         val mode = wifiLockModeForSdk(Build.VERSION.SDK_INT) ?: return
         runCatching {
             if (wifiLock == null) {

@@ -234,3 +234,74 @@ class LanternForegroundServiceTimeoutTest {
         private const val ACTION_START = "com.localchat.app.ACTION_START_SESSION"
     }
 }
+
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class LanternForegroundServiceLowPowerStandbyTest {
+    private lateinit var controller: ServiceController<LanternForegroundService>
+    private lateinit var service: LanternForegroundService
+
+    @After
+    fun tearDown() {
+        if (::controller.isInitialized) controller.destroy()
+    }
+
+    @Test
+    fun lowPowerStandbyReleasesLocksAndScreenInteractivityRestoresThem() {
+        startService(lowPowerStandbyExempt = false)
+
+        val powerManager = service.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val wifiManager = service.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        assertTrue(shadowOf(service).isLastForegroundNotificationAttached)
+        assertEquals(null, ShadowPowerManager.getLatestWakeLock())
+        assertEquals(0, shadowOf(wifiManager).getActiveLockCount())
+
+        shadowOf(powerManager).turnScreenOn(true)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val wakeLock = requireNotNull(ShadowPowerManager.getLatestWakeLock())
+        assertTrue(wakeLock.isHeld)
+        assertEquals(1, shadowOf(wifiManager).getActiveLockCount())
+
+        shadowOf(powerManager).turnScreenOn(false)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(wakeLock.isHeld)
+        assertEquals(0, shadowOf(wifiManager).getActiveLockCount())
+    }
+
+    @Test
+    fun appExemptionAllowsGenerationLocksDuringLowPowerStandby() {
+        startService(lowPowerStandbyExempt = true)
+
+        assertTrue(requireNotNull(ShadowPowerManager.getLatestWakeLock()).isHeld)
+        val wifiManager = service.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        assertEquals(1, shadowOf(wifiManager).getActiveLockCount())
+    }
+
+    private fun startService(lowPowerStandbyExempt: Boolean) {
+        val app = RuntimeEnvironment.getApplication()
+        ShadowPowerManager.clearWakeLocks()
+        val powerManager = app.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val shadow = shadowOf(powerManager)
+        shadow.setLowPowerStandbySupported(true)
+        shadow.setLowPowerStandbyEnabled(true)
+        shadow.setExemptFromLowPowerStandby(lowPowerStandbyExempt)
+        shadow.turnScreenOn(false)
+
+        controller = Robolectric.buildService(LanternForegroundService::class.java)
+            .withIntent(Intent().setAction(ACTION_START))
+            .create()
+        service = controller.get()
+        service.onStartCommand(
+            Intent().setAction(ACTION_START).putExtra("generating", true),
+            0,
+            1
+        )
+    }
+
+    companion object {
+        private const val ACTION_START = "com.localchat.app.ACTION_START_SESSION"
+    }
+}
