@@ -1296,6 +1296,12 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    LanternForegroundService.sync(a,busy,speaking)
    onDispose{}
   }
+ DisposableEffect(screen){
+  val protectSettings=screen==LanternScreen.SERVER_SETUP||screen==LanternScreen.SAVED_SERVERS
+  if(protectSettings)a.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+  else a.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+  onDispose{if(protectSettings)a.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)}
+ }
  DisposableEffect(busy,keepAwake){if(busy&&keepAwake)a.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)else a.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);onDispose{a.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)}}
   val title=when(screen){LanternScreen.CHAT->"Lantern";LanternScreen.HISTORY->"Chat History";LanternScreen.SERVER_SETUP->"Server Setup";LanternScreen.SAVED_SERVERS->"Saved Servers";LanternScreen.SELECT_MODEL->"Select Model";LanternScreen.SETTINGS->"Settings";LanternScreen.CAMERA_SETTINGS->"Camera Settings";LanternScreen.TTS->"TTS Engine & Voice";LanternScreen.TTS_ENGINE->"TTS Engine";LanternScreen.TTS_VOICE->"Voice Selection";LanternScreen.PROMPTS->"System Prompts";LanternScreen.BACKUP->"Backup & Restore";LanternScreen.FOCUS_ASSIST->"Guided Focus & Vision Assistance";LanternScreen.VOICE_SETTINGS->"Speech & Accessibility";LanternScreen.ASSISTANT_SETTINGS->"Assistant & Audio";LanternScreen.OLLAMA_SETTINGS->"Ollama Model Memory";LanternScreen.LM_STUDIO_SETTINGS->"LM Studio Model Settings";LanternScreen.KOBOLDCPP_SETTINGS->"KoboldCpp Settings";LanternScreen.RAM_SAVER->"RAM Saver & Performance"}
  fun navigateBack(){
@@ -1498,7 +1504,18 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
       OutlinedButton(onClick={screen=LanternScreen.SAVED_SERVERS},modifier=Modifier.weight(1f).heightIn(min=52.dp).semantics{contentDescription="Open saved servers, ${savedServers.size} saved"}){Text("Saved Servers (${savedServers.size})")}
      }
      OutlinedTextField(manualUrl,{manualUrl=it},modifier=Modifier.fillMaxWidth(),label={Text("Server URL including port")},placeholder={Text("http://192.168.1.20:11434")},singleLine=true)
-     OutlinedTextField(manualKey,{manualKey=it},modifier=Modifier.fillMaxWidth(),label={Text("API key (optional)")},singleLine=true)
+     OutlinedTextField(
+      manualKey,
+      {manualKey=it},
+      modifier=Modifier.fillMaxWidth(),
+      label={Text("API key (optional)")},
+      singleLine=true,
+      visualTransformation=androidx.compose.ui.text.input.PasswordVisualTransformation(),
+      keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(
+       keyboardType=androidx.compose.ui.text.input.KeyboardType.Password,
+       autoCorrect=false
+      )
+     )
      val manualHost=runCatching{URI(ServerUrlValidator.normalize(manualUrl)).host.orEmpty()}.getOrDefault("")
      if(manualKey.isNotBlank()&&manualUrl.trim().startsWith("http://",ignoreCase=true)){
       val localHost=ServerUrlValidator.isPrivateOrLocalHost(manualHost)
