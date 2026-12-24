@@ -14,7 +14,7 @@ Lantern can be selected as Android's Digital Assistant. It does not require a La
 
 ### TalkBack-first navigation and live chat
 
-Lantern uses separate full screens with a labeled Back action: Main Chat, Chat History, Server Setup, Saved Servers, Select Model, Settings, dedicated Speech & Accessibility, Assistant & Audio, Camera Settings, Guided Focus & Vision Assistance, Ollama Model Memory, RAM Saver & Performance, TTS Engine & Voice, System Prompts, and Backup & Restore. New Chat clears the active conversation and announces the action. Controls have descriptive labels and accessible touch targets; status updates are kept quiet while a response streams, then completion is announced once.
+Lantern uses separate full screens with a labeled Back action: Main Chat, Chat History, Server Setup, Saved Servers, Select Model, Settings, dedicated Speech & Accessibility, Assistant & Audio, Camera Settings, Guided Focus & Vision Assistance, Ollama Model Memory, RAM Saver & Performance, TTS Engine & Voice, System Prompts, and Backup & Restore. New Chat clears the active conversation and announces the action. Controls use descriptive labels, heading semantics, single-focus switch/radio actions, polite state announcements, and accessible touch targets. Generation updates remain concise; failures, interruption, permission states, and completion are announced without repeating the same message through both a live region and a separate accessibility announcement.
 
 The chat screen shows user prompts in bubbles, assistant replies in readable cards, and attached photo thumbnails. While a response is pending it reports **Working…**, **Analyzing image…**, or **Generating…**. Generation speed can show an estimated tokens-per-second (`t/s`) footer. Optional subtle earcons signal generation start, completion, and photo capture.
 
@@ -29,9 +29,11 @@ On Wi-Fi, Lantern scans the device's `/24` subnet in parallel for these default 
 | KoboldCpp | 5001 | `/v1/models` |
 | llama.cpp and OpenAI-compatible servers | 8080, 8000, 5000, 1234 | `/v1/models` |
 
-You can also enter an `http://` or `https://` server URL manually, set an optional API key, test the connection, and select a model. The chosen endpoint and model persist across restarts. Chat completions stream over SSE through `/v1/chat/completions`; Ollama uses its native `/api/chat` format, including the raw base64 image array for vision. Streaming read and call timeouts are unlimited so slower local vision requests can finish. Server error messages are displayed and announced.
+You can also enter an `http://` or `https://` server URL manually, set an optional API key, test the connection, and select a model. The chosen endpoint and model persist across restarts. Chat completions stream over SSE through `/v1/chat/completions`; Ollama uses its native `/api/chat` format, including the raw base64 image array for vision. Streams may run for as long as data continues to arrive, but a five-minute socket-read idle timeout prevents a silent half-open connection from leaving the chat stuck forever. Liveness probes back off while data is arriving. If a request is interrupted, Lantern saves the user turn and its latest assistant checkpoint when storage succeeds; it does not automatically resend the request.
 
-Lantern supports Ollama, Microsoft Foundry Local, llama.cpp's `llama-server`, KoboldCpp, LM Studio, and other servers that implement the supported Ollama or OpenAI-compatible APIs. Vision requires a vision-capable model on the selected server.
+Lantern supports Ollama, Microsoft Foundry Local, llama.cpp's `llama-server`, KoboldCpp, LM Studio, LanternKB, and other servers that implement the supported Ollama or OpenAI-compatible APIs. Vision requires a vision-capable model on the selected server.
+
+When a connection drops, Lantern retries the exact configured endpoint using capped backoff (from five seconds up to two minutes). It watches Android's default network, so recovery works across Wi-Fi and mobile-data changes, and rechecks when the app resumes. For local servers it can periodically suggest other compatible devices, but it never silently switches to a different host or forwards the previous server's API key to that host. HTTP 401/403 errors are reported as authentication problems rather than network loss.
 
 ### Camera, photos, and vision
 
@@ -49,19 +51,21 @@ Lantern registers `ACTION_ASSIST` and Android VoiceInteractionService components
 
 - Conversations are stored locally, titled from their first prompt, and can be reopened or deleted from Chat History. Export an active chat as `.txt`.
 - System Prompts lets you create, select, edit, and delete prompt presets and import or export a prompt as `.txt`.
-- Backup & Restore exports/imports Lantern settings as `.json`, including server, speech, camera, prompt, assistant, and RAM Saver settings. It does not include chat history.
+- Backup & Restore exports/imports Lantern settings as `.json`, including server, speech, camera, prompt, assistant, and RAM Saver settings. Text-only conversation history is optional. API keys and binary attachments are not included in this plaintext JSON transfer.
 - RAM Saver options include 512-pixel image mode, omitting base64 photos from saved history, limiting context to the latest 10 turns, and clearing temporary photo files. The gallery picker supports up to four images per turn; prior image context is retained in-memory and in saved history when image omission is disabled.
 - Ollama settings select `num_ctx` (Auto, 8192, 16384, 32768, 65536) and keep-alive (5m, 30m, 2h, Always). Check Loaded Model RAM queries `/api/ps` for reported model size, VRAM usage, and context length.
-- Keep Screen Awake During Responses can prevent display sleep while generation is active.
+- Keep Screen Awake During Responses can prevent display sleep while chat is visible. It does not override Android Doze or guarantee network access after the display turns off.
 - Generation speed display, spoken speed stats, Read Text camera button, audio earcons, and Auto-Read can be configured independently.
 
 ## Privacy
 
-Lantern contains no analytics, ads, account service, or Lantern-operated cloud telemetry. Prompts and attached images are sent to the server URL that the user selects. Automatic discovery probes the local Wi-Fi subnet. No inference endpoint is bundled with the app. The Android speech-recognition provider and installed TTS engines are system components with their own privacy behavior; voice input may use the provider selected in Android.
+Lantern contains no analytics, ads, account service, or Lantern-operated cloud telemetry. Prompts and attached images are sent to the server URL that the user selects. Automatic discovery probes the local Wi-Fi subnet. The current app targets API 35, so Android 17's target-37 local-network permission gate is not yet requested. Before increasing target SDK to 37, Lantern must declare and request `ACCESS_LOCAL_NETWORK` at runtime and handle denial/revocation before direct LAN connections or scans. No inference endpoint is bundled with the app. The Android speech-recognition provider and installed TTS engines are system components with their own privacy behavior; voice input may use the provider selected in Android.
 
 Server API keys are stored using AES-GCM encryption with an Android Keystore key. Older plaintext preference values are migrated when read. Keys are scoped to their server URL: discovering a new host or reconnecting after an IP change does not reuse the previous server's credential. The human-readable JSON settings transfer excludes active and saved-server credentials; importing an older JSON backup ignores its embedded secrets, clears the active key if the active URL changes, and retains a saved-server credential only for a matching server URL already stored on the receiving device. Android cloud backup and device transfer exclude the settings preference file that contains server credentials, the SQLite conversation database, and the app-private image/audio attachment directory. Conversations and attachments therefore remain on this device unless the user makes an explicit Lantern export. The current JSON export can include text-only history but not binary attachments; the full encrypted archive/restore flow is still under development.
 
 Lantern permits HTTP for private/local inference hosts because many local servers do not provide TLS. Those connections are not encrypted: prompts, images and any API key can be observed by devices able to monitor the LAN. Use only on a trusted private network. Lantern blocks requests to public cleartext HTTP hosts and disables automatic HTTP redirects so a server cannot redirect traffic to an unencrypted destination. Prefer HTTPS whenever available.
+
+Android Doze can suspend background network access and ignores application wake locks in deep idle. Lantern cannot force a local or remote inference stream to survive deep Doze; it detects network restoration and reconnects when Android exposes a usable default network again. The generation foreground service uses a bounded CPU wake lock and, on API 26–33 only, a time-limited Wi-Fi high-performance lock. On API 34+, Lantern does not acquire the remapped foreground-only low-latency Wi-Fi lock. TTS has its own `mediaPlayback` service and relies on the platform audio playback power handling rather than taking an additional app wake lock.
 
 ## Prepare a local model server
 
