@@ -1919,6 +1919,14 @@ private suspend fun discover(context:Context):List<Server> = withContext(Dispatc
  val scanned=(1..254).flatMap{host->ports.map{port->async{semaphore.withPermit{probe("http://$prefix$host:$port",checkLmStudio=true,quickProbe=true)}}}}.awaitAll().filterNotNull()
  (mdnsServers+scanned).distinctBy{serverDedupeKey(it.base)}
 }
+private fun formatLanternKbHealth(health:LanternKbHealth):String=buildList{
+ add(if(health.cacheReady)"RAG cache ready" else "RAG cache degraded")
+ health.embeddingProvider?.let{add("embedding provider $it")}
+ health.configuredEmbeddingModel?.let{add("embedding model $it")}
+ health.embeddingStorageIdentity?.let{add("storage identity $it")}
+ health.cacheGeneration?.let{add("cache generation $it")}
+}.joinToString(", ")
+
 private suspend fun probe(base:String,key:String="",checkLmStudio:Boolean=true,quickProbe:Boolean=false):Server?=withContext(Dispatchers.IO){
  val norm=normalizeServerUrl(base)
  val koboldVersion=readKoboldCppVersion(norm,key,quickProbe)
@@ -1945,14 +1953,7 @@ private suspend fun probe(base:String,key:String="",checkLmStudio:Boolean=true,q
  val lanternKbHealth=readLanternKbHealth(norm,key,quickProbe)
  if(lanternKbHealth!=null){
   Log.i("LanternNetwork","probe success type=lantern_kb cacheReadiness=${lanternKbHealth.readiness} cacheReady=${lanternKbHealth.cacheReady} models=${openAi.first.size}")
-  val details=buildList{
-   add(if(lanternKbHealth.cacheReady)"RAG cache ready" else "RAG cache degraded")
-   lanternKbHealth.embeddingProvider?.let{add("embedding provider $it")}
-   lanternKbHealth.configuredEmbeddingModel?.let{add("embedding model $it")}
-   lanternKbHealth.embeddingStorageIdentity?.let{add("storage identity $it")}
-   lanternKbHealth.cacheGeneration?.let{add("cache generation $it")}
-  }.joinToString(", ")
-  return@withContext Server("LanternKB",norm,openAi.first,"openai",openAi.second,"lantern_kb",serverDetails=details)
+  return@withContext Server("LanternKB",norm,openAi.first,"openai",openAi.second,"lantern_kb",serverDetails=formatLanternKbHealth(lanternKbHealth))
  }
  val isLlamaCpp=openAi.first.any{it.capabilitySummary.isNotBlank()}
  val openAiType=if(isLlamaCpp)"llama_cpp" else "openai_compatible"
@@ -2143,7 +2144,10 @@ private suspend fun fetchModels(base:String,key:String,knownProtocol:String="",k
    val isDownloaded=if(hasLoadedEndpoint)(id in loadedIds||itemFlag) else if(hasExplicitCacheMetadata)itemFlag else true
    ModelOption(id,isDownloaded)
   }
-  FetchedModels(fetched,protocol,serverVersion=discovered?.serverVersion?:if(serverType=="koboldcpp")readKoboldCppVersion(base,key).orEmpty()else "",serverType=serverType,serverDetails=discovered?.serverDetails.orEmpty())
+  val serverDetails=discovered?.serverDetails.orEmpty().ifBlank{
+   if(serverType=="lantern_kb")readLanternKbHealth(base,key)?.let(::formatLanternKbHealth).orEmpty()else ""
+  }
+  FetchedModels(fetched,protocol,serverVersion=discovered?.serverVersion?:if(serverType=="koboldcpp")readKoboldCppVersion(base,key).orEmpty()else "",serverType=serverType,serverDetails=serverDetails)
  }finally{c?.disconnect()}
 }
 private fun serverMessage(body:String):String=runCatching{val j=JSONObject(body);j.optJSONObject("error")?.optString("message")?.takeIf{it.isNotBlank()}?:j.optString("error").takeIf{it.isNotBlank()}?:body}.getOrDefault(body).ifBlank{"No error message returned by server."}
