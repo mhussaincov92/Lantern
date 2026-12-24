@@ -77,7 +77,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.MediaType.Companion.toMediaType
 import java.util.concurrent.TimeUnit
 
-private data class ModelOption(val id:String,val isDownloaded:Boolean=true,val availabilityLabel:String?=null,val unavailableMessage:String?=null,val displayName:String?=null)
+private data class ModelOption(val id:String,val isDownloaded:Boolean=true,val availabilityLabel:String?=null,val unavailableMessage:String?=null,val displayName:String?=null,val capabilitySummary:String="")
 private data class SavedServer(val name:String,val base:String,val key:String="",val backend:String="",val isCustomName:Boolean=false,val apiProtocol:String="",val serverType:String="")
 private data class Server(val name:String,val base:String,val models:List<ModelOption>,val apiProtocol:String,val hasCacheMetadata:Boolean=false,val serverType:String="",val serverVersion:String="")
 private data class FetchedModels(val models:List<ModelOption>,val apiProtocol:String,val serverVersion:String="",val runningModels:List<String> = emptyList(),val serverType:String="")
@@ -869,14 +869,14 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    if(norm!=base&&oldDedupe!=newDedupe){
     val oldEntry=savedServers.firstOrNull{serverDedupeKey(it.base)==oldDedupe}
     if(oldEntry!=null)migrateServerSettings(prefs,oldEntry.base,norm)
-    val backend=when(fetched.serverType){ "ollama"->"Ollama API"; "lm_studio"->"LM Studio"; "koboldcpp"->"KoboldCpp"; else->"OpenAI-compatible API" }
+    val backend=when(fetched.serverType){ "ollama"->"Ollama API"; "lm_studio"->"LM Studio"; "koboldcpp"->"KoboldCpp"; "lantern_kb"->"LanternKB"; "llama_cpp"->"llama.cpp"; else->"OpenAI-compatible API" }
     val migrated=if(oldEntry!=null){
      val updatedName=if(oldEntry.isCustomName&&oldEntry.name.isNotBlank())oldEntry.name else defaultServerName(norm,backend)
      savedServers.filterNot{serverDedupeKey(it.base)==newDedupe}.map{if(serverDedupeKey(it.base)==oldDedupe)it.copy(base=norm,backend=backend,apiProtocol=fetched.apiProtocol,serverType=fetched.serverType,name=updatedName) else it}
     }else upsertSavedServer(savedServers,norm,key,backend,fetched.apiProtocol,fetched.serverType)
     savedServers=migrated;saveSavedServers(prefs,migrated)
    }
-   val refreshedBackend=when(fetched.serverType){"ollama"->"Ollama API";"lm_studio"->"LM Studio";"koboldcpp"->"KoboldCpp";else->"OpenAI-compatible API"}
+   val refreshedBackend=when(fetched.serverType){"ollama"->"Ollama API";"lm_studio"->"LM Studio";"koboldcpp"->"KoboldCpp";"lantern_kb"->"LanternKB";"llama_cpp"->"llama.cpp";else->"OpenAI-compatible API"}
    savedServers=upsertSavedServer(savedServers,norm,key,refreshedBackend,fetched.apiProtocol,fetched.serverType)
    saveSavedServers(prefs,savedServers)
    base=norm
@@ -1554,7 +1554,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
           model=m.id;if(activeServerType()=="lm_studio")lmStudioContext=prefs.getString(lmStudioContextKey(base,m.id),"")?:"";saveSettings();announce("Selected model ${m.id}");screen=LanternScreen.CHAT
          }
         }.padding(vertical=6.dp,horizontal=4.dp).semantics{
-         contentDescription="${m.id}, $badge${if(selected)", Selected" else ""}"
+         contentDescription="${m.id}, $badge${if(m.capabilitySummary.isNotBlank())", ${m.capabilitySummary}" else ""}${if(selected)", Selected" else ""}"
          stateDescription=if(selected)"Selected" else "Not selected"
         },
         verticalAlignment=Alignment.CenterVertically
@@ -1563,6 +1563,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
         Column(Modifier.weight(1f).padding(start=8.dp)){
          Text(m.id,style=MaterialTheme.typography.bodyLarge)
          Text(badge,style=MaterialTheme.typography.labelSmall,color=if(m.isDownloaded)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+         if(m.capabilitySummary.isNotBlank())Text(m.capabilitySummary,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
        }
       }
@@ -1847,6 +1848,7 @@ private suspend fun checkServerLiveness(base:String,key:String,apiProtocol:Strin
  val path=when{
   serverType=="lm_studio"->"/api/v1/models"
   serverType=="koboldcpp"->"/api/extra/version"
+  serverType=="lantern_kb"||serverType=="llama_cpp"->"/health"
   apiProtocol=="ollama"->"/api/tags"
   else->"/v1/models"
  }
@@ -1865,7 +1867,7 @@ private suspend fun checkServerLiveness(base:String,key:String,apiProtocol:Strin
   runCatching{c?.disconnect()}
  }
 }
-private suspend fun discoverSinglePort(context:Context,port:Int,checkLmStudio:Boolean=false):List<Server> = withContext(Dispatchers.IO){
+private suspend fun discoverSinglePort(context:Context,port:Int,checkLmStudio:Boolean=true):List<Server> = withContext(Dispatchers.IO){
  val wifi=context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
  val ip=runCatching{wifi.connectionInfo.ipAddress}.getOrDefault(0)
  if(ip==0)return@withContext emptyList()
@@ -1873,7 +1875,7 @@ private suspend fun discoverSinglePort(context:Context,port:Int,checkLmStudio:Bo
  val semaphore=Semaphore(16)
  (1..254).map{host->async{semaphore.withPermit{probe("http://$prefix$host:$port",checkLmStudio=checkLmStudio||port==1234,quickProbe=true)}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}
 }
-private suspend fun discover(context:Context):List<Server> = withContext(Dispatchers.IO){val wifi=context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager;val ip=runCatching{wifi.connectionInfo.ipAddress}.getOrDefault(0);if(ip==0)return@withContext emptyList();val prefix="${ip and 255}.${ip shr 8 and 255}.${ip shr 16 and 255}.";val semaphore=Semaphore(48);val ports=listOf(11434,5272,5001,8080,8000,5000,1234);(1..254).flatMap{host->ports.map{port->async{semaphore.withPermit{probe("http://$prefix$host:$port",checkLmStudio=port==1234,quickProbe=true)}}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}}
+private suspend fun discover(context:Context):List<Server> = withContext(Dispatchers.IO){val wifi=context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager;val ip=runCatching{wifi.connectionInfo.ipAddress}.getOrDefault(0);if(ip==0)return@withContext emptyList();val prefix="${ip and 255}.${ip shr 8 and 255}.${ip shr 16 and 255}.";val semaphore=Semaphore(48);val ports=listOf(11434,5272,5001,8080,8000,5000,1234);(1..254).flatMap{host->ports.map{port->async{semaphore.withPermit{probe("http://$prefix$host:$port",checkLmStudio=true,quickProbe=true)}}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}}
 private suspend fun probe(base:String,key:String="",checkLmStudio:Boolean=true,quickProbe:Boolean=false):Server?=withContext(Dispatchers.IO){
  val norm=normalizeServerUrl(base)
  val koboldVersion=readKoboldCppVersion(norm,key,quickProbe)
@@ -1894,9 +1896,18 @@ private suspend fun probe(base:String,key:String="",checkLmStudio:Boolean=true,q
   Log.i("LanternNetwork","probe success type=lm_studio endpoint=/api/v1/models models=${lmStudio.size}")
   return@withContext Server("LM Studio",norm,lmStudio,"openai",true,"lm_studio")
  }
+ val lanternKbHealth=readLanternKbHealth(norm,key,quickProbe)
+ if(lanternKbHealth!=null){
+  val kbModels=readModelEndpoint(norm,"/v1/models","data",key,quickProbe)?:return@withContext null
+  Log.i("LanternNetwork","probe success type=lantern_kb cacheReadiness=${lanternKbHealth.readiness} cacheReady=${lanternKbHealth.cacheReady} models=${kbModels.first.size}")
+  return@withContext Server("LanternKB",norm,kbModels.first,"openai",kbModels.second,"lantern_kb")
+ }
  val openAi=readModelEndpoint(norm,"/v1/models","data",key,quickProbe)?:return@withContext null
- Log.i("LanternNetwork","probe success type=openai_compatible endpoint=/v1/models models=${openAi.first.size}")
- Server("OpenAI-compatible API",norm,openAi.first,"openai",openAi.second,"openai_compatible")
+ val isLlamaCpp=openAi.first.any{it.capabilitySummary.isNotBlank()}
+ val openAiType=if(isLlamaCpp)"llama_cpp" else "openai_compatible"
+ val openAiName=if(isLlamaCpp)"llama.cpp" else "OpenAI-compatible API"
+ Log.i("LanternNetwork","probe success type=$openAiType endpoint=/v1/models models=${openAi.first.size}")
+ Server(openAiName,norm,openAi.first,"openai",openAi.second,openAiType)
 }
 private fun readKoboldCppVersion(base:String,key:String="",quickProbe:Boolean=false):String?{
  var c:HttpURLConnection?=null
@@ -1915,36 +1926,49 @@ private fun readKoboldCppVersion(base:String,key:String="",quickProbe:Boolean=fa
  }finally{runCatching{c?.disconnect()}}
 }
 private fun readLmStudioModels(base:String,key:String="",quickProbe:Boolean=false):List<ModelOption>?{
+ val endpoints=listOf("/api/v1/models","/api/v0/models")
+ endpoints.forEach{path->
+  var c:HttpURLConnection?=null
+  try{
+   c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection
+   c.connectTimeout=if(quickProbe)1000 else 2500;c.readTimeout=if(quickProbe)1500 else 4000
+   if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
+   val code=c.responseCode
+   if(code !in 200..299){
+    Log.d("LanternNetwork","LM Studio model discovery endpoint=$path HTTP $code")
+    return@forEach
+   }
+   val payload=JSONObject(c.inputStream.bufferedReader().use{it.readText()})
+   val descriptors=ServerMetadataParser.parseLmStudioModels(payload) ?: return@forEach
+   return descriptors.map{item->
+    ModelOption(
+     id=item.id,
+     isDownloaded=item.loaded,
+     availabilityLabel=if(item.loaded)"Loaded / Ready" else "Installed, not loaded",
+     unavailableMessage=if(item.loaded)null else "This model is installed in LM Studio but is not loaded. Load it in LM Studio on your PC, then refresh Lantern's model list.",
+     displayName=item.displayName,
+     capabilitySummary=item.capabilitySummary
+    )
+   }
+  }catch(e:Exception){
+   Log.d("LanternNetwork","LM Studio model discovery failed endpoint=$path: ${e.message}")
+  }finally{
+   runCatching{c?.disconnect()}
+  }
+ }
+ return null
+}
+private fun readLanternKbHealth(base:String,key:String,quickProbe:Boolean=false):LanternKbHealth?{
  var c:HttpURLConnection?=null
  return try{
-  c=URL(base.trimEnd('/')+"/api/v1/models").openConnection() as HttpURLConnection
-  c.connectTimeout=if(quickProbe)1000 else 2500;c.readTimeout=if(quickProbe)1500 else 4000
+  c=URL(base.trimEnd('/')+"/health").openConnection() as HttpURLConnection
+  c.connectTimeout=if(quickProbe)1000 else 2500
+  c.readTimeout=if(quickProbe)1500 else 4000
   if(key.isNotBlank())c.setRequestProperty("Authorization","Bearer $key")
-  val code=c.responseCode
-  if(code !in 200..299){
-   Log.d("LanternNetwork","LM Studio model discovery HTTP $code")
-   return null
-  }
-  val payload=JSONObject(c.inputStream.bufferedReader().use{it.readText()})
-  val arr=payload.optJSONArray("models")?:return null
-  val result=(0 until arr.length()).mapNotNull{i->
-   val item=arr.optJSONObject(i)?:return@mapNotNull null
-   val type=item.optString("type")
-   if(type!="llm")return@mapNotNull null
-   val id=item.optString("key").takeIf{it.isNotBlank()}?:return@mapNotNull null
-   val display=item.optString("display_name").takeIf{it.isNotBlank()}?:id
-   val loaded=item.optJSONArray("loaded_instances")?.length()?.let{it>0}?:false
-   ModelOption(
-    id=id,
-    isDownloaded=loaded,
-    availabilityLabel=if(loaded)"Loaded / Ready" else "Installed, not loaded",
-    unavailableMessage=if(loaded)null else "This model is installed in LM Studio but is not loaded. Load it in LM Studio on your PC, then refresh Lantern's model list.",
-    displayName=display
-   )
-  }
-  result
+  if(c.responseCode !in 200..299)return null
+  ServerMetadataParser.parseLanternKbHealth(JSONObject(c.inputStream.bufferedReader().use{it.readText()}))
  }catch(e:Exception){
-  Log.d("LanternNetwork","LM Studio model discovery failed: ${e.message}")
+  Log.d("LanternNetwork","LanternKB fingerprint unavailable: ${e.message}")
   null
  }finally{runCatching{c?.disconnect()}}
 }
@@ -1958,7 +1982,11 @@ private fun readModelEndpoint(base:String,path:String,arrayKey:String,key:String
   val json=JSONObject(c.inputStream.bufferedReader().use{it.readText()})
   val arr=json.optJSONArray(arrayKey)?:return null
   val hasMetadata=(0 until arr.length()).any{i->arr.optJSONObject(i)?.let{o->o.has("cached")||o.has("loaded")||o.has("downloaded")||o.has("is_loaded")||o.has("is_downloaded")}==true}
-  val models=(0 until arr.length()).mapNotNull{i->arr.optJSONObject(i)?.let{o->(o.optString("name").takeIf{it.isNotBlank()}?:o.optString("id").takeIf{it.isNotBlank()})?.let{id->val loaded=o.optBoolean("cached",false)||o.optBoolean("loaded",false)||o.optBoolean("downloaded",false)||o.optBoolean("is_loaded",false)||o.optBoolean("is_downloaded",false);ModelOption(id,loaded)}}}
+  val models=(0 until arr.length()).mapNotNull{i->arr.optJSONObject(i)?.let{o->(o.optString("name").takeIf{it.isNotBlank()}?:o.optString("id").takeIf{it.isNotBlank()})?.let{id->
+   val loaded=o.optBoolean("cached",false)||o.optBoolean("loaded",false)||o.optBoolean("downloaded",false)||o.optBoolean("is_loaded",false)||o.optBoolean("is_downloaded",false)
+   val capabilities=ServerMetadataParser.llamaCppCapabilitySummary(o).orEmpty()
+   ModelOption(id,loaded,capabilitySummary=capabilities)
+  }}}
   models to hasMetadata
  }catch(_:Exception){null}finally{runCatching{c?.disconnect()}}
 }
@@ -2030,7 +2058,7 @@ private suspend fun fetchModels(base:String,key:String,knownProtocol:String="",k
   else->null
  }
  val protocol=known?:discovered?.apiProtocol?:throw IllegalStateException("Server did not expose a supported Ollama, LM Studio, or OpenAI-compatible API.")
- val serverType=discovered?.serverType?.takeIf{it=="lm_studio"||it=="koboldcpp"}?:knownServerType.ifBlank{discovered?.serverType?:if(protocol=="ollama")"ollama" else "openai_compatible"}
+ val serverType=discovered?.serverType?.takeIf{it in setOf("lm_studio","koboldcpp","lantern_kb","llama_cpp")}?:knownServerType.ifBlank{discovered?.serverType?:if(protocol=="ollama")"ollama" else "openai_compatible"}
  if(serverType=="lm_studio"){
   val lmModels=discovered?.takeIf{it.serverType=="lm_studio"}?.models
    ?:readLmStudioModels(base,key)
@@ -2059,7 +2087,7 @@ private suspend fun fetchModels(base:String,key:String,knownProtocol:String="",k
   }
   if(discovered!=null&&discovered.models.isEmpty())return@withContext FetchedModels(emptyList(),protocol,serverType=serverType)
   if(arr.length()==0&&discovered==null)return@withContext FetchedModels(emptyList(),protocol,serverType=serverType)
-  val (hasLoadedEndpoint,loadedIds)=if(protocol=="openai"&&serverType!="koboldcpp")fetchLoadedModelIds(base,key) else false to emptySet()
+  val (hasLoadedEndpoint,loadedIds)=if(protocol=="openai"&&serverType !in setOf("koboldcpp","lantern_kb","llama_cpp"))fetchLoadedModelIds(base,key) else false to emptySet()
   val objects=(0 until arr.length()).mapNotNull{arr.optJSONObject(it)}
   val hasExplicitCacheMetadata=objects.any{o->o.has("cached")||o.has("loaded")||o.has("downloaded")||o.has("is_loaded")||o.has("is_downloaded")}
   val fetched=if(discovered!=null)discovered.models.map{item->item.copy(isDownloaded=if(hasLoadedEndpoint)item.id in loadedIds||item.isDownloaded else if(discovered.hasCacheMetadata)item.isDownloaded else true)} else objects.mapNotNull{o->
