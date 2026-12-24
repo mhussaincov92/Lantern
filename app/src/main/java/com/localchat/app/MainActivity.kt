@@ -2807,25 +2807,52 @@ private suspend fun chat(base:String,model:String,key:String,apiProtocol:String,
  ServerUrlValidator.requireSafeConnectionTransport(base)
  val context=if(trimContext)history.takeLast(10)else history;val ollama=apiProtocol=="ollama";val hasAudio=context.any{!it.audio.isNullOrBlank()||it.audioReference!=null};val useNativeOllama=ollama&&!hasAudio;val effectiveSystem=if(noThinkMode&&systemPrompt.isNotBlank())"$systemPrompt\n/no_think" else systemPrompt;val messages=JSONArray().put(JSONObject().put("role","system").put("content",effectiveSystem))
  var totalSentImages=0
- val lastImageTurnIdx=context.indexOfLast{it.images.isNotEmpty()||!it.image.isNullOrBlank()||it.imageReferences.isNotEmpty()}
- context.forEachIndexed{idx,turn->
-  val inlineAttached=turn.images.ifEmpty{turn.image?.let(::listOf).orEmpty()}
-  val attached=if(!useNativeOllama&&singleImageOpenAi){
-   if(idx==lastImageTurnIdx){
-    if(turn.imageReferences.isNotEmpty())listOf(resolveAttachment(turn.imageReferences.last()))
-    else inlineAttached.takeLast(1)
-   }else emptyList()
-  }else inlineAttached+turn.imageReferences.map(resolveAttachment)
-  totalSentImages+=attached.size
-  if(attached.any{it.isEmpty()})throw IllegalStateException("An attached photo was empty and could not be sent.")
-  val userText=if(noThinkMode&&idx==context.lastIndex)"${turn.user}\n/no_think" else turn.user
+  var totalAttachmentBase64Chars=0L
+  var totalTextChars=systemPrompt.length.toLong()
+  val lastImageTurnIdx=context.indexOfLast{it.images.isNotEmpty()||!it.image.isNullOrBlank()||it.imageReferences.isNotEmpty()}
+  context.forEachIndexed{idx,turn->
+   val inlineAttached=turn.images.ifEmpty{turn.image?.let(::listOf).orEmpty()}
+   val (selectedInline,selectedReferences)=if(!useNativeOllama&&singleImageOpenAi){
+    if(idx==lastImageTurnIdx){
+     if(turn.imageReferences.isNotEmpty())emptyList<String>() to listOf(turn.imageReferences.last())
+     else inlineAttached.takeLast(1) to emptyList()
+    }else emptyList<String>() to emptyList()
+   }else inlineAttached to turn.imageReferences
+
+   val imageCount=selectedInline.size+selectedReferences.size
+   val imageChars=selectedInline.sumOf{it.length.toLong()}+
+    selectedReferences.sumOf{ChatPayloadPolicy.encodedBase64Chars(it.byteSize)}
+   totalSentImages+=imageCount
+   totalAttachmentBase64Chars=Math.addExact(totalAttachmentBase64Chars,imageChars)
+   totalTextChars=Math.addExact(totalTextChars,turn.user.length.toLong()+turn.answer.length.toLong())
+   ChatPayloadPolicy.requireWithinLimits(totalSentImages,totalAttachmentBase64Chars,totalTextChars)
+
+   // Validate file-backed reference sizes before decoding their contents into
+   // Base64 strings. A long history can contain many more files than the
+   // composer allows for a single new turn.
+   val attached=selectedInline+selectedReferences.map(resolveAttachment)
+   if(attached.any{it.isEmpty()})throw IllegalStateException("An attached photo was empty and could not be sent.")
+   val userText=if(noThinkMode&&idx==context.lastIndex)"${turn.user}\n/no_think" else turn.user
   if(useNativeOllama){
    val msg=JSONObject().put("role","user").put("content",userText)
    if(attached.isNotEmpty())msg.put("images",JSONArray(attached))
    messages.put(msg)
   }else{
    val msg=JSONObject().put("role","user")
-   val audioPayload=turn.audio?:turn.audioReference?.let(resolveAttachment)
+   val audioPayload=when{
+     !turn.audio.isNullOrBlank()->{
+      totalAttachmentBase64Chars=Math.addExact(totalAttachmentBase64Chars,turn.audio.length.toLong())
+      ChatPayloadPolicy.requireWithinLimits(totalSentImages,totalAttachmentBase64Chars,totalTextChars)
+      turn.audio
+     }
+     turn.audioReference!=null->{
+      val encodedChars=ChatPayloadPolicy.encodedBase64Chars(turn.audioReference.byteSize)
+      totalAttachmentBase64Chars=Math.addExact(totalAttachmentBase64Chars,encodedChars)
+      ChatPayloadPolicy.requireWithinLimits(totalSentImages,totalAttachmentBase64Chars,totalTextChars)
+      resolveAttachment(turn.audioReference)
+     }
+     else->null
+    }
    if(attached.isNotEmpty()||!audioPayload.isNullOrBlank()){
     val blocks=JSONArray()
     val textContent=userText.ifBlank{if(!audioPayload.isNullOrBlank())"Listen to this audio clip." else ""}
@@ -2843,7 +2870,7 @@ private suspend fun chat(base:String,model:String,key:String,apiProtocol:String,
   if(turn.answer.isNotBlank())messages.put(JSONObject().put("role","assistant").put("content",turn.answer))
  }
  Log.i("LanternVisionPayload","backend=${if(useNativeOllama)"ollama" else "openai-compatible"} imageCount=$totalSentImages audioIncluded=$hasAudio")
- val endpoint=base.trimEnd('/')+if(useNativeOllama)"/api/chat" else "/v1/chat/completions";Log.i("LanternNetwork","chat request protocol=${if(useNativeOllama)"ollama" else "openai_compatible"} endpoint=${if(useNativeOllama)"/api/chat" else "/v1/chat/completions"} model=$model historyTurns=${context.size}");val body=JSONObject().put("model",model).put("messages",messages).put("stream",true);if(useNativeOllama){if(ollamaContext!="Auto")body.put("options",JSONObject().put("num_ctx",ollamaContext.toInt()));body.put("keep_alive",when(ollamaKeepAlive){"Always"->-1;else->ollamaKeepAlive})};val payload=body.toString();val builder=Request.Builder().url(endpoint).header("Content-Type","application/json");if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);builder.header("Authorization","Bearer $key")};val request=builder.post(payload.toRequestBody("application/json; charset=utf-8".toMediaType())).build();val call=chatClient.newCall(request);onConnect(call)
+ val endpoint=base.trimEnd('/')+if(useNativeOllama)"/api/chat" else "/v1/chat/completions";Log.i("LanternNetwork","chat request protocol=${if(useNativeOllama)"ollama" else "openai_compatible"} endpoint=${if(useNativeOllama)"/api/chat" else "/v1/chat/completions"} model=$model historyTurns=${context.size}");val body=JSONObject().put("model",model).put("messages",messages).put("stream",true);if(useNativeOllama){if(ollamaContext!="Auto")body.put("options",JSONObject().put("num_ctx",ollamaContext.toInt()));body.put("keep_alive",when(ollamaKeepAlive){"Always"->-1;else->ollamaKeepAlive})};val payload=body.toString();if(payload.length>20*1024*1024)throw IllegalStateException("The complete chat request is too large to send safely. Start a new chat or remove older attachments.");val builder=Request.Builder().url(endpoint).header("Content-Type","application/json");if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);builder.header("Authorization","Bearer $key")};val request=builder.post(payload.toRequestBody("application/json; charset=utf-8".toMediaType())).build();val call=chatClient.newCall(request);onConnect(call)
  call.execute().use{response->Log.i("LanternNetwork","chat response http=${response.code} successful=${response.isSuccessful}");if(!response.isSuccessful){val errBody=response.body?.byteStream()?.let{readBoundedUtf8(it,64*1024)}.orEmpty();val msg=serverMessage(errBody).replace(key,"[redacted]");if(!useNativeOllama&&totalSentImages>1&&(response.code in listOf(400,413,422)||msg.contains("image",ignoreCase=true)||msg.contains("limit",ignoreCase=true)||msg.contains("max",ignoreCase=true))){throw IllegalStateException("This server rejected having more than one image in a turn. Enable Single-image mode for OpenAI servers in Camera Settings, or attach one photo at a time. ($msg)")};throw providerHttpFailure(response.code,errBody,key)};val source=response.body?.source()?:throw IllegalStateException("Server returned an empty response.");while(true){val line=try{source.readUtf8LineStrict(1024L*1024L)}catch(_:EOFException){break};onActivity();val eventLine=if(useNativeOllama)line else if(line.startsWith("data:"))line.removePrefix("data:").trim()else continue;if(!useNativeOllama&&eventLine=="[DONE]")continue;val event=runCatching{JSONObject(eventLine)}.getOrNull()?:continue;if(event.has("error")){val error=event.opt("error");throw IllegalStateException(serverMessage(if(error is JSONObject)error.toString() else error?.toString().orEmpty()))};val value=if(useNativeOllama)event.optJSONObject("message")?.optString("content")else event.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")?.optString("content");if(!value.isNullOrBlank()&&value!="null")onToken(value)}}
 }
 
