@@ -23,6 +23,8 @@ The proxy's `GET /health` response includes a distinctive group of fields:
 
 A response with those fields can identify LanternKB more reliably than the port number. The health endpoint may require the proxy's client Bearer key when `LANTERN_KB_API_KEY` is configured.
 
+Newer LanternKB builds may also report `embedding_provider` and `embedding_storage_identity`. These are optional diagnostic fields; older builds remain compatible. They let Lantern announce the active embedder without depending on the proxy's internal provider implementation.
+
 The proxy's health semantics are deliberately split:
 
 - `status: ok` reports process liveness.
