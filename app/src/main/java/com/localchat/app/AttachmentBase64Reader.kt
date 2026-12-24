@@ -17,8 +17,12 @@ internal object AttachmentBase64Reader {
     fun encode(
         input: InputStream,
         expectedSha256: String? = null,
-        expectedByteSize: Long? = null
+        expectedByteSize: Long? = null,
+        maxBytes: Long = AttachmentFileWriter.MAX_ATTACHMENT_BYTES
     ): String {
+        require(maxBytes in 1..AttachmentFileWriter.MAX_ATTACHMENT_BYTES) {
+            "Attachment read limit must be between 1 byte and the global safety limit"
+        }
         expectedByteSize?.let {
             require(it >= 0) { "Expected attachment size must not be negative" }
         }
@@ -35,6 +39,9 @@ internal object AttachmentBase64Reader {
                     if (count < 0) break
                     if (count == 0) continue
 
+                    check(count.toLong() <= maxBytes - byteCount) {
+                        "Attachment exceeds the supported $maxBytes-byte limit"
+                    }
                     byteCount += count.toLong()
                     expectedByteSize?.let { expected ->
                         check(byteCount <= expected) {
