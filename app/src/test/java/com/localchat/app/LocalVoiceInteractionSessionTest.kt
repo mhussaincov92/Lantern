@@ -1,0 +1,136 @@
+package com.localchat.app
+
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.TextView
+import androidx.test.core.app.ApplicationProvider
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowVoiceInteractionSession
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class LocalVoiceInteractionSessionTest {
+    private lateinit var session: LocalSession
+    private lateinit var shadow: ShadowVoiceInteractionSession
+    private val context get() = ApplicationProvider.getApplicationContext<android.content.Context>()
+
+    @Before
+    fun setUp() {
+        AssistantLaunchToken.clearForTest()
+        session = LocalSession(context)
+        shadow = Shadow.extract(session)
+        shadow.create()
+        session.show(Bundle(), 0)
+    }
+
+    @After
+    fun tearDown() {
+        runCatching { session.hide() }
+        AssistantLaunchToken.clearForTest()
+    }
+
+    @Test
+    fun createsAccessiblePaneWithHeadingStatusAndNamedActions() {
+        assertTrue(shadow.isWindowShowing)
+
+        val root = requireNotNull(session.window).window.decorView
+        assertTrue(root.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_YES)
+        if (Build.VERSION.SDK_INT >= 28) {
+            assertEquals("Lantern assistant", root.accessibilityPaneTitle)
+        }
+
+        val textViews = descendants(root).filterIsInstance<TextView>()
+        val heading = textViews.firstOrNull { it.text.toString() == "Lantern assistant" }
+        assertNotNull(heading)
+        assertTrue(requireNotNull(heading).isFocusable)
+        if (Build.VERSION.SDK_INT >= 28) {
+            assertTrue(requireNotNull(heading).isAccessibilityHeading)
+        }
+
+        val status = textViews.firstOrNull {
+            it.text.toString().contains("It will not read the current screen")
+        }
+        assertNotNull(status)
+
+        val buttons = descendants(root).filterIsInstance<Button>()
+        assertEquals(
+            listOf("Open Lantern chat", "Dismiss"),
+            buttons.map { it.contentDescription.toString() }
+        )
+        assertTrue(buttons.all { it.minHeight >= dp(56) })
+    }
+
+    @Test
+    fun openChatStartsExplicitTrustedAssistActivityAndHidesSession() {
+        val button = findButton("Open Lantern chat")
+        button.performClick()
+
+        val launch = requireNotNull(shadow.lastVoiceActivityIntent)
+        assertEquals(Intent.ACTION_ASSIST, launch.action)
+        assertEquals(MainActivity::class.java.name, launch.component?.className)
+        assertTrue(launch.flags and Intent.FLAG_ACTIVITY_CLEAR_TOP != 0)
+        assertTrue(launch.flags and Intent.FLAG_ACTIVITY_SINGLE_TOP != 0)
+
+        val token = launch.getStringExtra(AssistantLaunchToken.EXTRA)
+        assertNotNull(token)
+        assertTrue(AssistantLaunchToken.consume(token))
+        assertFalse(AssistantLaunchToken.consume(token))
+
+        assertFalse(shadow.isWindowShowing)
+    }
+
+    @Test
+    fun dismissHidesSessionWithoutLaunchingChatOrIssuingToken() {
+        findButton("Dismiss").performClick()
+
+        assertTrue(shadow.voiceActivityIntents.isEmpty())
+        assertFalse(shadow.isWindowShowing)
+        assertFalse(AssistantLaunchToken.consume(null))
+    }
+
+    @Test
+    fun failedChatLaunchLeavesAnAccessibleErrorMessageAndSessionOpen() {
+        shadow.setStartVoiceActivityException(SecurityException("launch blocked"))
+
+        findButton("Open Lantern chat").performClick()
+
+        val status = descendants(session.window!!.window.decorView)
+            .filterIsInstance<TextView>()
+            .firstOrNull { it.text.toString().startsWith("Lantern could not open chat:") }
+        assertNotNull(status)
+        assertTrue(requireNotNull(status).text.toString().contains("launch blocked"))
+        assertTrue(shadow.isWindowShowing)
+        assertTrue(shadow.voiceActivityIntents.isEmpty())
+    }
+
+    private fun findButton(label: String): Button =
+        descendants(session.window!!.window.decorView)
+            .filterIsInstance<Button>()
+            .first { it.contentDescription == label }
+
+    private fun descendants(root: View): List<View> = buildList {
+        add(root)
+        if (root is ViewGroup) {
+            for (index in 0 until root.childCount) {
+                addAll(descendants(root.getChildAt(index)))
+            }
+        }
+    }
+
+    private fun dp(value: Int): Int =
+        (value * context.resources.displayMetrics.density + 0.5f).toInt()
+}
