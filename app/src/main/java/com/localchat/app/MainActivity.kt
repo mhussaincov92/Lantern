@@ -77,7 +77,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.MediaType.Companion.toMediaType
 import java.util.concurrent.TimeUnit
 
-private data class ModelOption(val id:String,val isDownloaded:Boolean=true,val availabilityLabel:String?=null,val unavailableMessage:String?=null,val displayName:String?=null,val capabilitySummary:String="")
+private data class ModelOption(val id:String,val isDownloaded:Boolean=true,val availabilityLabel:String?=null,val unavailableMessage:String?=null,val displayName:String?=null,val capabilitySummary:String="",val supportsModelManagement:Boolean=true)
 private data class SavedServer(val name:String,val base:String,val key:String="",val backend:String="",val isCustomName:Boolean=false,val apiProtocol:String="",val serverType:String="")
 private data class Server(val name:String,val base:String,val models:List<ModelOption>,val apiProtocol:String,val hasCacheMetadata:Boolean=false,val serverType:String="",val serverVersion:String="",val serverDetails:String="")
 private data class FetchedModels(val models:List<ModelOption>,val apiProtocol:String,val serverVersion:String="",val runningModels:List<String> = emptyList(),val serverType:String="",val serverDetails:String="")
@@ -1759,16 +1759,20 @@ if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null},tit
     }
    }
   }
-  OutlinedTextField(
-   value=contextLength,
-   onValueChange={value->if(value.all{it.isDigit()})onContextLengthChange(value)},
-   label={Text("Context length in tokens")},
-   placeholder={Text("Blank = automatic")},
-   singleLine=true,
-   modifier=Modifier.fillMaxWidth().semantics{contentDescription="Context length in tokens. Leave blank for automatic."}
-  )
-  Text("Loading a model here uses LM Studio's native model-management API. It may take time and use substantial memory.")
-  Button(onClick=onLoad,enabled=!busy&&selectedModel.isNotBlank(),modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){Text(if(busy)"Loading model…" else "Load selected model")}
+  if(models.any{it.supportsModelManagement}){
+   OutlinedTextField(
+    value=contextLength,
+    onValueChange={value->if(value.all{it.isDigit()})onContextLengthChange(value)},
+    label={Text("Context length in tokens")},
+    placeholder={Text("Blank = automatic")},
+    singleLine=true,
+    modifier=Modifier.fillMaxWidth().semantics{contentDescription="Context length in tokens. Leave blank for automatic."}
+   )
+   Text("Loading a model here uses LM Studio's native model-management API. It may take time and use substantial memory.")
+   Button(onClick=onLoad,enabled=!busy&&selectedModel.isNotBlank()&&models.any{it.id==selectedModel&&it.supportsModelManagement},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){Text(if(busy)"Loading model…" else "Load selected model")}
+  }else{
+   Text("This LM Studio server exposes the older v0 model-list API. Model loading and context controls are managed in LM Studio on your computer. Load a model there, then refresh Lantern.")
+  }
   OutlinedButton(onClick=onRefresh,enabled=!busy,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){Text("Refresh model list")}
   if(status.isNotBlank())Text(status,Modifier.semantics{liveRegion=LiveRegionMode.Polite})
  }
@@ -1962,7 +1966,8 @@ private fun readLmStudioModels(base:String,key:String="",quickProbe:Boolean=fals
      availabilityLabel=if(item.loaded)"Loaded / Ready" else "Installed, not loaded",
      unavailableMessage=if(item.loaded)null else "This model is installed in LM Studio but is not loaded. Load it in LM Studio on your PC, then refresh Lantern's model list.",
      displayName=item.displayName,
-     capabilitySummary=item.capabilitySummary
+     capabilitySummary=item.capabilitySummary,
+     supportsModelManagement=item.supportsModelManagement
     )
    }
   }catch(e:Exception){
