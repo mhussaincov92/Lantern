@@ -80,11 +80,43 @@ class MainActivityTtsLifecycleTest {
     }
 
     @Test
+    fun lateStopFromAnExplicitlyStoppedUtteranceCannotAffectTheNextUtterance() {
+        val speakingStates = mutableListOf<Boolean>()
+        var finishedCount = 0
+        activity.onSpeakingState = { speakingStates += it }
+        activity.onTtsFinished = { finishedCount++ }
+        val engine = initialiseCurrentEngine()
+        val listener = requireNotNull(shadowOf(engine).getUtteranceProgressListener())
+
+        activity.speak("The interrupted sentence.")
+        val interruptedId = activeUtteranceId()
+        assertNotNull(interruptedId)
+
+        activity.stopSpeak()
+        activity.speak("The replacement sentence.")
+        val replacementId = activeUtteranceId()
+        assertNotNull(replacementId)
+        assertTrue(interruptedId != replacementId)
+
+        listener.onStop(interruptedId, true)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(
+            listOf("The interrupted sentence.", "The replacement sentence."),
+            shadowOf(engine).spokenTextList
+        )
+        assertFalse(speakingStates.last())
+        assertEquals(1, finishedCount)
+    }
+
+    @Test
     fun failedInitialisationClearsPendingSpeakingStateAndReportsAnError() {
         val speakingStates = mutableListOf<Boolean>()
         var errorCount = 0
         activity.onSpeakingState = { speakingStates += it }
         activity.onTtsError = { errorCount++ }
+        var finishedCount = 0
+        activity.onTtsFinished = { finishedCount++ }
 
         val engine = requireNotNull(ShadowTextToSpeech.getLastTextToSpeechInstance())
         activity.speak("This waits for the speech engine.")
@@ -97,6 +129,13 @@ class MainActivityTtsLifecycleTest {
         assertEquals(1, errorCount)
         assertFalse(activity.isTtsReady)
         assertTrue(activity.ttsInitializationError)
+
+        activity.startStreamingSpeech()
+        activity.enqueueStreamingSentence("This sentence cannot be played without an engine.")
+        activity.finishStreamingSpeech()
+
+        assertFalse(speakingStates.last())
+        assertEquals(1, finishedCount)
     }
 
     private fun initialiseCurrentEngine(): TextToSpeech {

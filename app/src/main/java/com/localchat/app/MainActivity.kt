@@ -329,72 +329,69 @@ class MainActivity:ComponentActivity(){
   availableTtsEngines=emptyList()
   availableTtsVoices=emptyList()
   val listener=TextToSpeech.OnInitListener{result->
-   if(generation!=ttsGeneration)return@OnInitListener
-   if(result==TextToSpeech.SUCCESS){
-    runCatching{tts.setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ASSISTANT).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build());tts.language=Locale.getDefault();tts.setSpeechRate(speechRateValue);activeVoiceName?.let{name->tts.voices?.firstOrNull{it.name==name}?.let{tts.voice=it}}}
-    availableTtsEngines=runCatching{val engines=tts.engines.distinctBy{it.name};val labels=engines.groupingBy{it.label?.takeIf(String::isNotBlank)?:it.name}.eachCount();engines.map{engine->val label=engine.label?.takeIf(String::isNotBlank)?:engine.name;engine.name to if((labels[label]?:0)>1)"$label (${engine.name.substringAfterLast('.')})" else label}}.getOrDefault(emptyList())
-    availableTtsVoices=runCatching{tts.voices.orEmpty().sortedWith(compareBy<Voice>{it.locale.displayName}.thenBy{it.name}).map{val extra=if(it.locale.country.equals("GB",ignoreCase=true))" UK" else "";TtsVoiceOption(it.name,"${it.locale.displayName} · ${it.name}","${it.locale.displayName} ${it.locale.toLanguageTag()}$extra ${it.name}")}}.getOrDefault(emptyList())
-    isTtsReady=true
-    ttsInitializationError=false
-    tts.setOnUtteranceProgressListener(object:UtteranceProgressListener(){
-     override fun onStart(id:String?){
-      runOnUiThread{
-       if(generation==ttsGeneration&&id==activeUtteranceId)onSpeakingState?.invoke(true)
-      }
-     }
-     override fun onDone(id:String?){
-      runOnUiThread{
-       if(generation==ttsGeneration&&id==activeUtteranceId){
-        activeUtteranceId=null
-        activeUtteranceText=null
-        isQueueActive=false
-        pumpTtsQueue()
+   runOnUiThread{
+    if(generation!=ttsGeneration)return@runOnUiThread
+    if(result==TextToSpeech.SUCCESS){
+     runCatching{tts.setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ASSISTANT).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build());tts.language=Locale.getDefault();tts.setSpeechRate(speechRateValue);activeVoiceName?.let{name->tts.voices?.firstOrNull{it.name==name}?.let{tts.voice=it}}}
+     availableTtsEngines=runCatching{val engines=tts.engines.distinctBy{it.name};val labels=engines.groupingBy{it.label?.takeIf(String::isNotBlank)?:it.name}.eachCount();engines.map{engine->val label=engine.label?.takeIf(String::isNotBlank)?:engine.name;engine.name to if((labels[label]?:0)>1)"$label (${engine.name.substringAfterLast('.')})" else label}}.getOrDefault(emptyList())
+     availableTtsVoices=runCatching{tts.voices.orEmpty().sortedWith(compareBy<Voice>{it.locale.displayName}.thenBy{it.name}).map{val extra=if(it.locale.country.equals("GB",ignoreCase=true))" UK" else "";TtsVoiceOption(it.name,"${it.locale.displayName} · ${it.name}","${it.locale.displayName} ${it.locale.toLanguageTag()}$extra ${it.name}")}}.getOrDefault(emptyList())
+     isTtsReady=true
+     ttsInitializationError=false
+     tts.setOnUtteranceProgressListener(object:UtteranceProgressListener(){
+      override fun onStart(id:String?){
+       runOnUiThread{
+        if(generation==ttsGeneration&&id==activeUtteranceId)onSpeakingState?.invoke(true)
        }
       }
-     }
-     override fun onError(id:String?){
-      runOnUiThread{
-       if(generation==ttsGeneration&&id==activeUtteranceId){
-        activeUtteranceId=null
-        activeUtteranceText=null
-        ttsQueue.clear()
-        isQueueActive=false
-        streamSessionOpen=false
-        onSpeakingState?.invoke(false)
-        onTtsError?.invoke()
+      override fun onDone(id:String?){
+       runOnUiThread{
+        if(generation==ttsGeneration&&id==activeUtteranceId){
+         activeUtteranceId=null
+         activeUtteranceText=null
+         isQueueActive=false
+         pumpTtsQueue()
+        }
        }
       }
-     }
-     override fun onStop(id:String?,interrupted:Boolean){
-      runOnUiThread{
-       if(generation==ttsGeneration&&id==activeUtteranceId){
-        activeUtteranceId=null
-        activeUtteranceText=null
-        ttsQueue.clear()
-        isQueueActive=false
-        streamSessionOpen=false
-        onSpeakingState?.invoke(false)
+      override fun onError(id:String?){
+       runOnUiThread{
+        if(generation==ttsGeneration&&id==activeUtteranceId){
+         activeUtteranceId=null
+         activeUtteranceText=null
+         ttsQueue.clear()
+         isQueueActive=false
+         // Keep streamSessionOpen unchanged. The chat producer may still be
+         // sending sentences; only finishStreamingSpeech closes that session.
+         onSpeakingState?.invoke(false)
+         onTtsError?.invoke()
+        }
        }
       }
-     }
-    })
-    runOnUiThread{
-     if(generation!=ttsGeneration)return@runOnUiThread
+      override fun onStop(id:String?,interrupted:Boolean){
+       runOnUiThread{
+        if(generation==ttsGeneration&&id==activeUtteranceId){
+         activeUtteranceId=null
+         activeUtteranceText=null
+         ttsQueue.clear()
+         isQueueActive=false
+         onSpeakingState?.invoke(false)
+        }
+       }
+      }
+     })
      onTtsCatalogChanged?.invoke()
      queuedSpeech?.also{queuedSpeech=null;speakReady(it)}
      if(ttsQueue.isNotEmpty()&&!isQueueActive)pumpTtsQueue()
-    }
-   }else{
-    isTtsReady=false
-    ttsInitializationError=true
-    queuedSpeech=null
-    ttsQueue.clear()
-    activeUtteranceId=null
-    activeUtteranceText=null
-    isQueueActive=false
-    streamSessionOpen=false
-    runOnUiThread{
-     if(generation!=ttsGeneration)return@runOnUiThread
+    }else{
+     isTtsReady=false
+     ttsInitializationError=true
+     queuedSpeech=null
+     ttsQueue.clear()
+     activeUtteranceId=null
+     activeUtteranceText=null
+     isQueueActive=false
+     // Preserve streamSessionOpen so a later working engine can resume while
+     // generation is still producing text. The producer closes it explicitly.
      onSpeakingState?.invoke(false)
      onTtsError?.invoke()
      onTtsCatalogChanged?.invoke()
