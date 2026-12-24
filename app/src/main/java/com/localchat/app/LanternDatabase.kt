@@ -16,6 +16,13 @@ internal class LanternDatabase(context: Context) : SQLiteOpenHelper(
     null,
     DATABASE_VERSION
 ) {
+    init {
+        // Conversation checkpoints are written while history and accessibility
+        // surfaces may be reading. WAL lets readers keep a stable snapshot
+        // without waiting for each short response-checkpoint transaction.
+        setWriteAheadLoggingEnabled(true)
+    }
+
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.setForeignKeyConstraintsEnabled(true)
