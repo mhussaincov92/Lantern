@@ -205,7 +205,7 @@ class LanternForegroundService : Service() {
 
     @Suppress("DEPRECATION")
     private fun acquireLocks(generating: Boolean) {
-        if (!generating || isDeviceIdle()) {
+        if (!RuntimePowerPolicy.shouldHoldGenerationLocks(generating, isDeviceIdle())) {
             releaseLocks()
             return
         }
