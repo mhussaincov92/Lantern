@@ -78,13 +78,19 @@ class PlainSettingsBackupTest {
             .put("system_prompts", JSONArray().put(JSONObject()
                 .put("id", "one")
                 .put("prompt", "helpful text")
-                .put("apiKey", "nested-secret")))
+                .put("apiKey", "nested-secret")
+                .put("bearerToken", "nested-bearer")
+                .put("cookie", "nested-cookie")))
             .put("auto_read", false)
 
         val safe = PlainSettingsBackup.sanitizeForImport(backup, null)
         assertEquals(false, safe.getBoolean("auto_read"))
         assertFalse(safe.toString().contains("nested-secret"))
+        assertFalse(safe.toString().contains("nested-bearer"))
+        assertFalse(safe.toString().contains("nested-cookie"))
         assertFalse(safe.getJSONArray("system_prompts").getJSONObject(0).has("apiKey"))
+        assertFalse(safe.getJSONArray("system_prompts").getJSONObject(0).has("bearerToken"))
+        assertFalse(safe.getJSONArray("system_prompts").getJSONObject(0).has("cookie"))
     }
 
     @Test
