@@ -26,6 +26,12 @@ internal class LanternDatabase(context: Context) : SQLiteOpenHelper(
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.setForeignKeyConstraintsEnabled(true)
+        // Checkpoints are small but user-visible. Wait briefly for another
+        // reader/writer instead of failing a conversation save immediately.
+        db.execSQL("PRAGMA busy_timeout = 5000")
+        // Prefer durable committed messages across sudden power loss. WAL still
+        // allows history readers to keep a stable snapshot during checkpoints.
+        db.execSQL("PRAGMA synchronous = FULL")
     }
 
     override fun onCreate(db: SQLiteDatabase) {
