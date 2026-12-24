@@ -88,7 +88,14 @@ internal object LanMdnsDiscovery {
         timeoutMs: Long = 1800L
     ): List<String> = withContext(Dispatchers.Main.immediate) {
         val manager = context.getSystemService(NsdManager::class.java)
-            ?: return@withContext emptyList()
+        if (manager == null) {
+            android.util.Log.w("LanternDiscovery", "mDNS unavailable: Android returned no NsdManager")
+            return@withContext emptyList()
+        }
+        android.util.Log.i(
+            "LanternDiscovery",
+            "mDNS scan started serviceTypes=${serviceTypes.joinToString(",")} timeoutMs=$timeoutMs sdk=${Build.VERSION.SDK_INT}"
+        )
 
         suspendCancellableCoroutine { continuation ->
             val found = linkedSetOf<String>()
@@ -132,6 +139,10 @@ internal object LanMdnsDiscovery {
                 handler.removeCallbacksAndMessages(null)
                 stopAll()
                 releaseMulticastLock()
+                android.util.Log.i(
+                    "LanternDiscovery",
+                    "mDNS scan finished resolvedCandidates=${found.size} candidates=${found.joinToString(",")}"
+                )
                 if (continuation.isActive) continuation.resume(found.toList())
             }
 
@@ -154,9 +165,15 @@ internal object LanMdnsDiscovery {
 
             serviceTypes.forEach { serviceType ->
                 val listener = object : NsdManager.DiscoveryListener {
-                    override fun onDiscoveryStarted(type: String) = Unit
+                    override fun onDiscoveryStarted(type: String) {
+                        android.util.Log.i("LanternDiscovery", "mDNS discovery started type=$type")
+                    }
 
                     override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                        android.util.Log.i(
+                            "LanternDiscovery",
+                            "mDNS service found type=${serviceInfo.serviceType} name=${serviceInfo.serviceName}"
+                        )
                         // Resolve host addresses asynchronously. A discovered
                         // service is not trusted until Lantern probes its API.
                         runCatching {
@@ -166,7 +183,12 @@ internal object LanMdnsDiscovery {
                                     override fun onResolveFailed(
                                         service: NsdServiceInfo,
                                         errorCode: Int
-                                    ) = Unit
+                                    ) {
+                                        android.util.Log.w(
+                                            "LanternDiscovery",
+                                            "mDNS resolve failed name=${service.serviceName} errorCode=$errorCode"
+                                        )
+                                    }
 
                                     override fun onServiceResolved(service: NsdServiceInfo) {
                                         val addresses = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -174,21 +196,44 @@ internal object LanMdnsDiscovery {
                                         } else {
                                             listOfNotNull(service.host?.hostAddress)
                                         }
-                                        serviceUrl(addresses, service.port)?.let(found::add)
+                                        val candidate = serviceUrl(addresses, service.port)
+                                        android.util.Log.i(
+                                            "LanternDiscovery",
+                                            "mDNS service resolved name=${service.serviceName} port=${service.port} addressCount=${addresses.size} usable=${candidate != null}"
+                                        )
+                                        if (candidate != null && found.add(candidate)) {
+                                            android.util.Log.i("LanternDiscovery", "mDNS candidate accepted host=${candidate.substringBeforeLast(':')}")
+                                        }
                                     }
                                 }
                             )
                         }
                     }
 
-                    override fun onServiceLost(serviceInfo: NsdServiceInfo) = Unit
-                    override fun onDiscoveryStopped(type: String) = Unit
+                    override fun onServiceLost(serviceInfo: NsdServiceInfo) {
+                        android.util.Log.i(
+                            "LanternDiscovery",
+                            "mDNS service lost type=${serviceInfo.serviceType} name=${serviceInfo.serviceName}"
+                        )
+                    }
+
+                    override fun onDiscoveryStopped(type: String) {
+                        android.util.Log.i("LanternDiscovery", "mDNS discovery stopped type=$type")
+                    }
 
                     override fun onStartDiscoveryFailed(type: String, errorCode: Int) {
+                        android.util.Log.e(
+                            "LanternDiscovery",
+                            "mDNS discovery start failed type=$type errorCode=$errorCode"
+                        )
                         runCatching { manager.stopServiceDiscovery(this) }
                     }
 
                     override fun onStopDiscoveryFailed(type: String, errorCode: Int) {
+                        android.util.Log.e(
+                            "LanternDiscovery",
+                            "mDNS discovery stop failed type=$type errorCode=$errorCode"
+                        )
                         runCatching { manager.stopServiceDiscovery(this) }
                     }
                 }
@@ -200,9 +245,10 @@ internal object LanMdnsDiscovery {
                         listener
                     )
                 }.onFailure {
-                    android.util.Log.d(
-                        "LanternNetwork",
-                        "mDNS discovery unavailable for $serviceType: ${it.message}"
+                    android.util.Log.e(
+                        "LanternDiscovery",
+                        "mDNS discoverServices threw for type=$serviceType: ${it.message}",
+                        it
                     )
                 }
             }
