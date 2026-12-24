@@ -79,8 +79,8 @@ import java.util.concurrent.TimeUnit
 
 private data class ModelOption(val id:String,val isDownloaded:Boolean=true,val availabilityLabel:String?=null,val unavailableMessage:String?=null,val displayName:String?=null,val capabilitySummary:String="")
 private data class SavedServer(val name:String,val base:String,val key:String="",val backend:String="",val isCustomName:Boolean=false,val apiProtocol:String="",val serverType:String="")
-private data class Server(val name:String,val base:String,val models:List<ModelOption>,val apiProtocol:String,val hasCacheMetadata:Boolean=false,val serverType:String="",val serverVersion:String="")
-private data class FetchedModels(val models:List<ModelOption>,val apiProtocol:String,val serverVersion:String="",val runningModels:List<String> = emptyList(),val serverType:String="")
+private data class Server(val name:String,val base:String,val models:List<ModelOption>,val apiProtocol:String,val hasCacheMetadata:Boolean=false,val serverType:String="",val serverVersion:String="",val serverDetails:String="")
+private data class FetchedModels(val models:List<ModelOption>,val apiProtocol:String,val serverVersion:String="",val runningModels:List<String> = emptyList(),val serverType:String="",val serverDetails:String="")
 private data class Turn(val user:String,val answer:String="",val image:String?=null,val tokenCount:Int=0,val speedTps:Double=0.0,val images:List<String> = image?.let(::listOf) ?: emptyList(),val audio:String?=null,val id:String=java.util.UUID.randomUUID().toString(),val createdAt:Long=System.currentTimeMillis(),val imageReferences:List<StoredAttachmentReference> = emptyList(),val audioReference:StoredAttachmentReference?=null)
 data class TtsVoiceOption(val name:String,val label:String,val searchText:String=label)
 private const val MAX_PROMPT_IMPORT_BYTES = 1L * 1024L * 1024L
@@ -810,16 +810,18 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      val ready=fetched.models.filter{it.isDownloaded}
      val serverLabel=updatedSaved.firstOrNull{serverDedupeKey(it.base)==serverDedupeKey(norm)}?.name?:detectBackendType(norm)
      if(fetched.models.isEmpty()){
-      serverStatus="Server found, but no models are currently loaded."
+      serverStatus="Server found, but no models are currently available."+fetched.serverDetails.takeIf{it.isNotBlank()}?.let{" $it."}.orEmpty()
      }else{
       if(model.isBlank()||ready.none{it.id==model}){model=ready.firstOrNull()?.id?:""}
       if(fetched.serverType=="lm_studio")lmStudioContext=prefs.getString(lmStudioContextKey(norm,model),"")?:""
-      val runtimeSummary=if(fetched.apiProtocol=="ollama"){
-       buildString{
+      val runtimeSummary=when{
+       fetched.apiProtocol=="ollama"->buildString{
         if(fetched.serverVersion.isNotBlank())append(", Ollama ").append(fetched.serverVersion)
         if(fetched.runningModels.isNotEmpty())append(", ").append(fetched.runningModels.size).append(" currently running")
        }
-      }else""
+       fetched.serverDetails.isNotBlank()->", "+fetched.serverDetails
+       else->""
+      }
       serverStatus=if(fetched.serverType=="lm_studio"&&ready.isEmpty())"Connected to LM Studio. ${fetched.models.size} installed language models found; none are loaded yet. Open LM Studio Model Settings to load one." else "Connected to $serverLabel, ${ready.size} ${if(ready.size==1)"model" else "models"} available$runtimeSummary."
       if(navigateOnSuccess){
        modelReturnScreen=fromScreen
@@ -887,9 +889,9 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    saveSettings()
    disconnected=false
    connectionBanner=""
-   serverStatus="Connected"
+   serverStatus="Connected"+fetched.serverDetails.takeIf{it.isNotBlank()}?.let{". $it."}.orEmpty()
    Log.i("LanternNetwork","reconnect success type=${fetched.serverType} protocol=${fetched.apiProtocol} models=${fetched.models.size}")
-   announce("Server reconnected")
+   announce(serverStatus)
    true
   }
  }
@@ -1907,7 +1909,14 @@ private suspend fun probe(base:String,key:String="",checkLmStudio:Boolean=true,q
  val lanternKbHealth=readLanternKbHealth(norm,key,quickProbe)
  if(lanternKbHealth!=null){
   Log.i("LanternNetwork","probe success type=lantern_kb cacheReadiness=${lanternKbHealth.readiness} cacheReady=${lanternKbHealth.cacheReady} models=${openAi.first.size}")
-  return@withContext Server("LanternKB",norm,openAi.first,"openai",openAi.second,"lantern_kb")
+  val details=buildList{
+   add(if(lanternKbHealth.cacheReady)"RAG cache ready" else "RAG cache degraded")
+   lanternKbHealth.embeddingProvider?.let{add("embedding provider $it")}
+   lanternKbHealth.configuredEmbeddingModel?.let{add("embedding model $it")}
+   lanternKbHealth.embeddingStorageIdentity?.let{add("storage identity $it")}
+   lanternKbHealth.cacheGeneration?.let{add("cache generation $it")}
+  }.joinToString(", ")
+  return@withContext Server("LanternKB",norm,openAi.first,"openai",openAi.second,"lantern_kb",serverDetails=details)
  }
  val isLlamaCpp=openAi.first.any{it.capabilitySummary.isNotBlank()}
  val openAiType=if(isLlamaCpp)"llama_cpp" else "openai_compatible"
@@ -2102,7 +2111,7 @@ private suspend fun fetchModels(base:String,key:String,knownProtocol:String="",k
    val isDownloaded=if(hasLoadedEndpoint)(id in loadedIds||itemFlag) else if(hasExplicitCacheMetadata)itemFlag else true
    ModelOption(id,isDownloaded)
   }
-  FetchedModels(fetched,protocol,serverVersion=discovered?.serverVersion?:if(serverType=="koboldcpp")readKoboldCppVersion(base,key).orEmpty()else "",serverType=serverType)
+  FetchedModels(fetched,protocol,serverVersion=discovered?.serverVersion?:if(serverType=="koboldcpp")readKoboldCppVersion(base,key).orEmpty()else "",serverType=serverType,serverDetails=discovered?.serverDetails.orEmpty())
  }finally{c?.disconnect()}
 }
 private fun serverMessage(body:String):String=runCatching{val j=JSONObject(body);j.optJSONObject("error")?.optString("message")?.takeIf{it.isNotBlank()}?:j.optString("error").takeIf{it.isNotBlank()}?:body}.getOrDefault(body).ifBlank{"No error message returned by server."}
