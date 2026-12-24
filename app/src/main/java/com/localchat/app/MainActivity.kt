@@ -646,8 +646,10 @@ class MainActivity:ComponentActivity(){
     try{
      val canvas=android.graphics.Canvas(outputBitmap);canvas.drawColor(android.graphics.Color.WHITE)
      canvas.drawBitmap(decoded,null,android.graphics.Rect(0,0,width,height),android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
-     val output=ByteArrayOutputStream();outputBitmap.compress(Bitmap.CompressFormat.JPEG,80,output)
-     return Base64.encodeToString(output.toByteArray(),Base64.NO_WRAP)
+     val output=ByteArrayOutputStream()
+     val compressed=outputBitmap.compress(Bitmap.CompressFormat.JPEG,80,output)
+     val jpegBytes=requireEncodedJpeg(compressed,output.toByteArray())
+     return Base64.encodeToString(jpegBytes,Base64.NO_WRAP)
     }finally{outputBitmap.recycle()}
    }finally{decoded.recycle()}
   }
