@@ -28,7 +28,10 @@ internal object ReconnectPolicy {
         }
         // ProtocolException generally means a malformed/unsupported HTTP exchange,
         // not a transient transport outage worth retrying indefinitely.
-        is java.net.ProtocolException -> ReconnectAttemptOutcome.WAIT_FOR_USER
+        is java.net.ProtocolException,
+        is javax.net.ssl.SSLHandshakeException,
+        is javax.net.ssl.SSLPeerUnverifiedException,
+        is java.security.cert.CertificateException -> ReconnectAttemptOutcome.WAIT_FOR_USER
         is java.io.IOException -> ReconnectAttemptOutcome.RETRY
         is kotlinx.coroutines.CancellationException -> ReconnectAttemptOutcome.STALE_SELECTION
         // Unsupported APIs, malformed catalogues and invalid endpoint setup
