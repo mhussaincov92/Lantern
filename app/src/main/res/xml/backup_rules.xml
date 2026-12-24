@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- The settings preference file contains API keys and saved-server credentials.
+         Until the full authenticated archive workflow is integrated, never copy it
+         into an unencrypted Android Auto Backup set. -->
+    <exclude domain="sharedpref" path="settings.xml" />
+</full-backup-content>
