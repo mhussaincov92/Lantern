@@ -28,6 +28,7 @@ class LanternForegroundService : Service() {
     private var wifiLock: WifiManager.WifiLock? = null
     private var activeGenerating = false
     private var activeSpeaking = false
+    private var latestStartId = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -37,6 +38,7 @@ class LanternForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
         val action = intent?.action ?: ACTION_START
         if (action == ACTION_STOP) {
             // Only tear down the active session if this is still the latest start request.
@@ -72,6 +74,10 @@ class LanternForegroundService : Service() {
      */
     override fun onTimeout(startId: Int, fgsType: Int) {
         super.onTimeout(startId, fgsType)
+        if (startId != latestStartId) {
+            Log.i(TAG, "Ignoring stale foreground-service timeout for startId=$startId")
+            return
+        }
         if ((fgsType and ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) == 0) return
 
         Log.w(TAG, "dataSync foreground-service time limit reached; cancelling active generation")
