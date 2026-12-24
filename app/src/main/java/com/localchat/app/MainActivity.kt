@@ -1916,7 +1916,16 @@ private fun turnList(arr:JSONArray):List<Turn> =(0 until arr.length()).map{idx->
 private fun loadCurrentTurns(prefs:android.content.SharedPreferences):List<Turn> = runCatching { turnList(JSONArray(prefs.getString("current_chat","[]"))) }.getOrDefault(emptyList())
 private fun estimateTokens(text:String)=((text.length+3)/4).coerceAtLeast(1)
 private fun spokenReply(turn:Turn,includeStats:Boolean,stripThink:Boolean=true):String{val body=if(stripThink)stripThinkBlocks(turn.answer) else turn.answer;return body+if(includeStats)". ${turn.tokenCount} estimated tokens, ${"%.1f".format(turn.speedTps)} tokens per second." else ""}
-private val chatClient=OkHttpClient.Builder().connectTimeout(30,TimeUnit.SECONDS).readTimeout(0,TimeUnit.SECONDS).callTimeout(0,TimeUnit.SECONDS).build()
+private val chatClient=OkHttpClient.Builder()
+ .connectTimeout(30,TimeUnit.SECONDS)
+ .readTimeout(0,TimeUnit.SECONDS)
+ .callTimeout(0,TimeUnit.SECONDS)
+ // Inference endpoints are not redirecting web pages. Failing closed here
+ // prevents an HTTPS endpoint from redirecting chat content or bearer keys
+ // to an unencrypted HTTP destination.
+ .followRedirects(false)
+ .followSslRedirects(false)
+ .build()
 private fun isWifiCurrentlyConnected(context:Context):Boolean{
  val cm=context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
  val net=cm.activeNetwork?:return false
@@ -1937,7 +1946,7 @@ private suspend fun checkServerLiveness(base:String,key:String,apiProtocol:Strin
  }
  var c:HttpURLConnection?=null
  try{
-  c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection
+  c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection;c.instanceFollowRedirects=false
   c.connectTimeout=3000;c.readTimeout=3000
   if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
   val code=c.responseCode
@@ -2019,7 +2028,7 @@ private suspend fun probe(base:String,key:String="",checkLmStudio:Boolean=true,q
 private fun readKoboldCppVersion(base:String,key:String="",quickProbe:Boolean=false):String?{
  var c:HttpURLConnection?=null
  return try{
-  c=URL(base.trimEnd('/')+"/api/extra/version").openConnection() as HttpURLConnection
+  c=URL(base.trimEnd('/')+"/api/extra/version").openConnection() as HttpURLConnection;c.instanceFollowRedirects=false
   c.connectTimeout=if(quickProbe)1000 else 2500;c.readTimeout=if(quickProbe)1500 else 4000
   if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
   val code=c.responseCode
@@ -2037,7 +2046,7 @@ private fun readLmStudioModels(base:String,key:String="",quickProbe:Boolean=fals
  endpoints.forEach{path->
   var c:HttpURLConnection?=null
   try{
-   c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection
+   c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection;c.instanceFollowRedirects=false
    c.connectTimeout=if(quickProbe)1000 else 2500;c.readTimeout=if(quickProbe)1500 else 4000
    if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
    val code=c.responseCode
@@ -2069,7 +2078,7 @@ private fun readLmStudioModels(base:String,key:String="",quickProbe:Boolean=fals
 private fun readLanternKbHealth(base:String,key:String,quickProbe:Boolean=false):LanternKbHealth?{
  var c:HttpURLConnection?=null
  return try{
-  c=URL(base.trimEnd('/')+"/health").openConnection() as HttpURLConnection
+  c=URL(base.trimEnd('/')+"/health").openConnection() as HttpURLConnection;c.instanceFollowRedirects=false
   c.connectTimeout=if(quickProbe)1000 else 2500
   c.readTimeout=if(quickProbe)1500 else 4000
   if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
@@ -2083,7 +2092,7 @@ private fun readLanternKbHealth(base:String,key:String,quickProbe:Boolean=false)
 private fun readModelEndpoint(base:String,path:String,arrayKey:String,key:String="",quickProbe:Boolean=false):Pair<List<ModelOption>,Boolean>?{
  var c:HttpURLConnection?=null
  return try{
-  c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection
+  c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection;c.instanceFollowRedirects=false
   c.connectTimeout=if(quickProbe)1000 else 2500;c.readTimeout=if(quickProbe)1500 else 4000
   if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
   if(c.responseCode !in 200..299)return null
@@ -2095,7 +2104,7 @@ private fun readModelEndpoint(base:String,path:String,arrayKey:String,key:String
 }
 private fun fetchLoadedModelIds(base:String,key:String):Pair<Boolean,Set<String>>{
  val endpoint=base.trimEnd('/')+"/openai/loadedmodels"
- val c=URL(endpoint).openConnection() as HttpURLConnection
+ val c=URL(endpoint).openConnection() as HttpURLConnection;c.instanceFollowRedirects=false;c.instanceFollowRedirects=false
  return try{
   c.connectTimeout=2000;c.readTimeout=2000
   if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
@@ -2133,7 +2142,7 @@ private fun fetchOllamaRuntimeInfo(base:String,key:String):Pair<String,List<Stri
  fun get(path:String):JSONObject?{
   var c:HttpURLConnection?=null
   return try{
-   c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection
+   c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection;c.instanceFollowRedirects=false
    c.connectTimeout=1800;c.readTimeout=1800
    if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
    if(c.responseCode !in 200..299)return null
@@ -2172,6 +2181,7 @@ private suspend fun fetchModels(base:String,key:String,knownProtocol:String="",k
  }
  val endpoint=base.trimEnd('/')+if(protocol=="ollama")"/api/tags" else "/v1/models"
  val c=if(discovered!=null)null else URL(endpoint).openConnection() as HttpURLConnection
+ c?.instanceFollowRedirects=false
  try{
   val payload=if(discovered!=null)"" else {
    val connection=c!!
@@ -2212,7 +2222,7 @@ private suspend fun fetchKoboldCppDiagnostics(base:String,key:String):String=wit
  fun get(path:String):String?{
   var connection:HttpURLConnection?=null
   return try{
-   connection=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection
+   connection=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection;connection.instanceFollowRedirects=false
    connection.connectTimeout=3000;connection.readTimeout=4000
    if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);connection.setRequestProperty("Authorization","Bearer $key")}
    if(connection.responseCode !in 200..299)return null
@@ -2250,7 +2260,7 @@ private suspend fun loadLmStudioModel(base:String,key:String,model:String,contex
  require(model.isNotBlank()){"Select a model first."}
  val context=contextLength.trim().takeIf{it.isNotBlank()}?.toIntOrNull()
  require(contextLength.isBlank()||context!=null&&context>0){"Context length must be a positive whole number, or left blank for automatic."}
- val connection=URL(base.trimEnd('/')+"/api/v1/models/load").openConnection() as HttpURLConnection
+ val connection=URL(base.trimEnd('/')+"/api/v1/models/load").openConnection() as HttpURLConnection;connection.instanceFollowRedirects=false
  try{
   connection.requestMethod="POST"
   connection.connectTimeout=5000;connection.readTimeout=120000
@@ -2270,8 +2280,9 @@ private suspend fun loadLmStudioModel(base:String,key:String,model:String,contex
  }finally{connection.disconnect()}
 }
 private suspend fun checkOllamaRam(base:String,apiProtocol:String):String=withContext(Dispatchers.IO){
+ ServerUrlValidator.requireSafeConnectionTransport(base)
  require(apiProtocol=="ollama"){"This check is available for servers exposing the native Ollama API."}
- val c=URL(base.trimEnd('/')+"/api/ps").openConnection() as HttpURLConnection
+ val c=URL(base.trimEnd('/')+"/api/ps").openConnection() as HttpURLConnection;c.instanceFollowRedirects=false
  try {
   c.connectTimeout=5000;c.readTimeout=5000
   val code=c.responseCode
