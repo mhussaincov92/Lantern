@@ -178,7 +178,16 @@ internal object PlainSettingsBackup {
     private fun isSensitiveName(value: String): Boolean {
         val normalised = value.lowercase(Locale.ROOT).filter(Char::isLetterOrDigit)
         return normalised in sensitiveNames ||
-            normalised.endsWith("key") ||
+            normalised.endsWith("apikey") ||
+            normalised.endsWith("accesskey") ||
+            normalised.endsWith("privatekey") ||
+            normalised.endsWith("publickey") ||
+            normalised.endsWith("clientkey") ||
+            normalised.endsWith("serverkey") ||
+            normalised.endsWith("sessionkey") ||
+            normalised.endsWith("encryptionkey") ||
+            normalised.endsWith("signingkey") ||
+            normalised.endsWith("secretkey") ||
             normalised.endsWith("token") ||
             normalised.endsWith("secret") ||
             normalised.endsWith("password") ||
