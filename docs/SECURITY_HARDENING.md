@@ -27,6 +27,8 @@ It intentionally does **not** claim that Lantern is now a full agent or a comple
 - Legacy plaintext preference keys are migrated to encrypted values as they are read.
 - Android cloud backup and device-to-device transfer exclude `shared_prefs/settings.xml`, which contains credentials.
 - All public cleartext HTTP endpoints are blocked, whether or not a Bearer key is configured.
+- Incoming images from exported `ACTION_SEND` entry points are attached for review and no longer auto-submitted; the user must press Send.
+- Text received through `ACTION_SEND` is populated into the composer and waits for user action.
 - Private/local HTTP remains supported for local inference servers but is explicitly warned as unencrypted.
 - Automatic redirects are disabled for HTTP probes and the OkHttp chat client to prevent HTTPS-to-HTTP downgrade/redirect leakage.
 - Focused tests cover credential redaction, local credential retention, credential encryption/tampering, Assist launch tokens and transport policy.
