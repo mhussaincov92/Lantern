@@ -35,6 +35,7 @@ internal object BackupArchiveReader {
 
         val root = stagingDirectory.canonicalFile
         val createdFiles = mutableListOf<File>()
+        val createdDirectories = mutableListOf<File>()
         val boundedInput = CompressedLimitInputStream(input, MAX_COMPRESSED_BYTES)
         val bufferedInput = BufferedInputStream(boundedInput)
         val zip = ZipInputStream(bufferedInput, Charsets.UTF_8)
@@ -63,9 +64,7 @@ internal object BackupArchiveReader {
                 val destination = resolveEntry(root, entry.name)
                 val parent = destination.parentFile
                     ?: throw IOException("Backup entry has no parent directory")
-                if (!parent.exists() && !parent.mkdirs()) {
-                    throw IOException("Could not create backup staging directory")
-                }
+                ensureParentDirectory(root, parent, createdDirectories)
                 if (!destination.createNewFile()) {
                     throw IOException("Backup staging destination already exists: ${entry.name}")
                 }
@@ -88,6 +87,7 @@ internal object BackupArchiveReader {
             return manifest
         } catch (error: Exception) {
             createdFiles.asReversed().forEach { runCatching { it.delete() } }
+            createdDirectories.asReversed().forEach { runCatching { it.delete() } }
             throw error
         } finally {
             // CompressedLimitInputStream deliberately leaves the caller's stream open.
@@ -228,6 +228,35 @@ internal object BackupArchiveReader {
             output.fd.sync()
         }
         return BackupArchive.EntryDigest(expected.name, byteSize, digest.digest().toHex())
+    }
+
+    private fun ensureParentDirectory(
+        root: File,
+        parent: File,
+        createdDirectories: MutableList<File>
+    ) {
+        if (parent.exists()) {
+            if (!parent.isDirectory) throw IOException("Backup staging parent is not a directory")
+            return
+        }
+
+        val missing = mutableListOf<File>()
+        var current: File? = parent
+        while (current != null && current != root && !current.exists()) {
+            missing += current
+            current = current.parentFile
+        }
+        if (current != root) {
+            throw IOException("Backup staging parent escapes the staging directory")
+        }
+
+        missing.asReversed().forEach { directory ->
+            if (!directory.mkdir()) {
+                if (!directory.isDirectory) throw IOException("Could not create backup staging directory")
+            } else {
+                createdDirectories += directory
+            }
+        }
     }
 
     private fun resolveEntry(root: File, name: String): File {
