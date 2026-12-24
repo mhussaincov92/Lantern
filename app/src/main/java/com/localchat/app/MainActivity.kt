@@ -1907,7 +1907,18 @@ private suspend fun discoverSinglePort(context:Context,port:Int,checkLmStudio:Bo
  val semaphore=Semaphore(16)
  (1..254).map{host->async{semaphore.withPermit{probe("http://$prefix$host:$port",checkLmStudio=checkLmStudio||port==1234,quickProbe=true)}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}
 }
-private suspend fun discover(context:Context):List<Server> = withContext(Dispatchers.IO){val wifi=context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager;val ip=runCatching{wifi.connectionInfo.ipAddress}.getOrDefault(0);if(ip==0)return@withContext emptyList();val prefix="${ip and 255}.${ip shr 8 and 255}.${ip shr 16 and 255}.";val semaphore=Semaphore(48);val ports=listOf(11434,5272,5001,8080,8000,5000,1234);(1..254).flatMap{host->ports.map{port->async{semaphore.withPermit{probe("http://$prefix$host:$port",checkLmStudio=true,quickProbe=true)}}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}}
+private suspend fun discover(context:Context):List<Server> = withContext(Dispatchers.IO){
+ val mdnsCandidates=runCatching{withContext(Dispatchers.Main){LanMdnsDiscovery.discoverLmStudio(context)}}.getOrDefault(emptyList())
+ val mdnsServers=mdnsCandidates.mapNotNull{url->probe(url,checkLmStudio=true,quickProbe=false)}
+ val wifi=context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+ val ip=runCatching{wifi.connectionInfo.ipAddress}.getOrDefault(0)
+ if(ip==0)return@withContext mdnsServers.distinctBy{serverDedupeKey(it.base)}
+ val prefix="${ip and 255}.${ip shr 8 and 255}.${ip shr 16 and 255}."
+ val semaphore=Semaphore(48)
+ val ports=listOf(11434,5272,5001,8080,8000,5000,1234)
+ val scanned=(1..254).flatMap{host->ports.map{port->async{semaphore.withPermit{probe("http://$prefix$host:$port",checkLmStudio=true,quickProbe=true)}}}}.awaitAll().filterNotNull()
+ (mdnsServers+scanned).distinctBy{serverDedupeKey(it.base)}
+}
 private suspend fun probe(base:String,key:String="",checkLmStudio:Boolean=true,quickProbe:Boolean=false):Server?=withContext(Dispatchers.IO){
  val norm=normalizeServerUrl(base)
  val koboldVersion=readKoboldCppVersion(norm,key,quickProbe)
