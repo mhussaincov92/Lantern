@@ -31,6 +31,9 @@ It intentionally does **not** claim that Lantern is now a full agent or a comple
 - Text received through `ACTION_SEND` is populated into the composer and waits for user action.
 - Private/local HTTP remains supported for local inference servers but is explicitly warned as unencrypted.
 - Automatic redirects are disabled for HTTP probes and the OkHttp chat client to prevent HTTPS-to-HTTP downgrade/redirect leakage.
+- Numeric look-alikes such as a public hostname beginning with `192.168.1.5.` and integer/hex IPv4 aliases are not treated as private LAN hosts.
+- TTS playback now requests the Android `mediaPlayback` foreground-service type; active model generation requests `dataSync`, and simultaneous work requests both. The Wi-Fi lock is held only while generation is active.
+- The assistant entry surface uses density-independent padding and 56 dp actions for consistent touch targets.
 - Focused tests cover credential redaction, local credential retention, credential encryption/tampering, Assist launch tokens and transport policy.
 
 ---
@@ -177,7 +180,8 @@ A future full archive must decrypt the device-bound credential only inside the p
 - Credential envelope round-trip, random IV, tamper detection, wrong-key rejection, unknown version and truncated envelope.
 - Legacy plaintext detection for migration.
 - One-use Assist token, expiry, blank and wrong-token behavior.
-- HTTPS, private LAN HTTP, local names, public HTTP and no-key public HTTP transport decisions.
+- HTTPS, private LAN HTTP, local names, public HTTP, public numeric-host aliases and no-key public HTTP transport decisions.
+- Generation-only, speech-only and combined foreground-service type selection.
 
 GitHub Actions workflow on this branch runs:
 
