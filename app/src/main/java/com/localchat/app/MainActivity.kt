@@ -1925,6 +1925,7 @@ private fun isWifiCurrentlyConnected(context:Context):Boolean{
 }
 private suspend fun checkServerLiveness(base:String,key:String,apiProtocol:String,serverType:String=""):Boolean=withContext(Dispatchers.IO){
  if(base.isBlank()||apiProtocol.isBlank())return@withContext false
+ if(!ServerUrlValidator.isSafeConnectionTransport(base))return@withContext false
  // LM Studio v0-only installations remain valid connections; use the same
  // v1-then-v0 model-list fallback as initial discovery.
  if(serverType=="lm_studio")return@withContext readLmStudioModels(base,key,quickProbe=true)!=null
@@ -1982,6 +1983,7 @@ private fun formatLanternKbHealth(health:LanternKbHealth):String=buildList{
 
 private suspend fun probe(base:String,key:String="",checkLmStudio:Boolean=true,quickProbe:Boolean=false):Server?=withContext(Dispatchers.IO){
  val norm=normalizeServerUrl(base)
+ if(norm.isBlank()||!ServerUrlValidator.isSafeConnectionTransport(norm))return@withContext null
  val koboldVersion=readKoboldCppVersion(norm,key,quickProbe)
  if(koboldVersion!=null){
   val koboldModels=readModelEndpoint(norm,"/v1/models","data",key,quickProbe)
@@ -2144,6 +2146,7 @@ private fun fetchOllamaRuntimeInfo(base:String,key:String):Pair<String,List<Stri
  return version to running
 }
 private suspend fun fetchModels(base:String,key:String,knownProtocol:String="",knownServerType:String=""):FetchedModels = withContext(Dispatchers.IO){
+ ServerUrlValidator.requireSafeConnectionTransport(base)
  val known=knownProtocol.takeIf{it=="ollama"||it=="openai"}
  val discovered=when{
   known==null->probe(base,key)
@@ -2205,6 +2208,7 @@ private suspend fun fetchModels(base:String,key:String,knownProtocol:String="",k
 }
 private fun serverMessage(body:String):String=runCatching{val j=JSONObject(body);j.optJSONObject("error")?.optString("message")?.takeIf{it.isNotBlank()}?:j.optString("error").takeIf{it.isNotBlank()}?:body}.getOrDefault(body).ifBlank{"No error message returned by server."}
 private suspend fun fetchKoboldCppDiagnostics(base:String,key:String):String=withContext(Dispatchers.IO){
+ ServerUrlValidator.requireSafeConnectionTransport(base)
  fun get(path:String):String?{
   var connection:HttpURLConnection?=null
   return try{
@@ -2242,6 +2246,7 @@ private suspend fun fetchKoboldCppDiagnostics(base:String,key:String):String=wit
 }
 
 private suspend fun loadLmStudioModel(base:String,key:String,model:String,contextLength:String):String=withContext(Dispatchers.IO){
+ ServerUrlValidator.requireSafeConnectionTransport(base)
  require(model.isNotBlank()){"Select a model first."}
  val context=contextLength.trim().takeIf{it.isNotBlank()}?.toIntOrNull()
  require(contextLength.isBlank()||context!=null&&context>0){"Context length must be a positive whole number, or left blank for automatic."}
@@ -2283,6 +2288,7 @@ private suspend fun checkOllamaRam(base:String,apiProtocol:String):String=withCo
  } finally { c.disconnect() }
 }
 private suspend fun chat(base:String,model:String,key:String,apiProtocol:String,history:List<Turn>,systemPrompt:String,trimContext:Boolean,noThinkMode:Boolean,singleImageOpenAi:Boolean,ollamaContext:String,ollamaKeepAlive:String,resolveAttachment:(StoredAttachmentReference)->String,onConnect:(Call)->Unit,onToken:suspend(String)->Unit){
+ ServerUrlValidator.requireSafeConnectionTransport(base)
  val context=if(trimContext)history.takeLast(10)else history;val ollama=apiProtocol=="ollama";val hasAudio=context.any{!it.audio.isNullOrBlank()||it.audioReference!=null};val useNativeOllama=ollama&&!hasAudio;val effectiveSystem=if(noThinkMode&&systemPrompt.isNotBlank())"$systemPrompt\n/no_think" else systemPrompt;val messages=JSONArray().put(JSONObject().put("role","system").put("content",effectiveSystem))
  var totalSentImages=0
  val lastImageTurnIdx=context.indexOfLast{it.images.isNotEmpty()||!it.image.isNullOrBlank()||it.imageReferences.isNotEmpty()}
