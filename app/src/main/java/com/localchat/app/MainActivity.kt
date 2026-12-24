@@ -755,7 +755,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
  var screen by remember{mutableStateOf(LanternScreen.CHAT)}
  var base by remember{mutableStateOf(prefs.getString("url","http://192.168.1.1:11434")!!)};var model by remember{mutableStateOf(prefs.getString("model","")!!)};var key by remember{mutableStateOf(prefs.getString("key","")!!)}
  var autoStart by remember{mutableStateOf(prefs.getBoolean("auto_start",false))};var autoRead by remember{mutableStateOf(prefs.getBoolean("auto_read",false))};var speechRate by remember{mutableFloatStateOf(prefs.getFloat("speech_rate",1f))};var systemPrompt by remember{mutableStateOf(prefs.getString("system_prompt","Answer clearly and concisely in natural spoken language. Avoid heavy markdown and symbols.")!!)}
- var cameraCountdown by remember{mutableIntStateOf(prefs.getInt("camera_countdown",0))};var cameraHaptics by remember{mutableStateOf(prefs.getBoolean("camera_haptics",true))};var volumeShutter by remember{mutableStateOf(prefs.getBoolean("volume_shutter",true))};var focusCues by remember{mutableStateOf(prefs.getBoolean("guided_focus_cues",true))};var focusHaptic by remember{mutableStateOf(prefs.getBoolean("focus_lock_haptic",true))};var focusSpeech by remember{mutableStateOf(prefs.getBoolean("focus_lock_speech",true))};var autoTorch by remember{mutableStateOf(prefs.getBoolean("auto_torch_low_light",false))};var handsfreeLoop by remember{mutableStateOf(prefs.getBoolean("handsfree_loop",false))};var quickChat by remember{mutableStateOf(prefs.getBoolean("quick_chat",false))};var volumeDownVoice by remember{mutableStateOf(prefs.getBoolean("volume_down_voice",true))};var ollamaContext by remember{mutableStateOf(prefs.getString("ollama_num_ctx","Auto")?:"Auto")};var ollamaKeepAlive by remember{mutableStateOf(prefs.getString("ollama_keep_alive","2h")?:"2h")};var koboldVersion by remember{mutableStateOf("")};var lmStudioContext by remember{mutableStateOf("")};var lmStudioStatus by remember{mutableStateOf("")};var lmStudioBusy by remember{mutableStateOf(false)};var ramInfo by remember{mutableStateOf("")};var ramBusy by remember{mutableStateOf(false)}
+ var cameraCountdown by remember{mutableIntStateOf(prefs.getInt("camera_countdown",0))};var cameraHaptics by remember{mutableStateOf(prefs.getBoolean("camera_haptics",true))};var volumeShutter by remember{mutableStateOf(prefs.getBoolean("volume_shutter",true))};var focusCues by remember{mutableStateOf(prefs.getBoolean("guided_focus_cues",true))};var focusHaptic by remember{mutableStateOf(prefs.getBoolean("focus_lock_haptic",true))};var focusSpeech by remember{mutableStateOf(prefs.getBoolean("focus_lock_speech",true))};var autoTorch by remember{mutableStateOf(prefs.getBoolean("auto_torch_low_light",false))};var handsfreeLoop by remember{mutableStateOf(prefs.getBoolean("handsfree_loop",false))};var quickChat by remember{mutableStateOf(prefs.getBoolean("quick_chat",false))};var volumeDownVoice by remember{mutableStateOf(prefs.getBoolean("volume_down_voice",true))};var ollamaContext by remember{mutableStateOf(prefs.getString("ollama_num_ctx","Auto")?:"Auto")};var ollamaKeepAlive by remember{mutableStateOf(prefs.getString("ollama_keep_alive","2h")?:"2h")};var koboldVersion by remember{mutableStateOf("")};var koboldDiagnostics by remember{mutableStateOf("")};var koboldDiagnosticsBusy by remember{mutableStateOf(false)};var lmStudioContext by remember{mutableStateOf("")};var lmStudioStatus by remember{mutableStateOf("")};var lmStudioBusy by remember{mutableStateOf(false)};var ramInfo by remember{mutableStateOf("")};var ramBusy by remember{mutableStateOf(false)}
  var prompts by remember{mutableStateOf(loadPromptPresets(prefs))};var promptTitle by remember{mutableStateOf("")};var promptDraft by remember{mutableStateOf("")};var promptImported by remember{mutableStateOf(false)};var editingPromptId by remember{mutableStateOf<String?>(null)};var selectedPrompt by remember{mutableStateOf(loadSelectedPromptId(prefs,prompts))};var ttsRefresh by remember{mutableIntStateOf(0)};var ttsReturnScreen by remember{mutableStateOf(LanternScreen.VOICE_SETTINGS)}
  var trimContext by remember{mutableStateOf(prefs.getBoolean("trim_context",true))};var omitImages by remember{mutableStateOf(prefs.getBoolean("omit_images",true))};var ultraLowRam by remember{mutableStateOf(prefs.getBoolean("ultra_low_ram",false))};var showSpeed by remember{mutableStateOf(prefs.getBoolean("show_speed",true))};var speakSpeed by remember{mutableStateOf(prefs.getBoolean("speak_speed",false))};var showOcr by remember{mutableStateOf(prefs.getBoolean("show_ocr",true))};var keepAwake by remember{mutableStateOf(prefs.getBoolean("keep_awake",true))};var audioCues by remember{mutableStateOf(prefs.getBoolean("audio_cues",true))};var singleImageOpenAi by remember{mutableStateOf(prefs.getBoolean("single_image_openai",false))}
  var stripThinkFromTts by remember{mutableStateOf(prefs.getBoolean("strip_think_tts",true))};var noThinkMode by remember{mutableStateOf(prefs.getBoolean("no_think_mode",false))};var streamTts by remember{mutableStateOf(prefs.getBoolean("stream_tts",true))};var combineTtsScreens by remember{mutableStateOf(prefs.getBoolean("combine_tts_screens",false))};var includeChatHistoryBackup by remember{mutableStateOf(false)}
@@ -1624,6 +1624,22 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      serverUrl=base,
      model=model,
      version=koboldVersion,
+     diagnostics=koboldDiagnostics,
+     diagnosticsBusy=koboldDiagnosticsBusy,
+     onCheckDiagnostics={
+      if(!koboldDiagnosticsBusy){
+       koboldDiagnosticsBusy=true
+       koboldDiagnostics="Checking KoboldCpp server capabilities…"
+       a.lifecycleScope.launch(Dispatchers.IO){
+        val result=runCatching{fetchKoboldCppDiagnostics(base,key)}
+        withContext(Dispatchers.Main){
+         koboldDiagnosticsBusy=false
+         koboldDiagnostics=result.getOrElse{"Diagnostics unavailable: "+it.message}
+         a.announce(koboldDiagnostics)
+        }
+       }
+      }
+     },
      onRefresh={connectAndLoadModels(base,key,false,screen,activeApiProtocol(),activeServerType())}
     )
     LanternScreen.LM_STUDIO_SETTINGS->LmStudioSettingsScreen(
@@ -1720,6 +1736,9 @@ if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null},tit
  serverUrl:String,
  model:String,
  version:String,
+ diagnostics:String,
+ diagnosticsBusy:Boolean,
+ onCheckDiagnostics:()->Unit,
  onRefresh:()->Unit
 ){
  Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
@@ -1728,7 +1747,9 @@ if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null},tit
   Text("KoboldCpp version: ${version.ifBlank{"Not reported"}}")
   Text("Loaded model: ${model.ifBlank{"No model reported"}}")
   Text("Chat transport: OpenAI-compatible /v1/chat/completions")
-  Text("KoboldCpp also provides a native KoboldAI API for sampler controls, token counting and generation management. Lantern will keep those controls separate from the OpenAI-compatible connection rather than mixing the two APIs.")
+  Text("KoboldCpp also provides a native KoboldAI API for sampler controls, token counting and generation management. Lantern keeps those controls separate from the OpenAI-compatible chat connection.")
+  Button(onClick=onCheckDiagnostics,enabled=!diagnosticsBusy,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){Text(if(diagnosticsBusy)"Checking…" else "Check capabilities and server load")}
+  if(diagnostics.isNotBlank())Text(diagnostics,Modifier.semantics{liveRegion=LiveRegionMode.Polite})
   OutlinedButton(onClick=onRefresh,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)){Text("Refresh server details")}
  }
 }
@@ -2115,6 +2136,43 @@ private suspend fun fetchModels(base:String,key:String,knownProtocol:String="",k
  }finally{c?.disconnect()}
 }
 private fun serverMessage(body:String):String=runCatching{val j=JSONObject(body);j.optJSONObject("error")?.optString("message")?.takeIf{it.isNotBlank()}?:j.optString("error").takeIf{it.isNotBlank()}?:body}.getOrDefault(body).ifBlank{"No error message returned by server."}
+private suspend fun fetchKoboldCppDiagnostics(base:String,key:String):String=withContext(Dispatchers.IO){
+ fun get(path:String):String?{
+  var connection:HttpURLConnection?=null
+  return try{
+   connection=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection
+   connection.connectTimeout=3000;connection.readTimeout=4000
+   if(key.isNotBlank())connection.setRequestProperty("Authorization","Bearer $key")
+   if(connection.responseCode !in 200..299)return null
+   connection.inputStream.bufferedReader().use{it.readText()}
+  }catch(error:Exception){
+   Log.d("LanternNetwork","KoboldCpp diagnostics endpoint=$path unavailable: ${error.message}")
+   null
+  }finally{runCatching{connection?.disconnect()}}
+ }
+ fun json(raw:String?):JSONObject?=raw?.let{runCatching{JSONObject(it)}.getOrNull()}
+ fun scalar(raw:String?):JSONObject?{
+  if(raw.isNullOrBlank())return null
+  json(raw)?.let{return it}
+  val value=raw.trim().trim('"').toIntOrNull()?:return null
+  return JSONObject().put("value",value)
+ }
+ val version=json(get("/api/extra/version"))
+ val props=json(get("/props"))
+ val context=scalar(get("/api/extra/true_max_context_length"))
+ val performance=json(get("/api/extra/perf"))
+ val details=ServerMetadataParser.parseKoboldCppDiagnostics(version,props,context,performance)
+ buildList{
+  details.version?.let{add("KoboldCpp $it")}
+  if(details.features.isNotEmpty())add("Features: ${details.features.joinToString(", ")}")
+  details.contextTokens?.let{add("Allocated context: $it tokens")}
+  details.visionInput?.let{add("Vision input: ${if(it)"supported" else "not reported"}")}
+  details.audioInput?.let{add("Audio input: ${if(it)"supported" else "not reported"}")}
+  details.queueLength?.let{add("Waiting requests: $it")}
+  details.lastTokensPerSecond?.let{add("Last generation speed: ${"%.1f".format(Locale.getDefault(),it)} tokens/s")}
+ }.joinToString(". ").ifBlank{"KoboldCpp responded, but did not return optional diagnostics."}
+}
+
 private suspend fun loadLmStudioModel(base:String,key:String,model:String,contextLength:String):String=withContext(Dispatchers.IO){
  require(model.isNotBlank()){"Select a model first."}
  val context=contextLength.trim().takeIf{it.isNotBlank()}?.toIntOrNull()
