@@ -55,6 +55,10 @@ class MainActivityTtsLifecycleTest {
         val replacementEngine = requireNotNull(ShadowTextToSpeech.getLastTextToSpeechInstance())
         assertTrue(shadowOf(oldEngine).isShutdown)
 
+        // A late initialisation result from the previous engine must not mark
+        // the replacement engine failed.
+        shadowOf(oldEngine).getOnInitListener().onInit(TextToSpeech.ERROR)
+        assertFalse(activity.ttsInitializationError)
         shadowOf(replacementEngine).getOnInitListener().onInit(TextToSpeech.SUCCESS)
 
         // A late callback from the old engine must not clear the replacement
