@@ -2229,6 +2229,20 @@ private suspend fun probe(base:String,key:String="",checkLmStudio:Boolean=true,q
  Log.i("LanternNetwork","probe success type=$openAiType endpoint=/v1/models models=${openAi.first.size}")
  Server(openAiName,norm,openAi.first,"openai",openAi.second,openAiType)
 }
+private fun throwIfProviderAuthenticationRejected(
+ connection: HttpURLConnection,
+ quickProbe: Boolean
+) {
+ if(quickProbe)return
+ val code=connection.responseCode
+ if(code!=401&&code!=403)return
+ val body=runCatching {
+  (connection.errorStream?:connection.inputStream)?.bufferedReader()?.use{it.readText()}
+ }.getOrNull().orEmpty()
+ val detail=serverMessage(body)
+ throw ProviderAuthenticationException(code,detail)
+}
+
 private fun readKoboldCppVersion(base:String,key:String="",quickProbe:Boolean=false):String?{
  var c:HttpURLConnection?=null
  return try{
@@ -2236,11 +2250,13 @@ private fun readKoboldCppVersion(base:String,key:String="",quickProbe:Boolean=fa
   c.connectTimeout=if(quickProbe)1000 else 2500;c.readTimeout=if(quickProbe)1500 else 4000
   if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
   val code=c.responseCode
+  throwIfProviderAuthenticationRejected(c,quickProbe)
   if(code !in 200..299)return null
   val payload=JSONObject(c.inputStream.bufferedReader().use{it.readText()})
   if(payload.optString("result")!="KoboldCpp")return null
   payload.optString("version").takeIf{it.isNotBlank()}
  }catch(e:Exception){
+  if(e is ProviderAuthenticationException&&!quickProbe)throw e
   Log.d("LanternNetwork","KoboldCpp fingerprint unavailable: ${e.message}")
   null
  }finally{runCatching{c?.disconnect()}}
@@ -2254,6 +2270,7 @@ private fun readLmStudioModels(base:String,key:String="",quickProbe:Boolean=fals
    c.connectTimeout=if(quickProbe)1000 else 2500;c.readTimeout=if(quickProbe)1500 else 4000
    if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
    val code=c.responseCode
+   throwIfProviderAuthenticationRejected(c,quickProbe)
    if(code !in 200..299){
     Log.d("LanternNetwork","LM Studio model discovery endpoint=$path HTTP $code")
     return@forEach
@@ -2272,6 +2289,7 @@ private fun readLmStudioModels(base:String,key:String="",quickProbe:Boolean=fals
     )
    }
   }catch(e:Exception){
+   if(e is ProviderAuthenticationException&&!quickProbe)throw e
    Log.d("LanternNetwork","LM Studio model discovery failed endpoint=$path: ${e.message}")
   }finally{
    runCatching{c?.disconnect()}
@@ -2286,9 +2304,12 @@ private fun readLanternKbHealth(base:String,key:String,quickProbe:Boolean=false)
   c.connectTimeout=if(quickProbe)1000 else 2500
   c.readTimeout=if(quickProbe)1500 else 4000
   if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
-  if(c.responseCode !in 200..299)return null
+  val code=c.responseCode
+  throwIfProviderAuthenticationRejected(c,quickProbe)
+  if(code !in 200..299)return null
   ServerMetadataParser.parseLanternKbHealth(JSONObject(c.inputStream.bufferedReader().use{it.readText()}))
  }catch(e:Exception){
+  if(e is ProviderAuthenticationException&&!quickProbe)throw e
   Log.d("LanternNetwork","LanternKB fingerprint unavailable: ${e.message}")
   null
  }finally{runCatching{c?.disconnect()}}
@@ -2299,12 +2320,17 @@ private fun readModelEndpoint(base:String,path:String,arrayKey:String,key:String
   c=URL(base.trimEnd('/')+path).openConnection() as HttpURLConnection;c?.instanceFollowRedirects=false
   c.connectTimeout=if(quickProbe)1000 else 2500;c.readTimeout=if(quickProbe)1500 else 4000
   if(key.isNotBlank()){ServerUrlValidator.requireSafeBearerTransport(base,key);c.setRequestProperty("Authorization","Bearer $key")}
-  if(c.responseCode !in 200..299)return null
+  val code=c.responseCode
+  throwIfProviderAuthenticationRejected(c,quickProbe)
+  if(code !in 200..299)return null
   val json=JSONObject(c.inputStream.bufferedReader().use{it.readText()})
   val catalogue=ServerMetadataParser.parseOpenAiModelCatalog(json,arrayKey)?:return null
   val models=catalogue.models.map{item->ModelOption(item.id,item.loaded,capabilitySummary=item.capabilitySummary)}
   models to catalogue.hasAvailabilityMetadata
- }catch(_:Exception){null}finally{runCatching{c?.disconnect()}}
+ }catch(error:Exception){
+  if(error is ProviderAuthenticationException&&!quickProbe)throw error
+  null
+ }finally{runCatching{c?.disconnect()}}
 }
 private fun fetchLoadedModelIds(base:String,key:String):Pair<Boolean,Set<String>>{
  val endpoint=base.trimEnd('/')+"/openai/loadedmodels"
