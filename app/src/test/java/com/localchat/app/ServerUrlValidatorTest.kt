@@ -35,6 +35,32 @@ class ServerUrlValidatorTest {
         assertEquals("", ServerUrlValidator.normalize("   "))
     }
 
+    @Test fun acceptsBearerKeysOverHttps() {
+        ServerUrlValidator.requireSafeBearerTransport("https://inference.example:8443", "secret")
+    }
+
+    @Test fun acceptsBearerKeysForPrivateLanAndLocalHosts() {
+        listOf(
+            "http://192.168.1.20:11434",
+            "http://10.0.0.8:8080",
+            "http://172.31.5.4:5000",
+            "http://127.0.0.1:11434",
+            "http://acer.local:8080",
+            "http://[fd00::20]:8080"
+        ).forEach { url -> ServerUrlValidator.requireSafeBearerTransport(url, "secret") }
+    }
+
+    @Test fun rejectsBearerKeysOverPublicCleartextHttp() {
+        val failure = runCatching {
+            ServerUrlValidator.requireSafeBearerTransport("http://inference.example:8080", "secret")
+        }.exceptionOrNull()
+        assertTrue(failure is IllegalArgumentException)
+    }
+
+    @Test fun blankKeysDoNotTriggerTransportRestrictions() {
+        ServerUrlValidator.requireSafeBearerTransport("http://inference.example:8080", "")
+    }
+
     @Test fun acceptsHostnameWithoutExplicitPort() {
         assertTrue(ServerUrlValidator.normalize("inference.example").startsWith("http://"))
     }
