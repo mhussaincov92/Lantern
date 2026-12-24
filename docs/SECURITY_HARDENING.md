@@ -105,6 +105,7 @@ The JSON format remains a *settings-transfer convenience*, not the full backup f
 - Export recursively removes key, API-key, token, authorization, password, secret and credential fields from saved-server JSON.
 - Import of older JSON backups ignores embedded secrets.
 - A matching key already present locally is retained only when the imported saved-server URL matches the existing server URL.
+- If an imported settings file changes the active server URL, the active top-level key is cleared. A key is never carried from the previous active endpoint to a new URL.
 - New or unmatched server profiles import without credentials.
 - Other safe settings and optional text-only history remain supported.
 
@@ -118,7 +119,7 @@ The manifest now uses both legacy full-backup rules and Android 12+ data-extract
 
 ## 4. Network transport security
 
-Lantern needs HTTP support for local Ollama and other LAN-only inference servers, many of which do not offer HTTPS. Removing all cleartext support would break legitimate home-LAN use cases, so the code now applies an address policy.
+Lantern needs HTTP support for local Ollama and other LAN-only inference servers, many of which do not offer HTTPS. Removing all cleartext support would break legitimate home-LAN use cases, so the code now applies an address policy and an endpoint-bound credential policy.
 
 ### Permitted over HTTP
 
@@ -135,6 +136,18 @@ These are still **unencrypted** connections. Other devices able to observe the L
 A public fully qualified host is blocked before a request is sent, regardless of whether an API key is configured. This avoids leaking prompts and image/audio payloads, not merely the Authorization header.
 
 HTTPS endpoints remain allowed.
+
+### Endpoint-bound credentials
+
+The active API key is not a general app-wide password. It belongs to the server URL it was entered for.
+
+- Selecting a discovered server resolves a credential only from a saved profile with that exact normalized URL, or from the active key if the URL is unchanged.
+- Editing a manual server URL clears the pending key field.
+- A new host on the same port does not receive the old host's key.
+- Automatic reconnect after an IP/host change tries the new endpoint without the old credential unless an exact saved profile exists for that new URL.
+- If a user changes the active URL through settings restore, the active key is cleared.
+
+This prevents accidental bearer-token forwarding when discovery finds another service on a familiar port, or a DHCP address changes.
 
 ### Redirects
 
