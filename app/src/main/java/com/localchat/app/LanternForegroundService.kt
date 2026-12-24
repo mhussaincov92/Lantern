@@ -106,7 +106,7 @@ class LanternForegroundService : Service() {
                 "Lantern active session",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Keeps local AI generation and speech playback active in the background"
+                description = "Shows while Lantern is generating a model response"
                 setShowBadge(false)
             }
             nm.createNotificationChannel(channel)
