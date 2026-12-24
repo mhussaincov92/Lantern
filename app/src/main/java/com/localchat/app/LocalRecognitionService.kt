@@ -8,9 +8,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognitionService
 import android.speech.SpeechRecognizer
 
-// The permission and Settings key exist in Android's platform contract but
-// are not exposed as public SDK constants at this compileSdk level.
-private const val BIND_SPEECH_RECOGNITION_PERMISSION = "android.permission.BIND_SPEECH_RECOGNITION"
+// The legacy VoiceInteractionService contract reads this hidden Secure setting.
 private const val VOICE_RECOGNITION_SERVICE_SETTING = "voice_recognition_service"
 
 /**

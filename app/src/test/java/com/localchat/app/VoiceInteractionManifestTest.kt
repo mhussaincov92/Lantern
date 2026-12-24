@@ -7,6 +7,7 @@ import android.service.voice.VoiceInteractionService
 import android.service.voice.VoiceInteractionSessionService
 import android.util.Xml
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -77,16 +78,13 @@ class VoiceInteractionManifestTest {
     }
 
     @Test
-    fun legacyRecognitionBridgeIsProtectedAndNotSelectableAsTheDeviceDefault() {
+    fun legacyRecognitionBridgeIsExportedWithoutSystemOnlyBindingPermission() {
         val recognitionService = packageManager.getServiceInfo(
             ComponentName(context, LocalRecognitionService::class.java),
             PackageManager.GET_META_DATA
         )
         assertTrue(recognitionService.exported)
-        assertEquals(
-            Manifest.permission.BIND_VOICE_INTERACTION,
-            recognitionService.permission
-        )
+        assertNull(recognitionService.permission)
 
         val metadata = requireNotNull(recognitionService.metaData)
         val xmlResource = metadata.getInt(android.speech.RecognitionService.SERVICE_META_DATA)
