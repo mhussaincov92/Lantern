@@ -79,7 +79,7 @@ class VoiceInteractionManifestTest {
             0
         )
         val sessionServices = packageManager.queryIntentServices(
-            android.content.Intent(VoiceInteractionSessionService.SERVICE_INTERFACE),
+            android.content.Intent("android.service.voice.VoiceInteractionSessionService"),
             0
         )
 
