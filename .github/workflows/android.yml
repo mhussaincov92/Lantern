@@ -37,6 +37,15 @@ jobs:
       - name: Run JVM tests and assemble debug APK
         run: bash ./gradlew --no-daemon testDebugUnitTest assembleDebug
 
+      - name: Upload JVM test reports
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: lantern-jvm-test-reports
+          path: app/build/test-results/testDebugUnitTest/*.xml
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v5
         with:
