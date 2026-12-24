@@ -36,7 +36,7 @@ It intentionally does **not** claim that Lantern is now a full agent or a comple
 - Numeric look-alikes such as a public hostname beginning with `192.168.1.5.` and integer/hex IPv4 aliases are not treated as private LAN hosts.
 - TTS playback now requests the Android `mediaPlayback` foreground-service type; active model generation requests `dataSync`, and simultaneous work requests both. The Wi-Fi lock is held only while generation is active.
 - Android 15+ `Service.onTimeout(startId, fgsType)` is handled for `dataSync`: the current OkHttp generation call is cancelled through the process-level Application owner within the system grace period, while an active TTS response can retain `mediaPlayback` without retaining `dataSync`.
-- Stale timeout callbacks are ignored when a newer service start has arrived.
+- A data-sync timeout is always honored for the foreground-service type; it cancels the active generation and does not rely on an Activity start ID to decide whether the system deadline still applies.
 - CPU and Wi-Fi wake locks use six-hour maximum leases as a fail-safe; the Wi-Fi lock is held only during generation.
 - The assistant entry surface uses density-independent padding and 56 dp actions for consistent touch targets.
 - Focused tests cover credential redaction, local credential retention, credential encryption/tampering, Assist launch tokens and transport policy.
