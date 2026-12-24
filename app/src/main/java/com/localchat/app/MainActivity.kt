@@ -1244,7 +1244,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
       livenessJob=a.lifecycleScope.launch(Dispatchers.IO){
        var consecutiveFailures=0
        while(isActive&&busy){
-        delay(15_000)
+        delay(StreamLivenessPolicy.PROBE_INTERVAL_MS)
         if(!busy)break
         if(!RuntimePowerPolicy.shouldProbeNetwork(isDeviceIdleMode(ctx))){
          withContext(Dispatchers.Main){
@@ -1254,7 +1254,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
          continue
         }
         val idleForMs=System.currentTimeMillis()-lastStreamActivity.get()
-        if(idleForMs<60_000L){
+        if(!StreamLivenessPolicy.shouldProbe(idleForMs)){
          consecutiveFailures=0
          if(firstToken==0L&&System.currentTimeMillis()-started>=15_000L){
           withContext(Dispatchers.Main){if(busy&&firstToken==0L&&liveStatus!="Model loading or analyzing…")liveStatus="Model loading or analyzing…"}
@@ -1266,7 +1266,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
          consecutiveFailures=0
         }else{
          consecutiveFailures++
-         if(consecutiveFailures>=2){
+         if(StreamLivenessPolicy.shouldDeclareDisconnected(consecutiveFailures)){
           withContext(Dispatchers.Main){
            triggerDisconnect("The server stopped responding during this request. The question and any partial reply are being saved; Lantern will not automatically resend it.")
           }
