@@ -2721,7 +2721,7 @@ private suspend fun fetchModels(base:String,key:String,knownProtocol:String="",k
 }
 private fun readBoundedUtf8(input:InputStream,maxBytes:Int):String{
  require(maxBytes>0){"Response size limit must be positive"}
- input.use{stream->
+ return input.use{stream->
   val output=ByteArrayOutputStream(minOf(maxBytes,8192))
   val buffer=ByteArray(8192)
   var total=0
