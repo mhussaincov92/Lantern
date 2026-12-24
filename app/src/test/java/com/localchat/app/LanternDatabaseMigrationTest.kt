@@ -41,6 +41,23 @@ class LanternDatabaseMigrationTest {
     }
 
     @Test
+    fun configuresDurableWalTransactionsAndBoundedBusyWait() {
+        database = LanternDatabase(context)
+        val db = database!!.writableDatabase
+
+        val journalMode = db.rawQuery("PRAGMA journal_mode", null)
+            .use { cursor -> cursor.moveToFirst(); cursor.getString(0).lowercase() }
+        val synchronous = db.rawQuery("PRAGMA synchronous", null)
+            .use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+        val busyTimeout = db.rawQuery("PRAGMA busy_timeout", null)
+            .use { cursor -> cursor.moveToFirst(); cursor.getInt(0) }
+
+        assertEquals("wal", journalMode)
+        assertEquals(2, synchronous) // SQLite FULL synchronous mode.
+        assertEquals(5000, busyTimeout)
+    }
+
+    @Test
     fun versionOneUpgradePreservesRowsAndAssignsAttachmentPositionsInRowOrder() {
         createVersionOneDatabase()
 
