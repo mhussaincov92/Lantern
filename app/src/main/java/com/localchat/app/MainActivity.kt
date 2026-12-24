@@ -1264,7 +1264,19 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
          }
          continue
         }
-        val alive=checkServerLiveness(requestBase,requestKey,requestApiProtocol,requestServerType)
+        val alive=try{
+         checkServerLiveness(requestBase,requestKey,requestApiProtocol,requestServerType)
+        }catch(error:Exception){
+         if(error is CancellationException)throw error
+         if(ReconnectPolicy.outcomeForFailure(error)==ReconnectAttemptOutcome.WAIT_FOR_USER){
+          withContext(Dispatchers.Main){
+           reconnectRequiresUserAction=true
+           triggerDisconnect("The server's TLS certificate or HTTP protocol could not be verified: ${error.message?:error.javaClass.simpleName}. Review the server URL and certificate before reconnecting.")
+          }
+          break
+         }
+         false
+        }
         if(alive){
          consecutiveFailures=0
         }else{
@@ -1501,12 +1513,30 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     var lastSubnetScanAt=0L
     var lastAnnouncedCandidateKeys=emptySet<String>()
     while(isActive){
-     val alive=checkServerLiveness(
-      reconnectBase,
-      reconnectKey,
-      reconnectProtocol,
-      reconnectServerType
-     )
+     val alive=try{
+      checkServerLiveness(
+       reconnectBase,
+       reconnectKey,
+       reconnectProtocol,
+       reconnectServerType
+      )
+     }catch(error:Exception){
+      if(error is CancellationException)throw error
+      if(ReconnectPolicy.outcomeForFailure(error)==ReconnectAttemptOutcome.WAIT_FOR_USER){
+       withContext(Dispatchers.Main){
+        reconnectRequiresUserAction=true
+        val message="Lantern cannot verify the server's TLS certificate or HTTP protocol: ${error.message?:error.javaClass.simpleName}. Review Server Setup before reconnecting."
+        serverStatus=message
+        connectionBanner=message
+        if(lastReconnectFailureMessage!=message){
+         lastReconnectFailureMessage=message
+         announce(message)
+        }
+       }
+       break
+      }
+      false
+     }
      if(alive){
       when(handleReconnected(reconnectBase,reconnectProtocol,reconnectServerType)){
        ReconnectAttemptOutcome.CONNECTED,
@@ -2364,6 +2394,7 @@ private fun isHttpEndpointResponding(base:String,path:String,key:String):Boolean
   }
   EndpointReachabilityPolicy.hasHttpResponse(connection.responseCode)
  }catch(error:Exception){
+  if(ReconnectPolicy.outcomeForFailure(error)==ReconnectAttemptOutcome.WAIT_FOR_USER)throw error
   false
  }finally{
   runCatching{connection?.disconnect()}
@@ -2401,6 +2432,7 @@ private suspend fun checkServerLiveness(base:String,key:String,apiProtocol:Strin
   reachable
  }catch(e:Exception){
   Log.w("LanternNetwork","liveness failed type=${serverType.ifBlank{"unknown"}} endpoint=$path: ${e.message}")
+  if(ReconnectPolicy.outcomeForFailure(e)==ReconnectAttemptOutcome.WAIT_FOR_USER)throw e
   false
  }finally{
   runCatching{c?.disconnect()}
