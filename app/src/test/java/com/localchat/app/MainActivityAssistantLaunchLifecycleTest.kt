@@ -29,6 +29,15 @@ class MainActivityAssistantLaunchLifecycleTest {
         AssistantLaunchToken.clearForTest()
     }
 
+    private fun deliverNewIntent(intent: Intent) {
+        val method = MainActivity::class.java.getDeclaredMethod(
+            "onNewIntent",
+            Intent::class.java
+        )
+        method.isAccessible = true
+        method.invoke(activity, intent)
+    }
+
     @Test
     fun validOneUseTokenAuthorisesColdAssistantLaunch() {
         val token = AssistantLaunchToken.issue()
@@ -78,14 +87,14 @@ class MainActivityAssistantLaunchLifecycleTest {
         val firstToken = AssistantLaunchToken.issue()
         val firstIntent = Intent(Intent.ACTION_ASSIST)
             .putExtra(AssistantLaunchToken.EXTRA, firstToken)
-        activity.onNewIntent(firstIntent)
+        deliverNewIntent(firstIntent)
 
         assertEquals(1, activity.assistantLaunchVersion)
-        activity.onNewIntent(firstIntent)
+        deliverNewIntent(firstIntent)
         assertEquals(1, activity.assistantLaunchVersion)
 
         val secondToken = AssistantLaunchToken.issue()
-        activity.onNewIntent(
+        deliverNewIntent(
             Intent(Intent.ACTION_ASSIST).putExtra(AssistantLaunchToken.EXTRA, secondToken)
         )
         assertEquals(2, activity.assistantLaunchVersion)
@@ -97,7 +106,7 @@ class MainActivityAssistantLaunchLifecycleTest {
         activity = requireNotNull(controller).get()
         val validToken = AssistantLaunchToken.issue()
 
-        activity.onNewIntent(
+        deliverNewIntent(
             Intent(Intent.ACTION_ASSIST).putExtra(
                 AssistantLaunchToken.EXTRA,
                 "untrusted-value"
@@ -114,7 +123,7 @@ class MainActivityAssistantLaunchLifecycleTest {
         activity = requireNotNull(controller).get()
         val token = AssistantLaunchToken.issue()
 
-        activity.onNewIntent(
+        deliverNewIntent(
             Intent(Intent.ACTION_VIEW).putExtra(AssistantLaunchToken.EXTRA, token)
         )
 
