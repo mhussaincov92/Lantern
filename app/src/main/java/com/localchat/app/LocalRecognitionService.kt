@@ -1,13 +1,16 @@
 package com.localchat.app
 
-import android.Manifest
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognitionService
 import android.speech.SpeechRecognizer
+
+// The permission and Settings key exist in Android's platform contract but
+// are not exposed as public SDK constants at this compileSdk level.
+private const val BIND_SPEECH_RECOGNITION_PERMISSION = "android.permission.BIND_SPEECH_RECOGNITION"
+private const val VOICE_RECOGNITION_SERVICE_SETTING = "voice_recognition_service"
 
 /**
  * Compatibility bridge for the RecognitionService required by the legacy
@@ -136,7 +139,7 @@ class LocalRecognitionService : RecognitionService() {
                 val info = resolveInfo.serviceInfo ?: return@mapNotNull null
                 if (!info.exported ||
                     info.packageName == packageName ||
-                    info.permission != Manifest.permission.BIND_SPEECH_RECOGNITION
+                    info.permission != BIND_SPEECH_RECOGNITION_PERMISSION
                 ) {
                     return@mapNotNull null
                 }
@@ -146,7 +149,7 @@ class LocalRecognitionService : RecognitionService() {
         val configured = ComponentName.unflattenFromString(
             Settings.Secure.getString(
                 contentResolver,
-                Settings.Secure.VOICE_RECOGNITION_SERVICE
+                VOICE_RECOGNITION_SERVICE_SETTING
             )
         )
         return RecognitionServiceDelegatePolicy.choose(
