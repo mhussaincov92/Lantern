@@ -1,6 +1,6 @@
 # Lantern full backup and restore design
 
-> Status: version-1 AES-GCM/PBKDF2 envelope, streaming ZIP writer, strict bounded ZIP reader/extractor, and a transactionally consistent logical SQLite snapshot are implemented with focused tests. The maintainer has locally verified the crypto/ZIP writer and, most recently, the SQLite snapshot fix plus the full current test/build suite. The new ZIP reader/extractor tests are committed but still require a local Gradle run. Attachment/settings packaging, staged database/settings validation, crash-recoverable restore, and UI integration remain outstanding.
+> Status: version-1 AES-GCM/PBKDF2 envelope, streaming ZIP writer, strict bounded ZIP reader/extractor, and a transactionally consistent logical SQLite snapshot are implemented with focused tests. The current Android security branch adds credential-at-rest encryption, credential-free JSON transfer, SQLite WAL, and OS backup exclusions. A successful current-head Gradle/CI run and physical-device validation are still required before treating this branch as release-verified. Attachment/settings packaging, staged database/settings validation, crash-recoverable restore, and UI integration remain outstanding.
 > Scope: Android repository `mhussaincov92/Lantern`. The current security implementation is isolated on `fix/assistant-security-hardening`, based on `work/android-backend-interop`.
 > This document describes the full encrypted archive. It does not change or replace the existing JSON settings import/export format.
 
@@ -67,6 +67,8 @@ Do not store absolute paths, SAF URIs, device-specific paths, passwords, or deri
 - This is not yet a complete archive workflow. There is no ZIP reader, manifest parser/validator, extraction, SQLite snapshot, attachment enumeration, settings snapshot, SAF flow, or restore path. No live data is currently exported by this class.
 
 ## SQLite snapshot implementation
+
+`LanternDatabase` now enables SQLite write-ahead logging (WAL). This allows conversation/history readers to keep a consistent read view while the short response-checkpoint write transactions proceed. WAL does not replace transaction boundaries and is not itself a backup strategy.
 
 `BackupDatabaseSnapshot.create(source, destination)` creates a new independent SQLite database by copying the current schema and rows inside a source `SQLiteDatabase.beginTransaction()` transaction.
 
