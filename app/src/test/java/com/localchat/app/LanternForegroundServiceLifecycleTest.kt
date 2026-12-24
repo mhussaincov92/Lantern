@@ -282,6 +282,32 @@ class LanternForegroundServiceLowPowerStandbyTest {
         assertEquals(0, shadowOf(wifiManager).getActiveLockCount())
     }
 
+    @Test
+    fun togglingLowPowerStandbyWhileScreenOffReleasesAndRestoresTheCpuWakeLock() {
+        startService(lowPowerStandbyExempt = false)
+
+        val app = RuntimeEnvironment.getApplication()
+        val powerManager = service.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val wifiManager = service.getSystemService(Context.WIFI_SERVICE) as WifiManager
+
+        assertEquals(null, ShadowPowerManager.getLatestWakeLock())
+        assertEquals(0, shadowOf(wifiManager).getActiveLockCount())
+
+        shadowOf(powerManager).setLowPowerStandbyEnabled(false)
+        app.sendBroadcast(Intent(PowerManager.ACTION_LOW_POWER_STANDBY_ENABLED_CHANGED))
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val wakeLock = requireNotNull(ShadowPowerManager.getLatestWakeLock())
+        assertTrue(wakeLock.isHeld)
+
+        shadowOf(powerManager).setLowPowerStandbyEnabled(true)
+        app.sendBroadcast(Intent(PowerManager.ACTION_LOW_POWER_STANDBY_ENABLED_CHANGED))
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertFalse(wakeLock.isHeld)
+        assertEquals(0, shadowOf(wifiManager).getActiveLockCount())
+    }
+
     private fun startService(lowPowerStandbyExempt: Boolean) {
         val app = RuntimeEnvironment.getApplication()
         ShadowPowerManager.clearWakeLocks()
