@@ -24,7 +24,9 @@ internal object AttachmentBase64Reader {
             "Attachment read limit must be between 1 byte and the global safety limit"
         }
         expectedByteSize?.let {
-            require(it >= 0) { "Expected attachment size must not be negative" }
+            require(it in 0..maxBytes) {
+                "Expected attachment size is outside the supported range"
+            }
         }
 
         val digest = MessageDigest.getInstance("SHA-256")
