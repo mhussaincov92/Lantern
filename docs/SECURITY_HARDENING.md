@@ -34,8 +34,10 @@ It intentionally does **not** claim that Lantern is now a full agent or a comple
 - Private/local HTTP remains supported for local inference servers but is explicitly warned as unencrypted.
 - Automatic redirects are disabled for HTTP probes and the OkHttp chat client to prevent HTTPS-to-HTTP downgrade/redirect leakage.
 - Numeric look-alikes such as a public hostname beginning with `192.168.1.5.` and integer/hex IPv4 aliases are not treated as private LAN hosts.
-- TTS playback now requests the Android `mediaPlayback` foreground-service type; active model generation requests `dataSync`, and simultaneous work requests both. The Wi-Fi lock is held only while generation is active.
-- Android 15+ `Service.onTimeout(startId, fgsType)` is handled for `dataSync`: the current OkHttp generation call is cancelled through the process-level Application owner within the system grace period, while an active TTS response can retain `mediaPlayback` without retaining `dataSync`.
+- Model generation and TTS now use separate foreground services: the generation component declares only `dataSync`, while the speech component declares only `mediaPlayback`. Each has its own notification and start/stop lifecycle.
+- Android 15+ `Service.onTimeout(startId, fgsType)` is handled for `dataSync`: the current OkHttp generation call is cancelled, locks are released, and the generation service calls `stopSelf()` immediately. The independent speech service is not part of that timeout path and can continue to represent active TTS playback.
+- Partial CPU wake locks are bounded to six-hour leases. Wi-Fi locks are used only on API 26–33, where high-performance mode can keep the radio active with the screen off; API 34+ remaps that mode to foreground-only low-latency behavior, so Lantern does not acquire an ineffective Wi-Fi lock there.
+- Chat streaming now has a five-minute per-read idle timeout plus stream-activity tracking. Liveness probes are deferred while bytes are actively arriving, so long reasoning streams are not interrupted by unnecessary model-list polls.
 - A data-sync timeout is always honored for the foreground-service type; it cancels the active generation and does not rely on an Activity start ID to decide whether the system deadline still applies.
 - CPU and Wi-Fi wake locks use six-hour maximum leases as a fail-safe; the Wi-Fi lock is held only during generation.
 - The assistant entry surface uses density-independent padding and 56 dp actions for consistent touch targets.
@@ -205,7 +207,7 @@ A future full archive must decrypt the device-bound credential only inside the p
 - One-use Assist token, expiry, blank and wrong-token behavior.
 - HTTPS, private LAN HTTP, explicit local DNS suffixes, public HTTP, public numeric-host aliases and no-key public HTTP transport decisions.
 - Active-key reuse only for the same URL, exact saved-profile key resolution, and no key reuse for newly discovered same-port hosts or IP changes.
-- Generation-only, speech-only and combined foreground-service type selection.
+- Generation-only `dataSync` and speech-only `mediaPlayback` type selection, plus API-level Wi-Fi lock policy.
 
 GitHub Actions workflow on this branch runs:
 
