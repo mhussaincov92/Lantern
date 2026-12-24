@@ -213,6 +213,7 @@ class LanternForegroundService : Service() {
             }
             lastActive = true
             val status = when {
+                generating && speaking -> "Lantern is generating a response and speaking…"
                 generating -> "Lantern is generating a response…"
                 else -> "Lantern is speaking…"
             }
