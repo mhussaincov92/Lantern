@@ -44,6 +44,9 @@ internal class AttachmentStore(context: Context) {
             "audio/mp4" -> "m4a"
             else -> if (type == "image") "img" else "audio"
         }
+        require(encoded.length.toLong() <= AttachmentFileWriter.MAX_ENCODED_INPUT_CHARS) {
+            "Encoded attachment exceeds the supported size limit"
+        }
         val name = "${UUID.randomUUID()}.$extension"
         val encodedBytes = encoded.toByteArray(Charsets.US_ASCII)
         val metadata = try {
@@ -70,8 +73,13 @@ internal class AttachmentStore(context: Context) {
     ): ByteArray {
         val file = resolve(relativePath)
         if (!file.isFile) throw IllegalStateException("Attachment file is missing: $relativePath")
+        check(file.length() <= AttachmentFileWriter.MAX_ATTACHMENT_BYTES) {
+            "Attachment exceeds the supported size limit: $relativePath"
+        }
         expectedByteSize?.let { expected ->
-            require(expected >= 0) { "Expected attachment size must not be negative" }
+            require(expected in 0..AttachmentFileWriter.MAX_ATTACHMENT_BYTES) {
+                "Expected attachment size is outside the supported range"
+            }
             check(file.length() == expected) {
                 "Attachment size verification failed: $relativePath"
             }
@@ -98,8 +106,13 @@ internal class AttachmentStore(context: Context) {
     ): String {
         val file = resolve(relativePath)
         if (!file.isFile) throw IllegalStateException("Attachment file is missing: $relativePath")
+        check(file.length() <= AttachmentFileWriter.MAX_ATTACHMENT_BYTES) {
+            "Attachment exceeds the supported size limit: $relativePath"
+        }
         expectedByteSize?.let { expected ->
-            require(expected >= 0) { "Expected attachment size must not be negative" }
+            require(expected in 0..AttachmentFileWriter.MAX_ATTACHMENT_BYTES) {
+                "Expected attachment size is outside the supported range"
+            }
             check(file.length() == expected) {
                 "Attachment size verification failed: $relativePath"
             }
