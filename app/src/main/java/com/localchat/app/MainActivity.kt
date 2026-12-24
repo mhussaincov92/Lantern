@@ -1246,7 +1246,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
        while(isActive&&busy){
         delay(15_000)
         if(!busy)break
-        if(isDeviceIdleMode(ctx)){
+        if(!RuntimePowerPolicy.shouldProbeNetwork(isDeviceIdleMode(ctx))){
          withContext(Dispatchers.Main){
           deviceIdleMode=true
           if(busy)liveStatus="Waiting for Android battery idle mode to end…"
@@ -1479,7 +1479,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    // Cancel the previous attempt before evaluating the new guard. Otherwise a
    // stale loop can survive when the endpoint reconnects or manual testing starts.
    reconnectJob?.cancel()
-   if(!disconnected||busy||finalizingTurn||testing||reconnectRequiresUserAction||deviceIdleMode||!networkAvailable||base.isBlank())return@LaunchedEffect
+   if(!RuntimePowerPolicy.shouldAttemptAutomaticReconnect(disconnected,busy,finalizingTurn,testing,reconnectRequiresUserAction,deviceIdleMode,networkAvailable,base))return@LaunchedEffect
 
    // Snapshot the endpoint and credentials on Main. A network scan must never
    // redirect this loop to some other host merely because it answers on the
