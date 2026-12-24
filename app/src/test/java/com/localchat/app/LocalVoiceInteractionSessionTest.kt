@@ -3,11 +3,13 @@ package com.localchat.app
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.TextView
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -35,6 +37,7 @@ class LocalVoiceInteractionSessionTest {
         shadow = Shadow.extract(session)
         shadow.create()
         session.show(Bundle(), 0)
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
     @After
@@ -47,8 +50,13 @@ class LocalVoiceInteractionSessionTest {
     fun createsAccessiblePaneWithHeadingStatusAndNamedActions() {
         assertTrue(shadow.isWindowShowing)
 
-        val root = requireNotNull(requireNotNull(session.window).window).decorView
-        assertTrue(root.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_YES)
+        val decor = requireNotNull(requireNotNull(session.window).window).decorView
+        val pane = descendants(decor)
+            .filterIsInstance<android.widget.LinearLayout>()
+            .firstOrNull { Build.VERSION.SDK_INT < 28 || it.accessibilityPaneTitle == "Lantern assistant" }
+        assertNotNull(pane)
+        val root = requireNotNull(pane)
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, root.importantForAccessibility)
         if (Build.VERSION.SDK_INT >= 28) {
             assertEquals("Lantern assistant", root.accessibilityPaneTitle)
         }
@@ -68,7 +76,7 @@ class LocalVoiceInteractionSessionTest {
 
         val buttons = descendants(root).filterIsInstance<Button>()
         assertEquals(
-            listOf("Open Lantern chat", "Dismiss"),
+            listOf("Open Lantern chat", "Dismiss Lantern assistant"),
             buttons.map { it.contentDescription.toString() }
         )
         assertTrue(buttons.all { it.minHeight >= dp(56) })
@@ -95,7 +103,7 @@ class LocalVoiceInteractionSessionTest {
 
     @Test
     fun dismissHidesSessionWithoutLaunchingChatOrIssuingToken() {
-        findButton("Dismiss").performClick()
+        findButton("Dismiss Lantern assistant").performClick()
 
         assertTrue(shadow.voiceActivityIntents.isEmpty())
         assertFalse(shadow.isWindowShowing)
