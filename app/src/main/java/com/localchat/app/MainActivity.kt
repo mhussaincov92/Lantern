@@ -554,6 +554,8 @@ class MainActivity:ComponentActivity(){
 
  private fun handleVoiceRecognitionEnd(){
   if(!voiceRecognitionActive)return
+  voiceTranscript.appendFinal(voicePartialText)
+  voicePartialText=null
   if(voiceStopRequested){
    finishVoiceInput()
   }else{
