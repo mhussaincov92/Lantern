@@ -8,6 +8,7 @@ on:
       - work/android-backend-interop
       - fix/assistant-security-hardening
       - fix/voice-input-and-discovery
+      - fix/accessibility-voice-and-kb-discovery-review
   pull_request:
     branches:
       - main
