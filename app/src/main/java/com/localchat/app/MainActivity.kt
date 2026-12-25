@@ -328,7 +328,7 @@ class MainActivity:ComponentActivity(){
    runOnUiThread{
     if(generation!=ttsGeneration)return@runOnUiThread
     if(result==TextToSpeech.SUCCESS){
-     Log.i("LanternTTS","selected engine initialised requested=${enginePackage?.takeIf{it.isNotBlank()}?:"system-default"} frameworkDefault=${tts.defaultEngine}")
+     Log.i("LanternTTS","selected engine initialised requested=${enginePackage?.takeIf{it.isNotBlank()}?:"system-default"} systemDefault=${tts.defaultEngine}")
      runCatching{tts.setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ASSISTANT).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build());tts.language=Locale.getDefault();tts.setSpeechRate(speechRateValue);activeVoiceName?.let{name->tts.voices?.firstOrNull{it.name==name}?.let{tts.voice=it}}}
      availableTtsEngines=runCatching{val engines=tts.engines.distinctBy{it.name};val labels=engines.groupingBy{it.label?.takeIf(String::isNotBlank)?:it.name}.eachCount();engines.map{engine->val label=engine.label?.takeIf(String::isNotBlank)?:engine.name;engine.name to if((labels[label]?:0)>1)"$label (${engine.name.substringAfterLast('.')})" else label}}.getOrDefault(emptyList())
      availableTtsVoices=runCatching{tts.voices.orEmpty().sortedWith(compareBy<Voice>{it.locale.displayName}.thenBy{it.name}).map{val extra=if(it.locale.country.equals("GB",ignoreCase=true))" UK" else "";TtsVoiceOption(it.name,"${it.locale.displayName} · ${it.name}","${it.locale.displayName} ${it.locale.toLanguageTag()}$extra ${it.name}")}}.getOrDefault(emptyList())
@@ -337,7 +337,7 @@ class MainActivity:ComponentActivity(){
      tts.setOnUtteranceProgressListener(object:UtteranceProgressListener(){
       override fun onStart(id:String?){
        runOnUiThread{
-        if(generation==ttsGeneration&&id==activeUtteranceId)onSpeakingState?.invoke(true)
+        if(generation==ttsGeneration&&id==activeUtteranceId){Log.i("LanternTTS","utterance started id=$id requested=${enginePackage?.takeIf{it.isNotBlank()}?:"system-default"} systemDefault=${tts.defaultEngine}");onSpeakingState?.invoke(true)}
        }
       }
       override fun onDone(id:String?){
@@ -351,6 +351,7 @@ class MainActivity:ComponentActivity(){
        }
       }
       override fun onError(id:String?){
+       Log.e("LanternTTS","utterance error id=$id requested=${enginePackage?.takeIf{it.isNotBlank()}?:"system-default"} systemDefault=${tts.defaultEngine}")
        runOnUiThread{
         if(generation==ttsGeneration&&id==activeUtteranceId){
          activeUtteranceId=null
@@ -365,6 +366,7 @@ class MainActivity:ComponentActivity(){
        }
       }
       override fun onStop(id:String?,interrupted:Boolean){
+       Log.w("LanternTTS","utterance stopped id=$id interrupted=$interrupted requested=${enginePackage?.takeIf{it.isNotBlank()}?:"system-default"} systemDefault=${tts.defaultEngine}")
        runOnUiThread{
         if(generation==ttsGeneration&&id==activeUtteranceId){
          activeUtteranceId=null
@@ -882,6 +884,7 @@ class MainActivity:ComponentActivity(){
   activeUtteranceText=next
   val result=tts.speak(next,TextToSpeech.QUEUE_FLUSH,Bundle(),id)
   if(result==TextToSpeech.ERROR){
+   Log.e("LanternTTS","speak request rejected id=$id result=$result requested=${getSharedPreferences("settings",0).getString("tts_engine",null)?:"system-default"} systemDefault=${tts.defaultEngine}")
    activeUtteranceId=null
    activeUtteranceText=null
    ttsQueue.clear()
