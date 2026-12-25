@@ -2924,48 +2924,120 @@ private suspend fun checkServerLiveness(base:String,key:String,apiProtocol:Strin
   runCatching{c?.disconnect()}
  }
 }
-private suspend fun discoverSinglePort(context:Context,port:Int,checkLmStudio:Boolean=true):List<Server> = withContext(Dispatchers.IO){
- val wifi=context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
- val ip=runCatching{wifi.connectionInfo.ipAddress}.getOrDefault(0)
- if(ip==0)return@withContext emptyList()
- val prefix="${ip and 255}.${ip shr 8 and 255}.${ip shr 16 and 255}."
- val semaphore=Semaphore(16)
- (1..254).map{host->async{semaphore.withPermit{probe("http://$prefix$host:$port",checkLmStudio=checkLmStudio||port==1234,quickProbe=true)}}}.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}
+private data class ActiveLanIpv4Range(
+ val localAddress:String,
+ val prefixLength:Int,
+ val interfaceName:String,
+ val range:LanIpv4HostRange
+)
+
+private fun activeLanIpv4Range(context:Context):ActiveLanIpv4Range?{
+ val appContext=context.applicationContext
+ val connectivity=appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+ val networks=(listOfNotNull(connectivity.activeNetwork)+connectivity.allNetworks.toList()).distinct()
+ fun hasTransport(network:Network,transport:Int)=
+  connectivity.getNetworkCapabilities(network)?.hasTransport(transport)==true
+ val selectedNetwork=networks.firstOrNull{hasTransport(it,NetworkCapabilities.TRANSPORT_WIFI)}
+  ?:networks.firstOrNull{hasTransport(it,NetworkCapabilities.TRANSPORT_ETHERNET)}
+  ?:return null
+ val properties=connectivity.getLinkProperties(selectedNetwork)?:return null
+ val ipv4=properties.linkAddresses.firstOrNull{it.address is Inet4Address}?:return null
+ val localAddress=ipv4.address.hostAddress?:return null
+ val range=LanIpv4Subnet.hosts(localAddress,ipv4.prefixLength)?:return null
+ return ActiveLanIpv4Range(localAddress,ipv4.prefixLength,properties.interfaceName.orEmpty(),range)
 }
-private suspend fun discover(context:Context):List<Server> = withContext(Dispatchers.IO){
+
+private suspend fun discoverSinglePort(context:Context,port:Int,checkLmStudio:Boolean=true):List<Server> = withContext(Dispatchers.IO){
+ val activeRange=activeLanIpv4Range(context)?:return@withContext emptyList()
+ val semaphore=Semaphore(16)
+ activeRange.range.hosts.map{host->
+  async{
+   semaphore.withPermit{
+    probe("http://$host:$port",checkLmStudio=checkLmStudio||port==1234,quickProbe=true,preferredPort=port)
+   }
+  }
+ }.awaitAll().filterNotNull().distinctBy{serverDedupeKey(it.base)}
+}
+
+private suspend fun discover(
+ context:Context,
+ onProgress:suspend(completed:Int,total:Int,percent:Int)->Unit={_,_,_->}
+):List<Server> = withContext(Dispatchers.IO){
  val appContext=context.applicationContext
  val connectivity=appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
  val activeNetwork=connectivity.activeNetwork
  val capabilities=activeNetwork?.let(connectivity::getNetworkCapabilities)
- val linkProperties=activeNetwork?.let(connectivity::getLinkProperties)
  val wifi=appContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
- val ip=runCatching{wifi.connectionInfo.ipAddress}.getOrDefault(0)
- val localIp=if(ip==0)null else "${ip and 255}.${ip shr 8 and 255}.${ip shr 16 and 255}.${ip shr 24 and 255}"
+ val activeRange=activeLanIpv4Range(appContext)
  val transports=capabilities?.let{caps->buildList{
   if(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))add("wifi")
   if(caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR))add("cellular")
   if(caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))add("ethernet")
   if(caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))add("vpn")
  }.joinToString(",")}?: "none"
- Log.i("LanternDiscovery","network snapshot wifiEnabled=${wifi.isWifiEnabled} wifiIpv4=${localIp?: "unavailable"} activeNetwork=${activeNetwork!=null} validated=${capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)} internet=${capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)} transports=$transports interface=${linkProperties?.interfaceName?: "none"} linkAddresses=${linkProperties?.linkAddresses?.joinToString(",")?: "none"}")
- val mdnsCandidates=runCatching{withContext(Dispatchers.Main){LanMdnsDiscovery.discoverLmStudio(context)}}.onFailure{
-  Log.e("LanternDiscovery","mDNS discovery call failed: ${it.message}",it)
- }.getOrDefault(emptyList())
- Log.i("LanternDiscovery","mDNS candidate count=${mdnsCandidates.size}")
- val mdnsServers=mdnsCandidates.mapNotNull{url->probe(url,checkLmStudio=true,quickProbe=false)}
- Log.i("LanternDiscovery","mDNS compatible server count=${mdnsServers.size}")
- if(ip==0){
-  Log.w("LanternDiscovery","subnet scan skipped: Wi-Fi IPv4 address unavailable; mDNS compatible servers=${mdnsServers.size}")
+ Log.i(
+  "LanternDiscovery",
+  "network snapshot wifiEnabled=\${wifi.isWifiEnabled} activeTransports=\${transports} selectedInterface=\${activeRange?.interfaceName?:"none"} localIpv4=\${activeRange?.localAddress?:"unavailable"} prefixLength=\${activeRange?.prefixLength?:-1} linkProperties=\${activeNetwork?.let{connectivity.getLinkProperties(it)?.linkAddresses?.joinToString(",")}?:"none"}"
+ )
+ val mdnsCandidates=try{
+  withContext(Dispatchers.Main){LanMdnsDiscovery.discoverLmStudio(context)}
+ }catch(cancelled:CancellationException){
+  throw cancelled
+ }catch(error:Exception){
+  Log.e("LanternDiscovery","mDNS discovery call failed: \${error.message}",error)
+  emptyList()
+ }
+ Log.i("LanternDiscovery","mDNS candidate count=\${mdnsCandidates.size}")
+ val mdnsServers=mdnsCandidates.mapNotNull{url->
+  val candidatePort=runCatching{URI(url).port}.getOrNull()
+  probe(url,checkLmStudio=true,quickProbe=false,preferredPort=candidatePort)
+ }
+ Log.i("LanternDiscovery","mDNS compatible server count=\${mdnsServers.size}")
+ if(activeRange==null){
+  Log.w("LanternDiscovery","subnet scan skipped: active Wi-Fi/Ethernet IPv4 LinkProperties unavailable; mDNS compatible servers=\${mdnsServers.size}")
   return@withContext mdnsServers.distinctBy{serverDedupeKey(it.base)}
  }
- val prefix="${ip and 255}.${ip shr 8 and 255}.${ip shr 16 and 255}."
+ val hosts=activeRange.range.hosts
+ if(hosts.isEmpty()){
+  Log.i("LanternDiscovery","subnet scan skipped: prefix /\${activeRange.prefixLength} has no other IPv4 hosts to probe")
+  return@withContext mdnsServers.distinctBy{serverDedupeKey(it.base)}
+ }
  val semaphore=Semaphore(48)
  val ports=listOf(11434,5272,5001,8080,8000,5000,1234)
- val totalTargets=254*ports.size
- Log.i("LanternDiscovery","subnet scan started prefix=${prefix}0/24 ports=${ports.joinToString(",")} targets=$totalTargets concurrency=48")
- val scanned=(1..254).flatMap{host->ports.map{port->async{semaphore.withPermit{probe("http://$prefix$host:$port",checkLmStudio=true,quickProbe=true)}}}}.awaitAll().filterNotNull()
+ val totalTargets=hosts.size*ports.size
+ Log.i(
+  "LanternDiscovery",
+  "subnet scan started interface=\${activeRange.interfaceName} local=\${activeRange.localAddress}/\${activeRange.prefixLength} hosts=\${hosts.size} availableHosts=\${activeRange.range.availableHostCount} truncated=\${activeRange.range.truncated} ports=\${ports.joinToString(",")} targets=$totalTargets concurrency=48"
+ )
+ val completed=java.util.concurrent.atomic.AtomicInteger(0)
+ val lastProgressBucket=java.util.concurrent.atomic.AtomicInteger(0)
+ val scanned=hosts.flatMap{host->
+  ports.map{port->
+   async{
+    semaphore.withPermit{
+     val server=probe("http://$host:$port",checkLmStudio=true,quickProbe=true,preferredPort=port)
+     val done=completed.incrementAndGet()
+     val bucket=((done.toLong()*5L)/totalTargets.toLong()).toInt().coerceAtMost(5)
+     var shouldReport=false
+     while(true){
+      val previous=lastProgressBucket.get()
+      if(bucket<=previous)break
+      if(lastProgressBucket.compareAndSet(previous,bucket)){
+       shouldReport=true
+       break
+      }
+     }
+     if(shouldReport)onProgress(done,totalTargets,bucket*20)
+     server
+    }
+   }
+  }
+ }.awaitAll().filterNotNull()
  val unique=(mdnsServers+scanned).distinctBy{serverDedupeKey(it.base)}
- Log.i("LanternDiscovery","subnet scan completed targets=$totalTargets compatibleResponses=${scanned.size} uniqueCompatibleServers=${unique.size}")
+ Log.i(
+  "LanternDiscovery",
+  "subnet scan completed targets=$totalTargets completed=\${completed.get()} compatibleResponses=\${scanned.size} uniqueCompatibleServers=\${unique.size} truncated=\${activeRange.range.truncated}"
+ )
  unique
 }
 private fun formatLanternKbHealth(health:LanternKbHealth):String=buildList{
@@ -2976,39 +3048,91 @@ private fun formatLanternKbHealth(health:LanternKbHealth):String=buildList{
  health.cacheGeneration?.let{add("cache generation $it")}
 }.joinToString(", ")
 
-private suspend fun probe(base:String,key:String="",checkLmStudio:Boolean=true,quickProbe:Boolean=false):Server?=withContext(Dispatchers.IO){
+private suspend fun probe(
+ base:String,
+ key:String="",
+ checkLmStudio:Boolean=true,
+ quickProbe:Boolean=false,
+ preferredPort:Int?=null
+):Server?=withContext(Dispatchers.IO){
  val norm=normalizeServerUrl(base)
  if(norm.isBlank()||!ServerUrlValidator.isSafeConnectionTransport(norm))return@withContext null
- val koboldVersion=readKoboldCppVersion(norm,key,quickProbe)
- if(koboldVersion!=null){
-  val koboldModels=readModelEndpoint(norm,"/v1/models","data",key,quickProbe)
-  if(koboldModels!=null){
-   Log.i("LanternNetwork","probe success type=koboldcpp endpoint=/api/extra/version version=$koboldVersion models=${koboldModels.first.size}")
-   return@withContext Server("KoboldCpp",norm,koboldModels.first,"openai",koboldModels.second,"koboldcpp",koboldVersion)
+ val port=preferredPort?:runCatching{URI(norm).port}.getOrNull()
+ val standardDiscoveryPorts=setOf(11434,5272,5001,8080,8000,5000,1234)
+ val allowFullFallback=!quickProbe&&port !in standardDiscoveryPorts
+
+ fun ollamaServer(native:Pair<List<ModelOption>,Boolean>)=
+  Server("Ollama API",norm,native.first,"ollama",native.second,"ollama")
+ fun koboldServer(version:String,models:Pair<List<ModelOption>,Boolean>)=
+  Server("KoboldCpp",norm,models.first,"openai",models.second,"koboldcpp",version)
+ fun lmStudioServer(models:List<ModelOption>)=
+  Server("LM Studio",norm,models,"openai",true,"lm_studio")
+
+ // Known product ports are probed with their most likely API first. The slower
+ // multi-API fingerprint fallback is reserved for mDNS/custom ports.
+ if(port==11434){
+  val native=readModelEndpoint(norm,"/api/tags","models",key,quickProbe)
+  if(native!=null){
+   Log.i("LanternNetwork","probe success type=ollama endpoint=/api/tags models=\${native.first.size}")
+   return@withContext ollamaServer(native)
   }
  }
- val native=readModelEndpoint(norm,"/api/tags","models",key,quickProbe)
- if(native!=null){
-  Log.i("LanternNetwork","probe success type=ollama endpoint=/api/tags models=${native.first.size}")
-  return@withContext Server("Ollama API",norm,native.first,"ollama",native.second,"ollama")
+ if(port==5001){
+  val version=readKoboldCppVersion(norm,key,quickProbe)
+  if(version!=null){
+   val models=readModelEndpoint(norm,"/v1/models","data",key,quickProbe)
+   if(models!=null){
+    Log.i("LanternNetwork","probe success type=koboldcpp endpoint=/api/extra/version version=$version models=\${models.first.size}")
+    return@withContext koboldServer(version,models)
+   }
+  }
  }
- val openAi=readModelEndpoint(norm,"/v1/models","data",key,quickProbe)?:return@withContext null
- // Only spend native-product probes on hosts that already answered the
- // OpenAI-compatible model-list request. This keeps subnet scans bounded.
- val lmStudio=if(checkLmStudio)readLmStudioModels(norm,key,quickProbe)else null
- if(lmStudio!=null){
-  Log.i("LanternNetwork","probe success type=lm_studio endpoint=/api/v1/models-or-v0/models models=${lmStudio.size}")
-  return@withContext Server("LM Studio",norm,lmStudio,"openai",true,"lm_studio")
+ if(port==1234&&checkLmStudio){
+  val models=readLmStudioModels(norm,key,quickProbe)
+  if(models!=null){
+   Log.i("LanternNetwork","probe success type=lm_studio endpoint=/api/v1/models-or-v0/models models=\${models.size}")
+   return@withContext lmStudioServer(models)
+  }
+ }
+
+ if(allowFullFallback){
+  val version=readKoboldCppVersion(norm,key,quickProbe)
+  if(version!=null){
+   val models=readModelEndpoint(norm,"/v1/models","data",key,quickProbe)
+   if(models!=null)return@withContext koboldServer(version,models)
+  }
+  val native=readModelEndpoint(norm,"/api/tags","models",key,quickProbe)
+  if(native!=null)return@withContext ollamaServer(native)
+ }
+
+ val openAi=readModelEndpoint(norm,"/v1/models","data",key,quickProbe)
+ if(openAi==null){
+  if(allowFullFallback&&checkLmStudio){
+   val models=readLmStudioModels(norm,key,quickProbe)
+   if(models!=null)return@withContext lmStudioServer(models)
+  }
+  return@withContext null
+ }
+
+ // The KoboldCpp fingerprint is now only requested after /v1/models has
+ // answered, rather than against every closed or unrelated address/port.
+ if(port!=5001&&allowFullFallback){
+  val version=readKoboldCppVersion(norm,key,quickProbe)
+  if(version!=null)return@withContext koboldServer(version,openAi)
+ }
+ if(checkLmStudio&&port!=1234&&allowFullFallback){
+  val models=readLmStudioModels(norm,key,quickProbe)
+  if(models!=null)return@withContext lmStudioServer(models)
  }
  val lanternKbHealth=readLanternKbHealth(norm,key,quickProbe)
  if(lanternKbHealth!=null){
-  Log.i("LanternNetwork","probe success type=lantern_kb cacheReadiness=${lanternKbHealth.readiness} cacheReady=${lanternKbHealth.cacheReady} models=${openAi.first.size}")
+  Log.i("LanternNetwork","probe success type=lantern_kb cacheReadiness=\${lanternKbHealth.readiness} cacheReady=\${lanternKbHealth.cacheReady} models=\${openAi.first.size}")
   return@withContext Server("LanternKB",norm,openAi.first,"openai",openAi.second,"lantern_kb",serverDetails=formatLanternKbHealth(lanternKbHealth))
  }
  val isLlamaCpp=openAi.first.any{it.capabilitySummary.isNotBlank()}
  val openAiType=if(isLlamaCpp)"llama_cpp" else "openai_compatible"
  val openAiName=if(isLlamaCpp)"llama.cpp" else "OpenAI-compatible API"
- Log.i("LanternNetwork","probe success type=$openAiType endpoint=/v1/models models=${openAi.first.size}")
+ Log.i("LanternNetwork","probe success type=$openAiType endpoint=/v1/models models=\${openAi.first.size}")
  Server(openAiName,norm,openAi.first,"openai",openAi.second,openAiType)
 }
 private fun throwIfProviderFailure(
