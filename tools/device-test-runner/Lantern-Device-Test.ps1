@@ -417,40 +417,79 @@ function Get-ClickableBounds {
         default { throw "Unsupported selector type '$By'. Use text, contentDescription or resourceId." }
     }
 
-    $found = New-Object System.Collections.Generic.List[System.Xml.XmlElement]
+    # Compose may expose the same labelled action on a semantic child and its
+    # clickable parent. Resolve every match to its nearest clickable ancestor,
+    # then collapse matches that point to the same clickable bounds. Distinct
+    # buttons with the same label remain ambiguous and require an explicit index.
+    $targets = New-Object System.Collections.Generic.List[object]
+    $targetKeys = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    $matchedNodes = 0
+    $nonClickableMatches = 0
+
     foreach ($node in $Xml.SelectNodes('//node')) {
-        if ([string]::Equals($node.GetAttribute($attribute), $Value, [StringComparison]::OrdinalIgnoreCase)) {
-            $found.Add([System.Xml.XmlElement]$node)
+        if (-not [string]::Equals($node.GetAttribute($attribute), $Value, [StringComparison]::OrdinalIgnoreCase)) {
+            continue
+        }
+        $matchedNodes++
+
+        $clickNode = $node
+        while ($clickNode -and ($clickNode.NodeType -eq [System.Xml.XmlNodeType]::Element) -and ($clickNode.GetAttribute('clickable') -ne 'true')) {
+            $clickNode = $clickNode.ParentNode
+        }
+        if (-not $clickNode -or $clickNode.NodeType -ne [System.Xml.XmlNodeType]::Element) {
+            $nonClickableMatches++
+            continue
+        }
+
+        $boundsText = $clickNode.GetAttribute('bounds')
+        $bounds = [regex]::Match($boundsText, '^\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]$')
+        if (-not $bounds.Success) {
+            throw "Matched UI element '$Value' resolved to a clickable node with invalid bounds '$boundsText'."
+        }
+
+        $resourceId = $clickNode.GetAttribute('resource-id')
+        $className = $clickNode.GetAttribute('class')
+        $targetKey = '{0}|{1}|{2}' -f $boundsText, $className, $resourceId
+        if ($targetKeys.Add($targetKey)) {
+            $targets.Add([pscustomobject]@{
+                ClickNode = $clickNode
+                Bounds = $bounds
+                BoundsText = $boundsText
+                Class = $className
+                ResourceId = $resourceId
+            })
         }
     }
 
-    if ($found.Count -eq 0) { throw "No UI element matched $By='$Value'." }
-    if (($found.Count -gt 1) -and ($Index -lt 0)) {
-        throw ("Selector $By='{0}' matched {1} elements. Add an explicit zero-based 'index' to the scenario step." -f $Value, $found.Count)
+    if ($matchedNodes -eq 0) { throw "No UI element matched $By='$Value'." }
+    if ($targets.Count -eq 0) {
+        throw "Selector $By='$Value' matched $matchedNodes node(s), but none resolved to a clickable control. Refusing to guess a coordinate."
+    }
+    if (($targets.Count -gt 1) -and ($Index -lt 0)) {
+        throw ("Selector {0}='{1}' matched {2} distinct clickable targets ({3} hierarchy node matches). Add an explicit zero-based 'index' to the scenario step." -f $By, $Value, $targets.Count, $matchedNodes)
     }
     if ($Index -ge 0) {
-        if ($Index -ge $found.Count) { throw "Selector index $Index is out of range; matched $($found.Count) elements." }
-        $node = $found[$Index]
+        if ($Index -ge $targets.Count) { throw "Selector index $Index is out of range; matched $($targets.Count) distinct clickable targets." }
+        $target = $targets[$Index]
     }
     else {
-        $node = $found[0]
+        $target = $targets[0]
     }
 
-    $clickNode = $node
-    while ($clickNode -and ($clickNode.NodeType -eq [System.Xml.XmlNodeType]::Element) -and ($clickNode.GetAttribute('clickable') -ne 'true')) {
-        $clickNode = $clickNode.ParentNode
-    }
-    if (-not $clickNode -or $clickNode.NodeType -ne [System.Xml.XmlNodeType]::Element) {
-        throw "Matched UI element '$Value' has no clickable node or clickable parent. Refusing to guess a coordinate."
-    }
-
-    $bounds = [regex]::Match($clickNode.GetAttribute('bounds'), '^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$')
-    if (-not $bounds.Success) { throw "Could not parse clickable bounds for '$Value'." }
+    $bounds = $target.Bounds
     $x1 = [int]$bounds.Groups[1].Value
     $y1 = [int]$bounds.Groups[2].Value
     $x2 = [int]$bounds.Groups[3].Value
     $y2 = [int]$bounds.Groups[4].Value
-    return [pscustomobject]@{ X = [int](($x1 + $x2) / 2); Y = [int](($y1 + $y2) / 2); Bounds = $clickNode.GetAttribute('bounds') }
+    return [pscustomobject]@{
+        X = [int](($x1 + $x2) / 2)
+        Y = [int](($y1 + $y2) / 2)
+        Bounds = $target.BoundsText
+        MatchedNodes = $matchedNodes
+        DistinctTargets = $targets.Count
+        TargetClass = $target.Class
+        TargetResourceId = $target.ResourceId
+    }
 }
 
 function Invoke-Scenario {
