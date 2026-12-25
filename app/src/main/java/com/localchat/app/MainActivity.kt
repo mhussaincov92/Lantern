@@ -2810,7 +2810,6 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
        ){Text("Restart Selected Speech Engine")}
       }
       }
-      key(ttsRefresh){
      }
      LanternScreen.TTS_VOICE->{
       key(ttsRefresh){
