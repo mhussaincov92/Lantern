@@ -8,7 +8,6 @@ on:
       - work/android-backend-interop
       - fix/assistant-security-hardening
       - fix/voice-input-and-discovery
-      - perf/android-ram-saver
   pull_request:
     branches:
       - main
