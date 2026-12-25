@@ -113,23 +113,25 @@ internal class VoiceAudioSource private constructor(
             }
 
             val effects = mutableListOf<AudioEffect>()
+            var aecEnabled = false
+            var noiseSuppressionEnabled = false
             if (AcousticEchoCanceler.isAvailable()) {
                 runCatching { AcousticEchoCanceler.create(recorder.audioSessionId) }
                     .getOrNull()?.let { effect ->
-                        runCatching { effect.enabled = true }
+                        runCatching { effect.enabled = true }.onSuccess { aecEnabled = true }
                         effects += effect
                     }
             }
             if (NoiseSuppressor.isAvailable()) {
                 runCatching { NoiseSuppressor.create(recorder.audioSessionId) }
                     .getOrNull()?.let { effect ->
-                        runCatching { effect.enabled = true }
+                        runCatching { effect.enabled = true }.onSuccess { noiseSuppressionEnabled = true }
                         effects += effect
                     }
             }
             Log.i(
                 "LanternVoice",
-                "custom audio source prepared aec=${effects.any { it.type == AudioEffect.EFFECT_TYPE_AEC }} noiseSuppression=${effects.any { it.type == AudioEffect.EFFECT_TYPE_NS }}"
+                "custom audio source prepared aec=$aecEnabled noiseSuppression=$noiseSuppressionEnabled"
             )
 
             return VoiceAudioSource(
