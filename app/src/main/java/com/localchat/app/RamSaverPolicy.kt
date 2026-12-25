@@ -20,13 +20,13 @@ internal object RamSaverPolicy {
     const val PREVIEW_MAX_DIMENSION = 256
 
     fun normalizeImageDimension(value: Int): Int =
-        IMAGE_MAX_DIMENSIONS.minBy { kotlin.math.abs(it - value) }
+        IMAGE_MAX_DIMENSIONS.minBy { kotlin.math.abs(it.toLong() - value.toLong()) }
 
     fun isSupportedImageDimension(value: Int): Boolean =
         value in IMAGE_MAX_DIMENSIONS
 
     fun normalizeJpegQuality(value: Int): Int =
-        JPEG_QUALITY_OPTIONS.minBy { kotlin.math.abs(it - value) }
+        JPEG_QUALITY_OPTIONS.minBy { kotlin.math.abs(it.toLong() - value.toLong()) }
 
     fun isSupportedJpegQuality(value: Int): Boolean =
         value in JPEG_QUALITY_OPTIONS
@@ -39,7 +39,7 @@ internal object RamSaverPolicy {
         if (value < 0) return DEFAULT_CONTEXT_TURNS
         return CONTEXT_TURN_OPTIONS
             .filter { it > 0 }
-            .minBy { kotlin.math.abs(it - value) }
+            .minBy { kotlin.math.abs(it.toLong() - value.toLong()) }
     }
 
     fun isSupportedContextTurnLimit(value: Int): Boolean =
