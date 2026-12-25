@@ -442,14 +442,14 @@ function Get-ClickableBounds {
         }
 
         $boundsText = $clickNode.GetAttribute('bounds')
-        $bounds = [regex]::Match($boundsText, '^\[(\d+),(\d+)\]\[(\d+),(\d+)\]
+        $bounds = [regex]::Match($boundsText, '^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$')
         if (-not $bounds.Success) {
             throw "Matched UI element '$Value' resolved to a clickable node with invalid bounds '$boundsText'."
         }
 
         $resourceId = $clickNode.GetAttribute('resource-id')
         $className = $clickNode.GetAttribute('class')
-        $targetKey = '{0}|{1}|{2}' -f $boundsText, $className, $resourceId
+        $targetKey = $boundsText
         if ($targetKeys.Add($targetKey)) {
             $targets.Add([pscustomobject]@{
                 ClickNode = $clickNode
