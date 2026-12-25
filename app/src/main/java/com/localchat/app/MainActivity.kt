@@ -892,8 +892,14 @@ class MainActivity:ComponentActivity(){
   }
 
   fun processBatch(uris:List<Uri>,vibrateAttachment:Boolean=true){
-   val selected=uris.take(4)
-   if(selected.isEmpty())return
+   // Apply the RAM Saver cap before decoding so discarded selections never
+   // allocate bitmaps or Base64 payloads. Also delete unselected camera temp
+   // files; camera captures are stored in the app cache until consumed.
+   val selected=uris.take(maxPhotosPerTurn())
+   if(selected.isEmpty()){
+    lifecycleScope.launch(Dispatchers.IO){uris.forEach(::deleteCameraTempPhoto)}
+    return
+   }
    lifecycleScope.launch{
     onImageBatchState?.invoke(true,selected.size)
     try {
@@ -901,7 +907,7 @@ class MainActivity:ComponentActivity(){
       try{
        selected.map{uri->runCatching{imageDecodePermit.withPermit{encodeImage(uri)}}}
       }finally{
-       selected.forEach(::deleteCameraTempPhoto)
+       uris.forEach(::deleteCameraTempPhoto)
       }
      }
      val encoded=results.mapNotNull{it.getOrNull()}
@@ -910,6 +916,7 @@ class MainActivity:ComponentActivity(){
       if(vibrateAttachment){playCue("photo");vibratePhoto()}
       onImages?.invoke(encoded)
      }
+     if(uris.size>selected.size)announce("RAM Saver photo limit is ${selected.size} per batch. Only the first ${selected.size} photos were prepared.")
     } finally { onImageBatchState?.invoke(false,0) }
    }
   }
