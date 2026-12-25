@@ -1,4 +1,4 @@
-LANTERN ANDROID DEVICE TEST RUNNER — VERSION 5
+LANTERN ANDROID DEVICE TEST RUNNER — VERSION 6
 ===============================================
 
 PURPOSE
@@ -7,7 +7,7 @@ This is a standalone Windows PowerShell / ADB test harness. It tests the
 already-installed Android package by default. It is not an APK installer
 unless the caller explicitly supplies both -ApkPath and -Install.
 
-NEW IN VERSION 5: PRIVACY-CONSCIOUS UI INVENTORY
+NEW IN VERSION 6: COMPOSE-AWARE UI INVENTORY AND ORIENTATION-SAFE GESTURES
 -------------------------------------------------
 Run:
   .\Lantern-Device-Test.ps1 -UiInventory
@@ -20,10 +20,15 @@ This mode:
 - writes ui-inventory.json and ui-inventory.txt containing interactive,
   focusable and scrollable node metadata, resource IDs, class names, enabled
   state and bounds;
-- retains short text/content-description labels only for conventional native
-  controls such as Button, Switch, CheckBox, RadioButton, Spinner and SeekBar;
+- retains short developer-supplied content descriptions on actionable nodes,
+  including Compose controls represented as android.view.View;
+- excludes dynamic descriptions that may contain server addresses or
+  conversation titles;
 - omits editable-field contents and ordinary TextView, WebView and generic
   View/Compose text values;
+- records the UIAutomator root-bounds viewport separately from Android's
+  reported panel dimensions, so rotated landscape coordinates are not confused
+  with the panel's natural portrait dimensions;
 - does not save screenshots or the raw UI hierarchy;
 - does not send taps, swipes, text input, Back, Home or Recents events.
 
@@ -78,6 +83,28 @@ The -UiInventory mode cannot be combined with -CaptureUi or -ScenarioPath.
 It is deliberately a read-only discovery pass. After inspecting the inventory,
 we can create a specific scenario file with deliberate selectors and expected
 screen states.
+
+FIRST INTERACTION SCENARIO
+--------------------------
+A non-destructive Chat-to-Settings navigation check is included:
+
+  .\\Lantern-Device-Test.ps1 -ScenarioPath .\\scenarios\\chat-settings-back.json -LaunchWaitSeconds 15
+
+It:
+- verifies the Chat toolbar exposes the Settings action;
+- taps Settings by its accessibility content description;
+- verifies the Settings screen title;
+- sends Android BACK (the same system Back action used by three-button navigation);
+- verifies the Chat toolbar's New chat action returns.
+
+It does not edit settings, send a chat message, start network discovery, install an
+APK, or clear app data. It is intended as the first controlled interaction test.
+Review the scenario and ensure the phone is on Lantern's Chat screen before use.
+
+Gesture safety:
+- a scenario containing a swipe first reads the live UIAutomator root bounds;
+- swipe geometry uses that logical viewport, which follows the current rotation;
+- if the viewport cannot be established, the runner refuses to send the swipe.
 
 THREE-BUTTON NAVIGATION
 -----------------------
