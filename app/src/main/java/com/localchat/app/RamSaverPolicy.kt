@@ -26,13 +26,24 @@ internal object RamSaverPolicy {
         value in IMAGE_MAX_DIMENSIONS
 
     fun normalizeJpegQuality(value: Int): Int =
-        value.coerceIn(35, 95)
+        JPEG_QUALITY_OPTIONS.minBy { kotlin.math.abs(it - value) }
+
+    fun isSupportedJpegQuality(value: Int): Boolean =
+        value in JPEG_QUALITY_OPTIONS
 
     fun normalizeMaxImages(value: Int): Int =
         value.coerceIn(1, DEFAULT_MAX_IMAGES)
 
-    fun normalizeContextTurnLimit(value: Int): Int =
-        if (value < 0) DEFAULT_CONTEXT_TURNS else value.coerceAtMost(MAX_CONTEXT_TURNS)
+    fun normalizeContextTurnLimit(value: Int): Int {
+        if (value == 0) return 0
+        if (value < 0) return DEFAULT_CONTEXT_TURNS
+        return CONTEXT_TURN_OPTIONS
+            .filter { it > 0 }
+            .minBy { kotlin.math.abs(it - value) }
+    }
+
+    fun isSupportedContextTurnLimit(value: Int): Boolean =
+        value in CONTEXT_TURN_OPTIONS
 
     fun <T> context(history: List<T>, maxTurns: Int): List<T> {
         val limit = normalizeContextTurnLimit(maxTurns)
