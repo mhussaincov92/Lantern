@@ -432,6 +432,22 @@ class MainActivity:ComponentActivity(){
   private fun displayTtsVoiceName(voice:Voice,index:Int):String{
    val name=voice.name
    val features=voice.features.orEmpty()
+   val providerDisplayName=features.firstOrNull{it.startsWith("pocket-tts-display-name:")}
+    ?.removePrefix("pocket-tts-display-name:")
+    ?.takeIf{it.isNotBlank()}
+    ?.let{encoded->
+     runCatching{
+      String(Base64.decode(encoded,Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING),Charsets.UTF_8)
+       .trim().takeIf{it.isNotBlank()}
+     }.getOrNull()
+    }
+   if(providerDisplayName!=null){
+    return when{
+     "custom" in features->"Custom: $providerDisplayName"
+     "builtin" in features->"Built-in: $providerDisplayName"
+     else->providerDisplayName
+    }
+   }
    if("pocket-tts" in features){
     val suffix=name.removePrefix("pocket-")
     if("builtin" in features){
@@ -2857,7 +2873,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
         Text("Voice quality: ${voice.qualityLabel}")
         Text("Voice latency: ${voice.latencyLabel}")
         Text(if(voice.networkRequired)"Requires a network connection." else "Provider reports no network connection requirement.")
-        if(voice.features.isNotEmpty())Text("Provider features: ${voice.features.joinToString(", ")}")
+        val publicFeatures=voice.features.filterNot{it.startsWith("pocket-tts-display-name:")};if(publicFeatures.isNotEmpty())Text("Provider features: ${publicFeatures.joinToString(", ")}")
         Text("Provider voice identifier (not a file name): ${voice.name}")
        }
        Button(
