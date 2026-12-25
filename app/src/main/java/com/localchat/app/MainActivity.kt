@@ -1922,7 +1922,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      Log.e("LanternStorage","Final assistant checkpoint failed for message ${newTurn.id}",finalCheckpoint.exceptionOrNull())
     }
     val compactedTurns=if(finalCheckpoint.isSuccess)runCatching{
-     a.conversationRepository.loadConversation(conversationId)?.turns
+     withContext(Dispatchers.IO){a.conversationRepository.loadConversation(conversationId)?.turns}
     }.onFailure{Log.w("LanternStorage","Could not reload file-backed turns after saving; keeping the current in-memory turns",it)}.getOrNull()else null
 
     withContext(Dispatchers.Main){
