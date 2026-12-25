@@ -46,20 +46,18 @@ internal class VoiceTranscriptAccumulator {
             current.endsWith(next, ignoreCase = true)
         ) return
 
-        val maximumOverlap = minOf(current.length, next.length)
+        val currentWords = current.split(' ')
+        val nextWords = next.split(' ')
+        val maximumOverlap = minOf(currentWords.size, nextWords.size)
         var overlap = maximumOverlap
         while (overlap > 0) {
-            val left = current.takeLast(overlap)
-            val right = next.take(overlap)
-            if (left.equals(right, ignoreCase = true) &&
-                (overlap == next.length || overlap == current.length ||
-                    left.firstOrNull()?.isWhitespace() == true ||
-                    right.lastOrNull()?.isWhitespace() == true)
-            ) break
+            val left = currentWords.takeLast(overlap).joinToString(" ")
+            val right = nextWords.take(overlap).joinToString(" ")
+            if (left.equals(right, ignoreCase = true)) break
             overlap--
         }
 
-        val suffix = next.drop(overlap).trimStart()
+        val suffix = nextWords.drop(overlap).joinToString(" ")
         if (suffix.isNotBlank()) {
             if (text.isNotEmpty()) text.append(' ')
             text.append(suffix)
