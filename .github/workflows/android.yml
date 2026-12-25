@@ -36,6 +36,29 @@ jobs:
           java-version: '17'
           cache: gradle
 
+      - name: Verify external release-signing configuration with a disposable CI key
+        shell: bash
+        run: |
+          set -euo pipefail
+          signing_dir="$RUNNER_TEMP/lantern-signing-fixture"
+          mkdir -p "$signing_dir"
+          keytool -genkeypair -noprompt -storetype JKS \
+            -keystore "$signing_dir/release.keystore" \
+            -storepass "ci-fixture-password" \
+            -keypass "ci-fixture-password" \
+            -alias "lantern-ci-fixture" \
+            -keyalg RSA -keysize 2048 -validity 1 \
+            -dname "CN=Lantern CI Fixture"
+          printf '%s\n' \
+            'storeFile=release.keystore' \
+            'storePassword=ci-fixture-password' \
+            'keyAlias=lantern-ci-fixture' \
+            'keyPassword=ci-fixture-password' \
+            > "$signing_dir/keystore.properties"
+          bash ./gradlew --no-daemon \
+            -PlanternSigningProperties="$signing_dir/keystore.properties" \
+            :app:verifyReleaseSigningMaterial
+
       - name: Run JVM tests and assemble debug APK
         run: bash ./gradlew --no-daemon testDebugUnitTest assembleDebug
 
