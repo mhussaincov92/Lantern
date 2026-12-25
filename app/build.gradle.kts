@@ -1,6 +1,10 @@
 import java.io.File
 import java.util.Properties
 
+plugins {
+ id("com.android.application"); id("org.jetbrains.kotlin.android"); id("org.jetbrains.kotlin.plugin.compose")
+}
+
 // Signing properties can live outside the checkout. Relative storeFile paths
 // are resolved beside the selected properties file, not inside the repository.
 val signingPropertiesPath =
@@ -20,9 +24,6 @@ val releaseKeystoreFile = File(configuredKeystorePath).let { configured ->
     if (configured.isAbsolute) configured else File(signingPropertiesFile.absoluteFile.parentFile, configured.path)
 }
 
-plugins {
- id("com.android.application"); id("org.jetbrains.kotlin.android"); id("org.jetbrains.kotlin.plugin.compose")
-}
 android {
  namespace="com.localchat.app"; compileSdk=36
  defaultConfig { applicationId="com.localchat.app"; minSdk=26; targetSdk=35; versionCode=6; versionName="1.4.0" }
