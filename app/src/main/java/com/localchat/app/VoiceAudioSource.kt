@@ -36,6 +36,14 @@ internal class VoiceAudioSource private constructor(
     private val released = AtomicBoolean(false)
     @Volatile private var output: ParcelFileDescriptor.AutoCloseOutputStream? = null
 
+    /**
+     * Release the descriptor passed to RecognizerIntent.EXTRA_AUDIO_SOURCE.
+     *
+     * Call this only after the recognition session has ended or was cancelled.
+     * SpeechRecognizer may queue startListening before it dispatches the Intent
+     * to the recognition service, so returning from startListening is not a
+     * safe signal that the service has received this descriptor.
+     */
     fun closeRecognitionDescriptor() {
         runCatching { recognitionReadDescriptor.close() }
     }
