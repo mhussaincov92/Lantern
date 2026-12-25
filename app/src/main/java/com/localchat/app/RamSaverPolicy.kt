@@ -10,7 +10,7 @@ internal object RamSaverPolicy {
     val IMAGE_MAX_DIMENSIONS = listOf(256, 384, 512, 768, 1024)
     val JPEG_QUALITY_OPTIONS = listOf(45, 60, 75, 80, 90)
     val MAX_IMAGES_OPTIONS = listOf(1, 2, 3, 4)
-    val CONTEXT_TURN_OPTIONS = listOf(2, 4, 6, 10, 20, 0)
+    val CONTEXT_TURN_OPTIONS = listOf(1, 2, 4, 6, 10, 20, 0)
 
     const val DEFAULT_IMAGE_MAX_DIMENSION = 1024
     const val DEFAULT_JPEG_QUALITY = 80
