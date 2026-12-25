@@ -2977,29 +2977,29 @@ private suspend fun discover(
  }.joinToString(",")}?: "none"
  Log.i(
   "LanternDiscovery",
-  "network snapshot wifiEnabled=\${wifi.isWifiEnabled} activeTransports=\${transports} selectedInterface=\${activeRange?.interfaceName?:"none"} localIpv4=\${activeRange?.localAddress?:"unavailable"} prefixLength=\${activeRange?.prefixLength?:-1} linkProperties=\${activeNetwork?.let{connectivity.getLinkProperties(it)?.linkAddresses?.joinToString(",")}?:"none"}"
+  "network snapshot wifiEnabled=${wifi.isWifiEnabled} activeTransports=${transports} selectedInterface=${activeRange?.interfaceName?:"none"} localIpv4=${activeRange?.localAddress?:"unavailable"} prefixLength=${activeRange?.prefixLength?:-1} linkProperties=${activeNetwork?.let{connectivity.getLinkProperties(it)?.linkAddresses?.joinToString(",")}?:"none"}"
  )
  val mdnsCandidates=try{
   withContext(Dispatchers.Main){LanMdnsDiscovery.discoverLmStudio(context)}
  }catch(cancelled:CancellationException){
   throw cancelled
  }catch(error:Exception){
-  Log.e("LanternDiscovery","mDNS discovery call failed: \${error.message}",error)
+  Log.e("LanternDiscovery","mDNS discovery call failed: ${error.message}",error)
   emptyList()
  }
- Log.i("LanternDiscovery","mDNS candidate count=\${mdnsCandidates.size}")
+ Log.i("LanternDiscovery","mDNS candidate count=${mdnsCandidates.size}")
  val mdnsServers=mdnsCandidates.mapNotNull{url->
   val candidatePort=runCatching{URI(url).port}.getOrNull()
   probe(url,checkLmStudio=true,quickProbe=false,preferredPort=candidatePort)
  }
- Log.i("LanternDiscovery","mDNS compatible server count=\${mdnsServers.size}")
+ Log.i("LanternDiscovery","mDNS compatible server count=${mdnsServers.size}")
  if(activeRange==null){
-  Log.w("LanternDiscovery","subnet scan skipped: active Wi-Fi/Ethernet IPv4 LinkProperties unavailable; mDNS compatible servers=\${mdnsServers.size}")
+  Log.w("LanternDiscovery","subnet scan skipped: active Wi-Fi/Ethernet IPv4 LinkProperties unavailable; mDNS compatible servers=${mdnsServers.size}")
   return@withContext mdnsServers.distinctBy{serverDedupeKey(it.base)}
  }
  val hosts=activeRange.range.hosts
  if(hosts.isEmpty()){
-  Log.i("LanternDiscovery","subnet scan skipped: prefix /\${activeRange.prefixLength} has no other IPv4 hosts to probe")
+  Log.i("LanternDiscovery","subnet scan skipped: prefix /${activeRange.prefixLength} has no other IPv4 hosts to probe")
   return@withContext mdnsServers.distinctBy{serverDedupeKey(it.base)}
  }
  val semaphore=Semaphore(48)
@@ -3007,7 +3007,7 @@ private suspend fun discover(
  val totalTargets=hosts.size*ports.size
  Log.i(
   "LanternDiscovery",
-  "subnet scan started interface=\${activeRange.interfaceName} local=\${activeRange.localAddress}/\${activeRange.prefixLength} hosts=\${hosts.size} availableHosts=\${activeRange.range.availableHostCount} truncated=\${activeRange.range.truncated} ports=\${ports.joinToString(",")} targets=$totalTargets concurrency=48"
+  "subnet scan started interface=${activeRange.interfaceName} local=${activeRange.localAddress}/${activeRange.prefixLength} hosts=${hosts.size} availableHosts=${activeRange.range.availableHostCount} truncated=${activeRange.range.truncated} ports=${ports.joinToString(",")} targets=$totalTargets concurrency=48"
  )
  val completed=java.util.concurrent.atomic.AtomicInteger(0)
  val lastProgressBucket=java.util.concurrent.atomic.AtomicInteger(0)
@@ -3036,7 +3036,7 @@ private suspend fun discover(
  val unique=(mdnsServers+scanned).distinctBy{serverDedupeKey(it.base)}
  Log.i(
   "LanternDiscovery",
-  "subnet scan completed targets=$totalTargets completed=\${completed.get()} compatibleResponses=\${scanned.size} uniqueCompatibleServers=\${unique.size} truncated=\${activeRange.range.truncated}"
+  "subnet scan completed targets=$totalTargets completed=${completed.get()} compatibleResponses=${scanned.size} uniqueCompatibleServers=${unique.size} truncated=${activeRange.range.truncated}"
  )
  unique
 }
@@ -3073,7 +3073,7 @@ private suspend fun probe(
  if(port==11434){
   val native=readModelEndpoint(norm,"/api/tags","models",key,quickProbe)
   if(native!=null){
-   Log.i("LanternNetwork","probe success type=ollama endpoint=/api/tags models=\${native.first.size}")
+   Log.i("LanternNetwork","probe success type=ollama endpoint=/api/tags models=${native.first.size}")
    return@withContext ollamaServer(native)
   }
  }
@@ -3082,7 +3082,7 @@ private suspend fun probe(
   if(version!=null){
    val models=readModelEndpoint(norm,"/v1/models","data",key,quickProbe)
    if(models!=null){
-    Log.i("LanternNetwork","probe success type=koboldcpp endpoint=/api/extra/version version=$version models=\${models.first.size}")
+    Log.i("LanternNetwork","probe success type=koboldcpp endpoint=/api/extra/version version=$version models=${models.first.size}")
     return@withContext koboldServer(version,models)
    }
   }
@@ -3090,7 +3090,7 @@ private suspend fun probe(
  if(port==1234&&checkLmStudio){
   val models=readLmStudioModels(norm,key,quickProbe)
   if(models!=null){
-   Log.i("LanternNetwork","probe success type=lm_studio endpoint=/api/v1/models-or-v0/models models=\${models.size}")
+   Log.i("LanternNetwork","probe success type=lm_studio endpoint=/api/v1/models-or-v0/models models=${models.size}")
    return@withContext lmStudioServer(models)
   }
  }
@@ -3126,13 +3126,13 @@ private suspend fun probe(
  }
  val lanternKbHealth=readLanternKbHealth(norm,key,quickProbe)
  if(lanternKbHealth!=null){
-  Log.i("LanternNetwork","probe success type=lantern_kb cacheReadiness=\${lanternKbHealth.readiness} cacheReady=\${lanternKbHealth.cacheReady} models=\${openAi.first.size}")
+  Log.i("LanternNetwork","probe success type=lantern_kb cacheReadiness=${lanternKbHealth.readiness} cacheReady=${lanternKbHealth.cacheReady} models=${openAi.first.size}")
   return@withContext Server("LanternKB",norm,openAi.first,"openai",openAi.second,"lantern_kb",serverDetails=formatLanternKbHealth(lanternKbHealth))
  }
  val isLlamaCpp=openAi.first.any{it.capabilitySummary.isNotBlank()}
  val openAiType=if(isLlamaCpp)"llama_cpp" else "openai_compatible"
  val openAiName=if(isLlamaCpp)"llama.cpp" else "OpenAI-compatible API"
- Log.i("LanternNetwork","probe success type=$openAiType endpoint=/v1/models models=\${openAi.first.size}")
+ Log.i("LanternNetwork","probe success type=$openAiType endpoint=/v1/models models=${openAi.first.size}")
  Server(openAiName,norm,openAi.first,"openai",openAi.second,openAiType)
 }
 private fun throwIfProviderFailure(
