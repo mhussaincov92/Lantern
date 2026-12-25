@@ -117,14 +117,14 @@ internal class VoiceAudioSource private constructor(
             if (AcousticEchoCanceler.isAvailable()) {
                 runCatching { AcousticEchoCanceler.create(recorder.audioSessionId) }
                     .getOrNull()?.let { effect ->
-                        runCatching { effect.enabled = true }.onSuccess { aecEnabled = true }
+                        aecEnabled = runCatching { effect.enabled = true; effect.enabled }.getOrDefault(false)
                         effects += effect
                     }
             }
             if (NoiseSuppressor.isAvailable()) {
                 runCatching { NoiseSuppressor.create(recorder.audioSessionId) }
                     .getOrNull()?.let { effect ->
-                        runCatching { effect.enabled = true }.onSuccess { noiseSuppressionEnabled = true }
+                        noiseSuppressionEnabled = runCatching { effect.enabled = true; effect.enabled }.getOrDefault(false)
                         effects += effect
                     }
             }
