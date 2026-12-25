@@ -36,7 +36,7 @@ jobs:
           java-version: '17'
           cache: gradle
 
-      - name: Verify external release-signing configuration with a disposable CI key
+      - name: Verify and assemble release build with a disposable CI signing key
         shell: bash
         run: |
           set -euo pipefail
@@ -57,7 +57,7 @@ jobs:
             > "$signing_dir/keystore.properties"
           bash ./gradlew --no-daemon \
             -PlanternSigningProperties="$signing_dir/keystore.properties" \
-            :app:verifyReleaseSigningMaterial
+            :app:verifyReleaseSigningMaterial :app:assembleRelease
 
       - name: Run JVM tests and assemble debug APK
         run: bash ./gradlew --no-daemon testDebugUnitTest assembleDebug
