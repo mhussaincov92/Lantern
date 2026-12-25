@@ -2814,6 +2814,9 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
       val tokens=voiceQuery.trim().lowercase(Locale.ROOT).split(Regex("\\s+")).filter{it.isNotBlank()}
       val selectedVoiceId=prefs.getString("tts_voice",null)?:a.currentTtsVoiceName
       val selectedVoice=a.availableTtsVoices.firstOrNull{it.name==selectedVoiceId}
+      val selectedEnginePackage=prefs.getString("tts_engine","")?:""
+      val selectedEngineLabel=a.availableTtsEngines.firstOrNull{it.first==selectedEnginePackage}?.second
+       ?:if(selectedEnginePackage.isBlank())"System Default" else "Selected engine is not currently listed"
       val filteredVoices=if(tokens.isEmpty())a.availableTtsVoices else a.availableTtsVoices.filter{voice->
        val hay=voice.searchText.lowercase(Locale.ROOT)
        tokens.all{hay.contains(it)}
@@ -2829,6 +2832,9 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
         if(a.isTtsReady)"Text-to-speech is ready." else "Loading voices…",
         Modifier.semantics{liveRegion=LiveRegionMode.Polite}
        )
+       Text("Voice provider: $selectedEngineLabel")
+       if(selectedEnginePackage.isNotBlank())Text("Provider package: $selectedEnginePackage")
+       Text("The language and region shown below come from the provider's metadata. They do not necessarily identify the accent of an imported or cloned recording.")
        OutlinedTextField(
         voiceQuery,{voiceQuery=it},
         modifier=Modifier.fillMaxWidth().semantics{contentDescription="Search voices by name, language, provider ID or feature"},
@@ -2870,6 +2876,9 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
        selectedVoice?.let{voice->
         SettingsHeading("Selected voice details")
         Text("Provider-reported language: ${voice.localeDisplayName} (${voice.localeTag})")
+        if("pocket-tts" in voice.features && voice.localeTag=="en-US"){
+         Text("Pocket TTS currently reports its English model as English (United States). Imported or cloned voice recordings do not carry a separate locale in the provider metadata, so this label describes the model's locale rather than confirming the speaker's accent.")
+        }
         Text("Voice quality: ${voice.qualityLabel}")
         Text("Voice latency: ${voice.latencyLabel}")
         Text(if(voice.networkRequired)"Requires a network connection." else "Provider reports no network connection requirement.")
