@@ -17,9 +17,11 @@ class RamSaverPolicyTest {
 
     @Test
     fun jpegQualityAndPhotoCountStayWithinSafeRanges() {
-        assertEquals(35, RamSaverPolicy.normalizeJpegQuality(0))
+        assertEquals(45, RamSaverPolicy.normalizeJpegQuality(0))
         assertEquals(80, RamSaverPolicy.normalizeJpegQuality(80))
-        assertEquals(95, RamSaverPolicy.normalizeJpegQuality(100))
+        assertEquals(90, RamSaverPolicy.normalizeJpegQuality(100))
+        assertTrue(RamSaverPolicy.isSupportedJpegQuality(75))
+        assertFalse(RamSaverPolicy.isSupportedJpegQuality(76))
         assertEquals(1, RamSaverPolicy.normalizeMaxImages(0))
         assertEquals(4, RamSaverPolicy.normalizeMaxImages(9))
     }
@@ -27,12 +29,14 @@ class RamSaverPolicyTest {
     @Test
     fun contextLimitUsesRecentTurnsAndZeroMeansAll() {
         val turns = (1..25).toList()
-        assertEquals(listOf(21, 22, 23, 24, 25),
-            RamSaverPolicy.context(turns, 5))
+        assertEquals(listOf(20, 21, 22, 23, 24, 25),
+            RamSaverPolicy.context(turns, 6))
         assertEquals(turns, RamSaverPolicy.context(turns, 0))
         assertEquals(turns.takeLast(RamSaverPolicy.DEFAULT_CONTEXT_TURNS),
             RamSaverPolicy.context(turns, -5))
         assertEquals(turns.takeLast(50), RamSaverPolicy.context(turns, 500))
+        assertTrue(RamSaverPolicy.isSupportedContextTurnLimit(50))
+        assertFalse(RamSaverPolicy.isSupportedContextTurnLimit(5))
     }
 
     @Test
