@@ -7,9 +7,11 @@ on:
       - fix/server-discovery-protocol
       - work/android-backend-interop
       - fix/assistant-security-hardening
+      - fix/voice-input-and-discovery
   pull_request:
     branches:
       - main
+      - fix/assistant-security-hardening
   workflow_dispatch:
 
 permissions:
