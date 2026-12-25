@@ -63,6 +63,9 @@ Do not require Shizuku, root, an accessibility-service permission or a privilege
 5. Open Lantern from Android's digital-assistant gesture. Confirm the Assistant pane title, readiness statement, Open Lantern chat and Dismiss actions are discoverable.
 6. Confirm opening chat is explicit and that Lantern does not read or transmit the foreground app's screen automatically.
 7. Test repeated Assistant invocation and confirm it returns to the existing Activity rather than creating a confusing second chat session.
+8. With **Play subtle audio cues** enabled, start voice input. Confirm one brief readiness cue is heard when the recognizer reports that it is ready, not once per internal recognition segment. Confirm the spoken “Listening” announcement remains clear alongside the cue.
+9. Disable **Play subtle audio cues** and repeat. Voice input and the spoken readiness announcement must still work, but the tone must be silent. Re-enable the setting and confirm the preference persists after leaving and reopening Lantern.
+10. Confirm the same setting consistently controls the short cues for generation start/completion, manual audio-recording start/completion and photo attachment. No cue should play when the setting is disabled.
 
 ### 5. SandFly keyboard and braille
 
