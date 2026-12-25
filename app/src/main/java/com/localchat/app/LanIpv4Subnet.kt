@@ -1,8 +1,5 @@
 package com.localchat.app
 
-import java.net.Inet4Address
-import java.net.InetAddress
-
 internal data class LanIpv4HostRange(
     val hosts: List<String>,
     val availableHostCount: Long,
@@ -24,12 +21,15 @@ internal object LanIpv4Subnet {
         maxHosts: Int = DEFAULT_MAX_HOSTS
     ): LanIpv4HostRange? {
         if (prefixLength !in 0..32 || maxHosts < 1) return null
-        val parsed = runCatching { InetAddress.getByName(address) as? Inet4Address }.getOrNull()
-            ?: return null
-        val octets = parsed.address
+        val octets = address.split('.').map { label ->
+            if (label.isEmpty() || (label.length > 1 && label.startsWith('0')) ||
+                !label.all(Char::isDigit)
+            ) return null
+            label.toIntOrNull()?.takeIf { it in 0..255 } ?: return null
+        }
         if (octets.size != 4) return null
-        val ip = octets.fold(0L) { value, byte ->
-            (value shl 8) or (byte.toLong() and 0xffL)
+        val ip = octets.fold(0L) { value, octet ->
+            (value shl 8) or octet.toLong()
         }
 
         val mask = when (prefixLength) {
