@@ -129,7 +129,7 @@ class MainActivity:ComponentActivity(){
  val currentTtsVoiceName:String?
   get() = if(::tts.isInitialized)runCatching{tts.voice?.name}.getOrNull() else null
  var onTtsCatalogChanged:(()->Unit)?=null
- private var pendingVoice:((String)->Unit)?=null;private var voiceRecognitionActive=false;private var voiceStopRequested=false;private var voiceCuePlayed=false;private var voiceUseCustomAudio=false;private val voiceTranscript=VoiceTranscriptAccumulator();private var voicePartialText:String?=null;private var speechRecognizer:SpeechRecognizer?=null;private var voiceAudioSource:VoiceAudioSource?=null;private var voiceAudioJob:Job?=null;private var voiceFinishJob:Job?=null;private var pendingAudioRecord=false;private var pendingCameraPrompt:String?=null;private var pendingCameraQuick=false;private var pendingCameraMaxPhotos=4;private var pendingGalleryMaxPhotos=4;private var pendingScan:(()->Unit)?=null;var ttsInitializationError=false
+ private var pendingVoice:((String)->Unit)?=null;private var voiceRecognitionActive=false;private var voiceStopRequested=false;private var voiceCuePlayed=false;private var voiceUseCustomAudio=false;private val voiceTranscript=VoiceTranscriptAccumulator();private var voicePartialText:String?=null;private var voiceManagedMicrophoneFallbackAttempted=false;private var speechRecognizer:SpeechRecognizer?=null;private var voiceAudioSource:VoiceAudioSource?=null;private var voiceAudioJob:Job?=null;private var voiceFinishJob:Job?=null;private var pendingAudioRecord=false;private var pendingCameraPrompt:String?=null;private var pendingCameraQuick=false;private var pendingCameraMaxPhotos=4;private var pendingGalleryMaxPhotos=4;private var pendingScan:(()->Unit)?=null;var ttsInitializationError=false
  var handsFreeJob:Job?=null
  private var voiceRestartJob:Job?=null
  private var audioRecordJob:Job?=null
@@ -551,6 +551,7 @@ class MainActivity:ComponentActivity(){
   voiceFinishJob=null
   voiceTranscript.clear()
   voicePartialText=null
+  voiceManagedMicrophoneFallbackAttempted=false
   voiceStopRequested=false
   voiceCuePlayed=false
   voiceUseCustomAudio=Build.VERSION.SDK_INT>=33
@@ -609,8 +610,24 @@ class MainActivity:ComponentActivity(){
       handleVoiceRecognitionEnd()
      }
      override fun onError(error:Int){
-      Log.w("LanternVoice","recognition segment ended error=$error accumulatedChars=${voiceTranscript.value.length}")
-      if(!voiceStopRequested&&error in listOf(SpeechRecognizer.ERROR_NO_MATCH,SpeechRecognizer.ERROR_SPEECH_TIMEOUT)){
+      val errorName=SpeechRecognitionRecoveryPolicy.errorName(error)
+      Log.w("LanternVoice","recognition segment ended error=$errorName($error) audioMode=${if(voiceUseCustomAudio)"custom" else "system"} fallbackAttempted=$voiceManagedMicrophoneFallbackAttempted accumulatedChars=${voiceTranscript.value.length}")
+      if(SpeechRecognitionRecoveryPolicy.shouldFallbackToManagedMicrophone(
+        error=error,
+        customAudioInUse=voiceUseCustomAudio,
+        fallbackAlreadyAttempted=voiceManagedMicrophoneFallbackAttempted,
+        stopRequested=voiceStopRequested
+      )){
+       // Some recognizers accept the custom ParcelFileDescriptor request but
+       // reject it asynchronously. Keep any partial words, then retry once
+       // with Android's normal microphone-managed recognition path.
+       voiceTranscript.appendFinal(voicePartialText)
+       voicePartialText=null
+       voiceManagedMicrophoneFallbackAttempted=true
+       voiceUseCustomAudio=false
+       Log.w("LanternVoice","custom audio returned ERROR_CLIENT; retrying once with Android-managed microphone")
+       restartVoiceRecognitionSegment()
+      }else if(!voiceStopRequested&&error in listOf(SpeechRecognizer.ERROR_NO_MATCH,SpeechRecognizer.ERROR_SPEECH_TIMEOUT)){
        // Android may end a recognition segment with a usable partial phrase.
        // Commit it before restarting so a long pause does not discard speech.
        voiceTranscript.appendFinal(voicePartialText)
@@ -618,7 +635,7 @@ class MainActivity:ComponentActivity(){
        restartVoiceRecognitionSegment()
       }else{
        val message=if(voiceTranscript.value.isNotBlank())null else
-        "Voice recognition stopped with error $error. You can try again or type your message."
+        "Voice recognition stopped with $errorName ($error). Check that a speech recognition service is installed and enabled. You can try again or type your message."
        finishVoiceInput(message)
       }
      }
