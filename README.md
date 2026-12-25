@@ -148,6 +148,8 @@ Keep the keystore and passwords backed up securely. Never commit or share them. 
 
 ## Release APK
 
+The six-gate process, current blockers and signing procedure are tracked in [docs/RELEASE_READINESS.md](docs/RELEASE_READINESS.md).
+
 The versioned release artifact and SHA-256 checksum are published on the [latest GitHub Release](https://github.com/mhussaincov92/Lantern/releases/latest) for this repository. To verify a downloaded APK:
 
 ```sh
