@@ -1,0 +1,44 @@
+{
+  "description": "Non-destructive navigation smoke test: open Settings from the Chat toolbar, verify the Settings screen, send Android Back, and verify the Chat toolbar returns.",
+  "actions": [
+    {
+      "type": "assertVisible",
+      "by": "contentDescription",
+      "value": "Settings",
+      "name": "Chat toolbar exposes Settings"
+    },
+    {
+      "type": "tap",
+      "by": "contentDescription",
+      "value": "Settings",
+      "name": "Open Settings from Chat"
+    },
+    {
+      "type": "wait",
+      "seconds": 1,
+      "name": "Wait for Settings screen"
+    },
+    {
+      "type": "assertVisible",
+      "by": "text",
+      "value": "Settings",
+      "name": "Settings screen title is visible"
+    },
+    {
+      "type": "key",
+      "key": "BACK",
+      "name": "Use Android three-button Back navigation"
+    },
+    {
+      "type": "wait",
+      "seconds": 1,
+      "name": "Wait for Chat screen"
+    },
+    {
+      "type": "assertVisible",
+      "by": "contentDescription",
+      "value": "New chat",
+      "name": "Chat toolbar returns after Back"
+    }
+  ]
+}
