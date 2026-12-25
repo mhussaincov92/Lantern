@@ -343,7 +343,21 @@ class MainActivity:ComponentActivity(){
      Log.i("LanternTTS","TextToSpeech initialisation succeeded requestedEngine=${enginePackage?.takeIf{it.isNotBlank()}?:"system-default"} systemDefault=${tts.defaultEngine} actualEnginePackageNotExposedByPublicApi=true")
      runCatching{tts.setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ASSISTANT).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build());tts.language=Locale.getDefault();tts.setSpeechRate(speechRateValue);activeVoiceName?.let{name->tts.voices?.firstOrNull{it.name==name}?.let{tts.voice=it}}}
      availableTtsEngines=runCatching{val engines=tts.engines.distinctBy{it.name};val labels=engines.groupingBy{it.label?.takeIf(String::isNotBlank)?:it.name}.eachCount();engines.map{engine->val label=engine.label?.takeIf(String::isNotBlank)?:engine.name;engine.name to if((labels[label]?:0)>1)"$label (${engine.name.substringAfterLast('.')})" else label}}.getOrDefault(emptyList())
-     availableTtsVoices=runCatching{tts.voices.orEmpty().sortedWith(compareBy<Voice>{it.locale.displayName}.thenBy{it.name}).map{val extra=if(it.locale.country.equals("GB",ignoreCase=true))" UK" else "";TtsVoiceOption(it.name,"${it.locale.displayName} · ${it.name}","${it.locale.displayName} ${it.locale.toLanguageTag()}$extra ${it.name}")}}.getOrDefault(emptyList())
+      availableTtsVoices=runCatching{
+       tts.voices.orEmpty()
+        .sortedWith(compareBy<Voice>{it.locale.displayName}.thenBy{it.name})
+        .mapIndexed{index,voice->
+         val features=voice.features.orEmpty().toList().sorted()
+         val localeName=voice.locale.displayName
+         val localeTag=voice.locale.toLanguageTag()
+         val label=displayTtsVoiceName(voice,index)
+         val network=voice.isNetworkConnectionRequired
+         val quality=ttsQualityLabel(voice.quality)
+         val latency=ttsLatencyLabel(voice.latency)
+         val search=listOf(label,localeName,localeTag,voice.name,quality,latency,features.joinToString(" ")).joinToString(" ")
+         TtsVoiceOption(voice.name,label,search,localeName,localeTag,quality,latency,network,features)
+        }
+      }.getOrDefault(emptyList())
      isTtsReady=true
      ttsInitializationError=false
      tts.setOnUtteranceProgressListener(object:UtteranceProgressListener(){
@@ -415,6 +429,55 @@ class MainActivity:ComponentActivity(){
   }
   tts=if(enginePackage.isNullOrBlank())TextToSpeech(this,listener)else TextToSpeech(this,listener,enginePackage)
  }
+  private fun displayTtsVoiceName(voice:Voice,index:Int):String{
+   val name=voice.name
+   val features=voice.features.orEmpty()
+   if("pocket-tts" in features){
+    val suffix=name.removePrefix("pocket-")
+    if("builtin" in features){
+     val marker=suffix.indexOf("-b-")
+     if(marker>=0)return "Built-in: ${humaniseTtsIdentifier(suffix.substring(marker+3))}"
+    }
+    if("custom" in features){
+     val marker=suffix.indexOf("-c-")
+     val identifier=if(marker>=0)suffix.substring(marker+3) else name
+     return "Custom voice (ID ending ${identifier.takeLast(4)})"
+    }
+   }
+   val shortName=name.substringAfterLast('.')
+   val opaque=shortName.length>40||shortName.matches(Regex("[0-9a-fA-F-]{16,}"))
+   return if(opaque)"Provider voice ${index+1}" else humaniseTtsIdentifier(shortName)
+  }
+
+  private fun humaniseTtsIdentifier(raw:String):String{
+   val words=raw
+    .replace(Regex("([a-z])([A-Z])"),"$1 $2")
+    .replace(Regex("[._-]+")," ")
+    .trim()
+    .split(Regex("\\s+"))
+    .filter{it.isNotBlank()}
+   return words.joinToString(" "){word->word.replaceFirstChar{if(it.isLowerCase())it.titlecase(Locale.ROOT) else it.toString()}}
+    .ifBlank{"Provider voice"}
+  }
+
+  private fun ttsQualityLabel(value:Int):String=when(value){
+   Voice.QUALITY_VERY_HIGH->"Very high"
+   Voice.QUALITY_HIGH->"High"
+   Voice.QUALITY_NORMAL->"Normal"
+   Voice.QUALITY_LOW->"Low"
+   Voice.QUALITY_VERY_LOW->"Very low"
+   else->"Not reported ($value)"
+  }
+
+  private fun ttsLatencyLabel(value:Int):String=when(value){
+   Voice.LATENCY_VERY_LOW->"Very low"
+   Voice.LATENCY_LOW->"Low"
+   Voice.LATENCY_NORMAL->"Normal"
+   Voice.LATENCY_HIGH->"High"
+   Voice.LATENCY_VERY_HIGH->"Very high"
+   else->"Not reported ($value)"
+  }
+
  fun selectTtsEngine(enginePackage:String){getSharedPreferences("settings",0).edit().putString("tts_engine",enginePackage).remove("tts_voice").apply();activeVoiceName=null;initializeTts(enginePackage.takeIf{it.isNotBlank()})}
  fun restartSelectedTtsEngine(){
   val prefs=getSharedPreferences("settings",0)
