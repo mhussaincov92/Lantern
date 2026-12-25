@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <!-- Credentials live in settings.xml. Manual JSON exports redact them. -->
+        <exclude domain="sharedpref" path="settings.xml" />
+        <!-- Conversation prompts and replies are private user content. -->
+        <exclude domain="database" path="." />
+        <!-- Images and audio remain user-controlled; do not cloud-copy attachments. -->
+        <exclude domain="file" path="attachments/" />
+    </cloud-backup>
+    <device-transfer>
+        <!-- Do not transfer bearer credentials through the OS backup pipeline. -->
+        <exclude domain="sharedpref" path="settings.xml" />
+        <!-- Conversations and attachments stay local until encrypted archive restore is available. -->
+        <exclude domain="database" path="." />
+        <exclude domain="file" path="attachments/" />
+    </device-transfer>
+</data-extraction-rules>
