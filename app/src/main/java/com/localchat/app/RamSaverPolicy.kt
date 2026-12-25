@@ -34,7 +34,7 @@ internal object RamSaverPolicy {
     fun normalizeContextTurnLimit(value: Int): Int =
         value.coerceIn(0, MAX_CONTEXT_TURNS)
 
-    fun context(history: List<Turn>, maxTurns: Int): List<Turn> {
+    fun <T> context(history: List<T>, maxTurns: Int): List<T> {
         val limit = normalizeContextTurnLimit(maxTurns)
         return if (limit == 0) history else history.takeLast(limit)
     }
