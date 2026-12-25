@@ -9,12 +9,12 @@ This document is the six-gate release checklist. A green CI run is necessary, bu
 
 ## Gate 1 — Automated CI
 
-**Latest confirmed feature checkpoint:** run [#440](https://github.com/mhussaincov92/Lantern/actions/runs/51803222946), commit `1e21041dacf739e79e0d603660f8527affce313f`.
+**Latest fully confirmed feature checkpoint:** run [#440](https://github.com/mhussaincov92/Lantern/actions/runs/51803222946), commit `1e21041dacf739e79e0d603660f8527affce313f`. Later CI checks are exercising the external signing configuration and signed release-variant assembly; see [run #454](https://github.com/mhussaincov92/Lantern/actions/runs/51805746149).
 
 - [x] JVM unit-test task passed.
 - [x] Debug APK assembly passed.
 - [x] Debug APK artifact uploaded.
-- [ ] Re-run and confirm CI against the current candidate head after the external-signing configuration changes.
+- [ ] Confirm the current-head workflows pass, including the disposable external-keystore check and signed release-variant build in CI.
 - [ ] Review the final test report and resolve any new failures; do not waive a failing test simply to publish.
 
 Run #440 verifies the code at its own commit only. It does not verify subsequent signing-configuration commits or physical-device behaviour.
@@ -23,7 +23,7 @@ Run #440 verifies the code at its own commit only. It does not verify subsequent
 
 The official release branch is `main`, currently at v1.4.0. The feature work is intentionally stacked:
 
-- `fix/assistant-security-hardening` is 608 commits ahead of `main` and is the base for the current feature PR. It contains a much larger accumulated change set than the latest voice/TTS work.
+- `fix/assistant-security-hardening` is 608 commits ahead of `main` and is the base for the current feature PR. It contains a much larger accumulated change set than the latest voice/TTS work. Draft [PR #3](https://github.com/mhussaincov92/Lantern/pull/3) now exposes this baseline for review against `main` (99 changed files, approximately 14,600 additions).
 - Draft PR [#2](https://github.com/mhussaincov92/Lantern/pull/2) adds the latest voice-input, TTS, voice-catalogue and network-discovery work on top of that security baseline.
 - Draft PR [#1](https://github.com/mhussaincov92/Lantern/pull/1) points at the older `fix/server-discovery-protocol` checkpoint. That branch is 320 commits behind the security-hardening branch; it is not the complete current release baseline.
 
@@ -44,7 +44,7 @@ The Android Gradle configuration currently declares:
 
 Those values have not been bumped for a successor release. The next release must use a higher version code; `7` is the next expected value if no other release has been published in the meantime. A version name such as `1.5.0` is a proposal, not yet applied.
 
-The build now supports a signing properties file outside the checkout:
+The build now supports a signing properties file outside the checkout. CI uses a disposable JKS fixture to exercise the external-properties path; that fixture must never be confused with or substituted for the real Lantern release key:
 
 ```powershell
 .\gradlew.bat -PlanternSigningProperties="C:\path\to\Lantern_Signing_Backup\keystore.properties" verifyReleaseSigningMaterial
@@ -102,4 +102,4 @@ The full test specification is [ACCESSIBILITY_ACCEPTANCE.md](ACCESSIBILITY_ACCEP
 
 ## Current release decision
 
-**Not ready to publish.** The feature branch has a successful automated checkpoint at run #440, but the later Gradle signing-path work needs its own CI pass. The release baseline still needs integration review, the signing certificate has not yet been compared with v1.4.0, and phone/screen-reader acceptance has not been completed.
+**Not ready to publish.** The feature branch has a successful automated checkpoint at run #440. The newer CI run #454 is testing the current release-signing configuration and release-variant assembly. The large baseline is now exposed in draft PR #3, but still needs review. The real signing certificate has not yet been compared with v1.4.0, and phone/screen-reader acceptance has not been completed.
