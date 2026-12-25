@@ -106,7 +106,7 @@ data class TtsVoiceOption(
 )
 private const val MAX_PROMPT_IMPORT_BYTES = 1L * 1024L * 1024L
 private const val MAX_SETTINGS_IMPORT_BYTES = 10L * 1024L * 1024L
-private val settingsBackupKeys=setOf("url","model","key","saved_servers","server_url_explicitly_configured","auto_start","auto_read","speech_rate","system_prompt","trim_context","omit_images","ultra_low_ram","show_speed","speak_speed","show_ocr","keep_awake","audio_cues","camera_countdown","camera_haptics","volume_shutter","single_image_openai","selected_prompt","system_prompts","tts_engine","tts_voice","guided_focus_cues","focus_lock_haptic","focus_lock_speech","auto_torch_low_light","handsfree_loop","quick_chat","volume_down_voice","ollama_num_ctx","ollama_keep_alive","strip_think_tts","no_think_mode","stream_tts")
+private val settingsBackupKeys=setOf("url","model","key","saved_servers","server_url_explicitly_configured","auto_start","auto_read","speech_rate","system_prompt","trim_context","context_turn_limit","omit_images","ultra_low_ram","image_max_dimension","image_jpeg_quality","max_images_per_turn","show_image_previews","show_speed","speak_speed","show_ocr","keep_awake","audio_cues","camera_countdown","camera_haptics","volume_shutter","single_image_openai","selected_prompt","system_prompts","tts_engine","tts_voice","guided_focus_cues","focus_lock_haptic","focus_lock_speech","auto_torch_low_light","handsfree_loop","quick_chat","volume_down_voice","ollama_num_ctx","ollama_keep_alive","strip_think_tts","no_think_mode","stream_tts")
 
 class MainActivity:ComponentActivity(){
   var assistantLaunchVersion by mutableIntStateOf(0)
@@ -859,6 +859,7 @@ class MainActivity:ComponentActivity(){
  fun openCamera(prompt:String?=null)=requestCamera(prompt)
  fun playCue(kind:String){if(!getSharedPreferences("settings",0).getBoolean("audio_cues",true))return;runCatching{toneGenerator.startTone(when(kind){"photo"->ToneGenerator.TONE_PROP_BEEP;"start"->ToneGenerator.TONE_PROP_PROMPT;else->ToneGenerator.TONE_PROP_ACK},110)}}
  fun clearPhotoCache(){File(cacheDir,"images").deleteRecursively();cacheDir.listFiles()?.filter{it.name.startsWith("quick_photo_")}?.forEach{it.delete()}}
+ fun maxPhotosPerTurn():Int = RamSaverPolicy.normalizeMaxImages(getSharedPreferences("settings",0).getInt("max_images_per_turn",RamSaverPolicy.DEFAULT_MAX_IMAGES))
   private fun deleteCameraTempPhoto(uri:Uri){
    if(uri.scheme!="file")return
    val path=uri.path?:return
@@ -905,15 +906,18 @@ class MainActivity:ComponentActivity(){
    }
   }
 
-  fun processSharedImages(uris:List<Uri>){lifecycleScope.launch(Dispatchers.IO){val result=runCatching{uris.take(4).map{uri->imageDecodePermit.withPermit{encodeImage(uri)}}};withContext(Dispatchers.Main){result.onSuccess{encoded->
+  fun processSharedImages(uris:List<Uri>){lifecycleScope.launch(Dispatchers.IO){val maximum=maxPhotosPerTurn();val result=runCatching{uris.take(maximum).map{uri->imageDecodePermit.withPermit{encodeImage(uri)}}};withContext(Dispatchers.Main){result.onSuccess{encoded->
    // ACTION_SEND is an exported entry point. Treat supplied images as
    // attachments only; never forward them to a configured inference server
    // until the user explicitly activates Send in the chat composer.
-   playCue("photo");vibratePhoto();onImages?.invoke(encoded)
+   playCue("photo");vibratePhoto();onImages?.invoke(encoded);if(uris.size>maximum)announce("RAM Saver photo limit is $maximum per message. Only the first $maximum photos were prepared.")
   }.onFailure{announce("Could not load shared photos: ${it.message}")}}}}
 
   private fun encodeImage(uri:Uri):String{
-   val target=if(getSharedPreferences("settings",0).getBoolean("ultra_low_ram",false))512 else 1024
+   val preferences=getSharedPreferences("settings",0)
+   val legacyDimension=if(preferences.getBoolean("ultra_low_ram",false))512 else RamSaverPolicy.DEFAULT_IMAGE_MAX_DIMENSION
+   val target=RamSaverPolicy.normalizeImageDimension(preferences.getInt("image_max_dimension",legacyDimension))
+   val jpegQuality=RamSaverPolicy.normalizeJpegQuality(preferences.getInt("image_jpeg_quality",RamSaverPolicy.DEFAULT_JPEG_QUALITY))
    val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
    val boundsInput=openImageInput(uri)?:error("Unable to open image")
    boundsInput.use{BitmapFactory.decodeStream(it,null,bounds)}
@@ -929,7 +933,7 @@ class MainActivity:ComponentActivity(){
      val canvas=android.graphics.Canvas(outputBitmap);canvas.drawColor(android.graphics.Color.WHITE)
      canvas.drawBitmap(decoded,null,android.graphics.Rect(0,0,width,height),android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
      val output=ByteArrayOutputStream()
-     val compressed=outputBitmap.compress(Bitmap.CompressFormat.JPEG,80,output)
+     val compressed=outputBitmap.compress(Bitmap.CompressFormat.JPEG,jpegQuality,output)
      val jpegBytes=requireEncodedJpeg(compressed,output.toByteArray())
      return Base64.encodeToString(jpegBytes,Base64.NO_WRAP)
     }finally{outputBitmap.recycle()}
@@ -1117,7 +1121,7 @@ private fun validateSettingsBackup(json:JSONObject,allowedKeys:Set<String>){
  }
 
  val stringKeys=setOf("url","model","key","saved_servers","system_prompt","selected_prompt","system_prompts","tts_engine","tts_voice","ollama_num_ctx","ollama_keep_alive")
- val booleanKeys=setOf("server_url_explicitly_configured","auto_start","auto_read","trim_context","omit_images","ultra_low_ram","show_speed","speak_speed","show_ocr","keep_awake","audio_cues","camera_haptics","volume_shutter","single_image_openai","guided_focus_cues","focus_lock_haptic","focus_lock_speech","auto_torch_low_light","handsfree_loop","quick_chat","volume_down_voice","strip_think_tts","no_think_mode","stream_tts","combine_tts_screens")
+ val booleanKeys=setOf("server_url_explicitly_configured","auto_start","auto_read","trim_context","omit_images","ultra_low_ram","show_image_previews","show_speed","speak_speed","show_ocr","keep_awake","audio_cues","camera_haptics","volume_shutter","single_image_openai","guided_focus_cues","focus_lock_haptic","focus_lock_speech","auto_torch_low_light","handsfree_loop","quick_chat","volume_down_voice","strip_think_tts","no_think_mode","stream_tts","combine_tts_screens")
  recognized.filter{it!="history"&&it!="history_times"}.forEach{key->
   val value=json.get(key)
   val valid=when{
@@ -1125,11 +1129,17 @@ private fun validateSettingsBackup(json:JSONObject,allowedKeys:Set<String>){
    key.startsWith("server_settings_")->value is String
    key in stringKeys->value is String
    key in booleanKeys->value is Boolean
-   key=="camera_countdown"->value is Int
+   key in setOf("camera_countdown","context_turn_limit","image_max_dimension","image_jpeg_quality","max_images_per_turn")->value is Int
    key=="speech_rate"->value is Number
    else->false
   }
   require(valid){"Backup setting '$key' has the wrong data type."}
+  when(key){
+   "context_turn_limit"->require(value is Int && value in 0..RamSaverPolicy.MAX_CONTEXT_TURNS){"Backup context turn limit is outside the supported range."}
+   "image_max_dimension"->require(value is Int && RamSaverPolicy.isSupportedImageDimension(value)){"Backup image dimension is not supported."}
+   "image_jpeg_quality"->require(value is Int && value in 35..95){"Backup JPEG quality is outside the supported range."}
+   "max_images_per_turn"->require(value is Int && value in 1..RamSaverPolicy.DEFAULT_MAX_IMAGES){"Backup photo limit is outside the supported range."}
+  }
  }
 }
 
@@ -1344,11 +1354,11 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
  var autoStart by remember{mutableStateOf(prefs.getBoolean("auto_start",false))};var autoRead by remember{mutableStateOf(prefs.getBoolean("auto_read",false))};var speechRate by remember{mutableFloatStateOf(prefs.getFloat("speech_rate",1f))};var systemPrompt by remember{mutableStateOf(prefs.getString("system_prompt","Answer clearly and concisely in natural spoken language. Avoid heavy markdown and symbols.")!!)}
  var cameraCountdown by remember{mutableIntStateOf(prefs.getInt("camera_countdown",0))};var cameraHaptics by remember{mutableStateOf(prefs.getBoolean("camera_haptics",true))};var volumeShutter by remember{mutableStateOf(prefs.getBoolean("volume_shutter",true))};var focusCues by remember{mutableStateOf(prefs.getBoolean("guided_focus_cues",true))};var focusHaptic by remember{mutableStateOf(prefs.getBoolean("focus_lock_haptic",true))};var focusSpeech by remember{mutableStateOf(prefs.getBoolean("focus_lock_speech",true))};var autoTorch by remember{mutableStateOf(prefs.getBoolean("auto_torch_low_light",false))};var handsfreeLoop by remember{mutableStateOf(prefs.getBoolean("handsfree_loop",false))};var quickChat by remember{mutableStateOf(prefs.getBoolean("quick_chat",false))};var volumeDownVoice by remember{mutableStateOf(prefs.getBoolean("volume_down_voice",true))};var ollamaContext by remember{mutableStateOf(prefs.getString("ollama_num_ctx","Auto")?:"Auto")};var ollamaKeepAlive by remember{mutableStateOf(prefs.getString("ollama_keep_alive","2h")?:"2h")};var koboldVersion by remember{mutableStateOf("")};var koboldDiagnostics by remember{mutableStateOf("")};var koboldDiagnosticsBusy by remember{mutableStateOf(false)};var lmStudioContext by remember{mutableStateOf("")};var lmStudioStatus by remember{mutableStateOf("")};var lmStudioBusy by remember{mutableStateOf(false)};var ramInfo by remember{mutableStateOf("")};var ramBusy by remember{mutableStateOf(false)}
  var prompts by remember{mutableStateOf(loadPromptPresets(prefs))};var promptTitle by remember{mutableStateOf("")};var promptDraft by remember{mutableStateOf("")};var promptImported by remember{mutableStateOf(false)};var editingPromptId by remember{mutableStateOf<String?>(null)};var selectedPrompt by remember{mutableStateOf(loadSelectedPromptId(prefs,prompts))};var ttsRefresh by remember{mutableIntStateOf(0)};var ttsReturnScreen by remember{mutableStateOf(LanternScreen.VOICE_SETTINGS)}
- var trimContext by remember{mutableStateOf(prefs.getBoolean("trim_context",true))};var omitImages by remember{mutableStateOf(prefs.getBoolean("omit_images",true))};var ultraLowRam by remember{mutableStateOf(prefs.getBoolean("ultra_low_ram",false))};var showSpeed by remember{mutableStateOf(prefs.getBoolean("show_speed",true))};var speakSpeed by remember{mutableStateOf(prefs.getBoolean("speak_speed",false))};var showOcr by remember{mutableStateOf(prefs.getBoolean("show_ocr",true))};var keepAwake by remember{mutableStateOf(prefs.getBoolean("keep_awake",true))};var audioCues by remember{mutableStateOf(prefs.getBoolean("audio_cues",true))};var singleImageOpenAi by remember{mutableStateOf(prefs.getBoolean("single_image_openai",false))}
+ var contextTurnLimit by remember{mutableIntStateOf(RamSaverPolicy.normalizeContextTurnLimit(prefs.getInt("context_turn_limit",if(prefs.getBoolean("trim_context",true))RamSaverPolicy.DEFAULT_CONTEXT_TURNS else 0)))};var imageMaxDimension by remember{mutableIntStateOf(RamSaverPolicy.normalizeImageDimension(prefs.getInt("image_max_dimension",if(prefs.getBoolean("ultra_low_ram",false))512 else RamSaverPolicy.DEFAULT_IMAGE_MAX_DIMENSION)))};var imageJpegQuality by remember{mutableIntStateOf(RamSaverPolicy.normalizeJpegQuality(prefs.getInt("image_jpeg_quality",RamSaverPolicy.DEFAULT_JPEG_QUALITY)))};var maxImagesPerTurn by remember{mutableIntStateOf(RamSaverPolicy.normalizeMaxImages(prefs.getInt("max_images_per_turn",RamSaverPolicy.DEFAULT_MAX_IMAGES)))};var showImagePreviews by remember{mutableStateOf(prefs.getBoolean("show_image_previews",true))};var omitImages by remember{mutableStateOf(prefs.getBoolean("omit_images",true))};var showSpeed by remember{mutableStateOf(prefs.getBoolean("show_speed",true))};var speakSpeed by remember{mutableStateOf(prefs.getBoolean("speak_speed",false))};var showOcr by remember{mutableStateOf(prefs.getBoolean("show_ocr",true))};var keepAwake by remember{mutableStateOf(prefs.getBoolean("keep_awake",true))};var audioCues by remember{mutableStateOf(prefs.getBoolean("audio_cues",true))};var singleImageOpenAi by remember{mutableStateOf(prefs.getBoolean("single_image_openai",false))}
  var stripThinkFromTts by remember{mutableStateOf(prefs.getBoolean("strip_think_tts",true))};var noThinkMode by remember{mutableStateOf(prefs.getBoolean("no_think_mode",false))};var streamTts by remember{mutableStateOf(prefs.getBoolean("stream_tts",true))};var includeChatHistoryBackup by remember{mutableStateOf(false)}
   var turns by remember{mutableStateOf(if(a.isIncomingShare)emptyList()else loadCurrentTurns(prefs))};var activeConversationId by remember{mutableStateOf<String?>(null)};var activeConversationSelection by remember{mutableIntStateOf(0)};var storedHistory by remember{mutableStateOf(emptyList<StoredConversationSummary>())};var imageBatchCount by remember{mutableIntStateOf(0)};var shareAutoRead by remember{mutableStateOf(a.initialImage!=null||a.initialImages.isNotEmpty())};var input by remember{mutableStateOf("")};var images by remember{mutableStateOf(emptyList<String>())};var attachedAudio by remember{mutableStateOf<String?>(null)};var attachedAudioSecs by remember{mutableIntStateOf(0)};var recordingAudio by remember{mutableStateOf(false)};var voiceInputActive by remember{mutableStateOf(false)};var servers by remember{mutableStateOf(listOf<Server>())};var savedServers by remember{mutableStateOf(initialSavedServers)};var models by remember{mutableStateOf(emptyList<ModelOption>())};var modelReturnScreen by remember{mutableStateOf(LanternScreen.SERVER_SETUP)};var scanning by remember{mutableStateOf(false)};var scanProgress by remember{mutableStateOf("")};var scanJob by remember{mutableStateOf<Job?>(null)};var testing by remember{mutableStateOf(false)};var serverStatus by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)};var speaking by remember{mutableStateOf(false)};var liveStatus by remember{mutableStateOf("")};var liveSpeed by remember{mutableStateOf("")};var requestError by remember{mutableStateOf<String?>(null)};var permissionIssue by remember{mutableStateOf<String?>(null)};var conn by remember{mutableStateOf<Call?>(null)};var work by remember{mutableStateOf<Job?>(null)};var activePointerUpdate by remember{mutableStateOf<Job?>(null)};var livenessJob by remember{mutableStateOf<Job?>(null)};var reconnectJob by remember{mutableStateOf<Job?>(null)};var disconnected by remember{mutableStateOf(false)};var finalizingTurn by remember{mutableStateOf(false)};var reconnectRequiresUserAction by remember{mutableStateOf(false)};var deviceIdleMode by remember{mutableStateOf(isDeviceIdleMode(ctx))};var lowPowerStandbyRestricted by remember{mutableStateOf(isLowPowerStandbyRestrictingApp(ctx))};var connectionBanner by remember{mutableStateOf("")};var networkAvailable by remember{mutableStateOf(isDefaultNetworkAvailable(ctx))};var reconnectTrigger by remember{mutableIntStateOf(0)};var lastReconnectFailureMessage by remember{mutableStateOf("")};var connectionAttemptId by remember{mutableIntStateOf(0)};val activeRequestCancellation=remember{java.util.concurrent.atomic.AtomicReference<java.util.concurrent.atomic.AtomicBoolean?>(null)};var menuIndex by remember{mutableIntStateOf(-1)}
  fun announce(text:String){a.announce(text)}
-  fun saveSettings(){prefs.edit().putString("url",base).putBoolean("server_url_explicitly_configured",serverUrlExplicitlyConfigured).putString("model",model).putString("key",CredentialVault.encrypt(key)).putBoolean("auto_start",autoStart).putBoolean("auto_read",autoRead).putFloat("speech_rate",speechRate).putString("system_prompt",systemPrompt).putBoolean("trim_context",trimContext).putBoolean("omit_images",omitImages).putBoolean("ultra_low_ram",ultraLowRam).putBoolean("show_speed",showSpeed).putBoolean("speak_speed",speakSpeed).putBoolean("show_ocr",showOcr).putBoolean("keep_awake",keepAwake).putBoolean("audio_cues",audioCues).putInt("camera_countdown",cameraCountdown).putBoolean("camera_haptics",cameraHaptics).putBoolean("volume_shutter",volumeShutter).putBoolean("single_image_openai",singleImageOpenAi).putBoolean("guided_focus_cues",focusCues).putBoolean("focus_lock_haptic",focusHaptic).putBoolean("focus_lock_speech",focusSpeech).putBoolean("auto_torch_low_light",autoTorch).putBoolean("handsfree_loop",handsfreeLoop).putBoolean("quick_chat",quickChat).putBoolean("volume_down_voice",volumeDownVoice).putString("selected_prompt",selectedPrompt).putBoolean("strip_think_tts",stripThinkFromTts).putBoolean("no_think_mode",noThinkMode).putBoolean("stream_tts",streamTts).apply()}
+  fun saveSettings(){prefs.edit().putString("url",base).putBoolean("server_url_explicitly_configured",serverUrlExplicitlyConfigured).putString("model",model).putString("key",CredentialVault.encrypt(key)).putBoolean("auto_start",autoStart).putBoolean("auto_read",autoRead).putFloat("speech_rate",speechRate).putString("system_prompt",systemPrompt).putBoolean("trim_context",contextTurnLimit>0).putInt("context_turn_limit",contextTurnLimit).putBoolean("omit_images",omitImages).putBoolean("ultra_low_ram",imageMaxDimension<=512).putInt("image_max_dimension",imageMaxDimension).putInt("image_jpeg_quality",imageJpegQuality).putInt("max_images_per_turn",maxImagesPerTurn).putBoolean("show_image_previews",showImagePreviews).putBoolean("show_speed",showSpeed).putBoolean("speak_speed",speakSpeed).putBoolean("show_ocr",showOcr).putBoolean("keep_awake",keepAwake).putBoolean("audio_cues",audioCues).putInt("camera_countdown",cameraCountdown).putBoolean("camera_haptics",cameraHaptics).putBoolean("volume_shutter",volumeShutter).putBoolean("single_image_openai",singleImageOpenAi).putBoolean("guided_focus_cues",focusCues).putBoolean("focus_lock_haptic",focusHaptic).putBoolean("focus_lock_speech",focusSpeech).putBoolean("auto_torch_low_light",autoTorch).putBoolean("handsfree_loop",handsfreeLoop).putBoolean("quick_chat",quickChat).putBoolean("volume_down_voice",volumeDownVoice).putString("selected_prompt",selectedPrompt).putBoolean("strip_think_tts",stripThinkFromTts).putBoolean("no_think_mode",noThinkMode).putBoolean("stream_tts",streamTts).apply()}
   fun saveHistory(){if(turns.isEmpty())return;val title=turns.first().user.lineSequence().first().take(48).ifBlank{"New chat"};val arr=JSONArray();turns.forEach{t->val attached=t.images.ifEmpty{t.image?.let(::listOf).orEmpty()};val hasImages=attached.isNotEmpty()||t.imageReferences.isNotEmpty();val userLabel=buildString{append(t.user);if(omitImages&&hasImages)append(" [Photo attached]");if(t.audio!=null||t.audioReference!=null)append(" [Audio attached]")};val item=JSONObject().put("user",userLabel).put("answer",t.answer).put("tokens",t.tokenCount).put("speed",t.speedTps);if(!omitImages&&attached.isNotEmpty())item.put("images",JSONArray(attached));arr.put(item)};val history=runCatching{JSONObject(prefs.getString("history","{}"))}.getOrDefault(JSONObject());val times=runCatching{JSONObject(prefs.getString("history_times","{}"))}.getOrDefault(JSONObject());history.put(title,arr);times.put(title,System.currentTimeMillis());prefs.edit().putString("history",history.toString()).putString("history_times",times.toString()).putString("current_chat",arr.toString()).apply()}
  fun activeApiProtocol():String=savedServers.firstOrNull{serverDedupeKey(it.base)==serverDedupeKey(base)}?.apiProtocol.orEmpty()
  fun activeServerType():String=savedServers.firstOrNull{serverDedupeKey(it.base)==serverDedupeKey(base)}?.serverType.orEmpty()
@@ -1699,7 +1709,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    val requestServerType=activeServerType()
    val requestSystemPrompt=systemPrompt
    val requestPromptPresetId=selectedPrompt
-   val requestTrimContext=trimContext
+   val requestContextTurnLimit=contextTurnLimit
    val requestNoThinkMode=noThinkMode
    val requestSingleImageOpenAi=singleImageOpenAi
    val requestOllamaContext=ollamaContext
@@ -1846,7 +1856,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
 
      }
 
-     chat(requestBase,requestModel,requestKey,requestApiProtocol,requestTurns,requestSystemPrompt,requestTrimContext,requestNoThinkMode,requestSingleImageOpenAi,requestOllamaContext,requestOllamaKeepAlive,{reference->a.readAttachmentBase64(reference)},{call->conn=call;a.activeStreamingCall=call;if(userCancelledRequest.get())call.cancel()},{lastStreamActivity.set(System.currentTimeMillis())},{piece->
+     chat(requestBase,requestModel,requestKey,requestApiProtocol,requestTurns,requestSystemPrompt,requestContextTurnLimit,requestNoThinkMode,requestSingleImageOpenAi,requestOllamaContext,requestOllamaKeepAlive,{reference->a.readAttachmentBase64(reference)},{call->conn=call;a.activeStreamingCall=call;if(userCancelledRequest.get())call.cancel()},{lastStreamActivity.set(System.currentTimeMillis())},{piece->
       val checkpoint=withContext(Dispatchers.Main){
        if(firstToken==0L)firstToken=System.currentTimeMillis()
        val last=turns.lastOrNull()?.takeIf{it.id==newTurn.id}?:newTurn.copy(answer=latestAssistantText,tokenCount=latestTokenCount)
@@ -3022,13 +3032,23 @@ if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null},tit
   Text(label)
  }
 }
+private fun decodePhotoPreview(bytes:ByteArray):Bitmap?{
+ val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+ BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
+ if(bounds.outWidth<=0||bounds.outHeight<=0)return null
+ var sample=1
+ while(maxOf(bounds.outWidth,bounds.outHeight)/sample>RamSaverPolicy.PREVIEW_MAX_DIMENSION)sample*=2
+ return BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply{inSampleSize=sample;inPreferredConfig=Bitmap.Config.RGB_565})
+}
+private fun decodeBase64PhotoPreview(photo:String):Bitmap? = runCatching{decodePhotoPreview(Base64.decode(photo,Base64.DEFAULT))}.getOrNull()
+
 @Composable private fun StoredImagePreview(reference:StoredAttachmentReference,index:Int,a:MainActivity,modifier:Modifier){
  val bitmap by produceState<Bitmap?>(initialValue=null,reference){
-  value=withContext(Dispatchers.IO){runCatching{val bytes=a.readAttachmentBytes(reference);BitmapFactory.decodeByteArray(bytes,0,bytes.size)}.getOrNull()}
+  value=withContext(Dispatchers.IO){runCatching{decodePhotoPreview(a.readAttachmentBytes(reference))}.getOrNull()}
  }
  bitmap?.let{Image(it.asImageBitmap(),"Attached photo $index",modifier)}
 }
-@Composable private fun ChatScreenContent(turns:List<Turn>,input:String,onInput:(String)->Unit,images:List<String>,imageBatchCount:Int,onImages:(List<String>)->Unit,attachedAudio:String?,attachedAudioSecs:Int,onRemoveAudio:()->Unit,recordingAudio:Boolean,voiceInputActive:Boolean,connectionBanner:String,onReconnectNow:()->Unit,reconnectRequiresUserAction:Boolean,busy:Boolean,status:String,liveSpeed:String,showSpeed:Boolean,showOcr:Boolean,speakStatsEnabled:Boolean,stripThinkFromTts:Boolean,quickChat:Boolean,error:String?,speaking:Boolean,serverName:String,selectedModel:String,onChangeModel:()->Unit,a:MainActivity,onSend:()->Unit,onRegenerate:(Int)->Unit,onModify:(Int,String)->Unit,padding:PaddingValues){
+@Composable private fun ChatScreenContent(turns:List<Turn>,input:String,onInput:(String)->Unit,images:List<String>,imageBatchCount:Int,onImages:(List<String>)->Unit,attachedAudio:String?,attachedAudioSecs:Int,onRemoveAudio:()->Unit,recordingAudio:Boolean,voiceInputActive:Boolean,connectionBanner:String,onReconnectNow:()->Unit,reconnectRequiresUserAction:Boolean,busy:Boolean,status:String,liveSpeed:String,showSpeed:Boolean,showOcr:Boolean,showImagePreviews:Boolean,speakStatsEnabled:Boolean,stripThinkFromTts:Boolean,quickChat:Boolean,error:String?,speaking:Boolean,serverName:String,selectedModel:String,onChangeModel:()->Unit,a:MainActivity,onSend:()->Unit,onRegenerate:(Int)->Unit,onModify:(Int,String)->Unit,padding:PaddingValues){
  val ctx=LocalContext.current;var attachMenu by remember{mutableStateOf(false)};var modifyIndex by remember{mutableIntStateOf(-1)};var sendAfterVoiceStop by remember{mutableStateOf(false)}
  fun submitComposer(){if(voiceInputActive){sendAfterVoiceStop=true;a.stopVoiceInput()}else onSend()}
  val modelLabel=selectedModel.ifBlank{"No model selected"}
@@ -3707,9 +3727,9 @@ private suspend fun checkOllamaRam(base:String,apiProtocol:String):String=withCo
   lines.joinToString("\n")
  } finally { c.disconnect() }
 }
-private suspend fun chat(base:String,model:String,key:String,apiProtocol:String,history:List<Turn>,systemPrompt:String,trimContext:Boolean,noThinkMode:Boolean,singleImageOpenAi:Boolean,ollamaContext:String,ollamaKeepAlive:String,resolveAttachment:(StoredAttachmentReference)->String,onConnect:(Call)->Unit,onActivity:()->Unit,onToken:suspend(String)->Unit){
+private suspend fun chat(base:String,model:String,key:String,apiProtocol:String,history:List<Turn>,systemPrompt:String,contextTurnLimit:Int,noThinkMode:Boolean,singleImageOpenAi:Boolean,ollamaContext:String,ollamaKeepAlive:String,resolveAttachment:(StoredAttachmentReference)->String,onConnect:(Call)->Unit,onActivity:()->Unit,onToken:suspend(String)->Unit){
  ServerUrlValidator.requireSafeConnectionTransport(base)
- val context=if(trimContext)history.takeLast(10)else history;val ollama=apiProtocol=="ollama";val hasAudio=context.any{!it.audio.isNullOrBlank()||it.audioReference!=null};val useNativeOllama=ollama&&!hasAudio;val effectiveSystem=if(noThinkMode&&systemPrompt.isNotBlank())"$systemPrompt\n/no_think" else systemPrompt;val messages=JSONArray().put(JSONObject().put("role","system").put("content",effectiveSystem))
+ val context=RamSaverPolicy.context(history,contextTurnLimit);val ollama=apiProtocol=="ollama";val hasAudio=context.any{!it.audio.isNullOrBlank()||it.audioReference!=null};val useNativeOllama=ollama&&!hasAudio;val effectiveSystem=if(noThinkMode&&systemPrompt.isNotBlank())"$systemPrompt\n/no_think" else systemPrompt;val messages=JSONArray().put(JSONObject().put("role","system").put("content",effectiveSystem))
  var totalSentImages=0
   var totalAttachmentBase64Chars=0L
   var totalTextChars=systemPrompt.length.toLong()
