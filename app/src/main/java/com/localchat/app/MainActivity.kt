@@ -2813,6 +2813,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
       key(ttsRefresh){
      }
      LanternScreen.TTS_VOICE->{
+      key(ttsRefresh){
       var voiceQuery by remember{mutableStateOf("")}
       val tokens=voiceQuery.trim().lowercase(Locale.ROOT).split(Regex("\\s+")).filter{it.isNotBlank()}
       val selectedVoiceId=prefs.getString("tts_voice",null)?:a.currentTtsVoiceName
