@@ -117,7 +117,7 @@ class MainActivity:ComponentActivity(){
  var availableTtsEngines:List<Pair<String,String>> = emptyList(); private set
  var availableTtsVoices:List<TtsVoiceOption> = emptyList(); private set
  var onTtsCatalogChanged:(()->Unit)?=null
- private var pendingVoice:((String)->Unit)?=null;private var voiceRecognitionActive=false;private var voiceStopRequested=false;private var voiceCuePlayed=false;private var voiceUseCustomAudio=false;private val voiceTranscript=VoiceTranscriptAccumulator();private var speechRecognizer:SpeechRecognizer?=null;private var voiceAudioSource:VoiceAudioSource?=null;private var voiceAudioJob:Job?=null;private var voiceFinishJob:Job?=null;private var pendingAudioRecord=false;private var pendingCameraPrompt:String?=null;private var pendingCameraQuick=false;private var pendingCameraMaxPhotos=4;private var pendingScan:(()->Unit)?=null;var ttsInitializationError=false
+ private var pendingVoice:((String)->Unit)?=null;private var voiceRecognitionActive=false;private var voiceStopRequested=false;private var voiceCuePlayed=false;private var voiceUseCustomAudio=false;private val voiceTranscript=VoiceTranscriptAccumulator();private var voicePartialText:String?=null;private var speechRecognizer:SpeechRecognizer?=null;private var voiceAudioSource:VoiceAudioSource?=null;private var voiceAudioJob:Job?=null;private var voiceFinishJob:Job?=null;private var pendingAudioRecord=false;private var pendingCameraPrompt:String?=null;private var pendingCameraQuick=false;private var pendingCameraMaxPhotos=4;private var pendingScan:(()->Unit)?=null;var ttsInitializationError=false
  var handsFreeJob:Job?=null
  private var voiceRestartJob:Job?=null
  private var audioRecordJob:Job?=null
@@ -430,6 +430,7 @@ class MainActivity:ComponentActivity(){
   voiceFinishJob?.cancel()
   voiceFinishJob=null
   voiceTranscript.clear()
+  voicePartialText=null
   voiceStopRequested=false
   voiceCuePlayed=false
   voiceUseCustomAudio=Build.VERSION.SDK_INT>=33
@@ -464,7 +465,11 @@ class MainActivity:ComponentActivity(){
      override fun onRmsChanged(rmsdB:Float)=Unit
      override fun onBufferReceived(buffer:ByteArray?)=Unit
      override fun onEndOfSpeech()=Unit
-     override fun onPartialResults(partialResults:Bundle?)=Unit
+     override fun onPartialResults(partialResults:Bundle?){
+      voicePartialText=SpeechRecognitionResult.firstUsableTranscript(
+       partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+      )
+     }
      override fun onEvent(eventType:Int,params:Bundle?)=Unit
      override fun onSegmentResults(segmentResults:Bundle?){
       val segment=SpeechRecognitionResult.firstUsableTranscript(
@@ -480,6 +485,7 @@ class MainActivity:ComponentActivity(){
        results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
       )
       voiceTranscript.appendFinal(finalText)
+      voicePartialText=null
       handleVoiceRecognitionEnd()
      }
      override fun onError(error:Int){
@@ -608,6 +614,8 @@ class MainActivity:ComponentActivity(){
   pendingVoice=null
   voiceRecognitionActive=false
   onVoiceInputState?.invoke(false)
+  voiceTranscript.appendFinal(voicePartialText)
+  voicePartialText=null
   val captured=voiceTranscript.value
   if(captured.isNotBlank()){
    callback?.invoke(captured)
