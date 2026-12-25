@@ -9,6 +9,7 @@ on:
       - fix/assistant-security-hardening
       - fix/voice-input-and-discovery
       - fix/accessibility-voice-and-kb-discovery-review
+      - fix/speech-recognition-error-client
   pull_request:
     branches:
       - main
