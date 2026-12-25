@@ -20,6 +20,8 @@ import android.os.Bundle
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import android.speech.RecognizerIntent
+import android.speech.RecognitionListener
+import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
@@ -103,7 +105,7 @@ class MainActivity:ComponentActivity(){
   private lateinit var conversationDatabase:LanternDatabase
   private lateinit var attachmentStore:AttachmentStore
   internal lateinit var conversationRepository:ConversationRepository
- var onImage:((String)->Unit)?=null;var onImages:((List<String>)->Unit)?=null;var onImageBatchState:((Boolean,Int)->Unit)?=null;var onQuickImage:((String)->Unit)?=null;var onQuickImages:((List<String>)->Unit)?=null;var quickPrompt:String?=null;var onSpeakingState:((Boolean)->Unit)?=null;var onTtsFinished:(()->Unit)?=null;var onTextFile:((String)->Unit)?=null;var onAudioClip:((String,Int)->Unit)?=null;var onAudioRecordingState:((Boolean)->Unit)?=null;var onHandsFreeVoice:((String)->Unit)?=null;var onTtsError:(()->Unit)?=null;var onPermissionIssue:((String)->Unit)?=null;var initialText:String?=null;var initialImage:Uri?=null;var initialImages:List<Uri> = emptyList();var isIncomingShare=false;var exportText=""
+ var onImage:((String)->Unit)?=null;var onImages:((List<String>)->Unit)?=null;var onImageBatchState:((Boolean,Int)->Unit)?=null;var onQuickImage:((String)->Unit)?=null;var onQuickImages:((List<String>)->Unit)?=null;var quickPrompt:String?=null;var onSpeakingState:((Boolean)->Unit)?=null;var onTtsFinished:(()->Unit)?=null;var onTextFile:((String)->Unit)?=null;var onAudioClip:((String,Int)->Unit)?=null;var onAudioRecordingState:((Boolean)->Unit)?=null;var onVoiceInputState:((Boolean)->Unit)?=null;var onHandsFreeVoice:((String)->Unit)?=null;var onTtsError:(()->Unit)?=null;var onPermissionIssue:((String)->Unit)?=null;var initialText:String?=null;var initialImage:Uri?=null;var initialImages:List<Uri> = emptyList();var isIncomingShare=false;var exportText=""
  private lateinit var tts:TextToSpeech;var isTtsReady=false;private var ttsGeneration=0;private var activeVoiceName:String?=null;private var queuedSpeech:String?=null;private val ttsQueue=ArrayDeque<String>();private var isQueueActive=false;private var streamSessionOpen=false;private var utteranceSequence=0L;private var activeUtteranceId:String?=null;private var activeUtteranceText:String?=null;private var speechRateValue=1f;private val toneGenerator by lazy{ToneGenerator(AudioManager.STREAM_NOTIFICATION,45)}
  var includeHistoryInBackup=false
  private val imageDecodePermit=Semaphore(1)
@@ -115,9 +117,9 @@ class MainActivity:ComponentActivity(){
  var availableTtsEngines:List<Pair<String,String>> = emptyList(); private set
  var availableTtsVoices:List<TtsVoiceOption> = emptyList(); private set
  var onTtsCatalogChanged:(()->Unit)?=null
- private var pendingVoice:((String)->Unit)?=null;private var voiceRecognitionActive=false;private var pendingAudioRecord=false;private var pendingCameraPrompt:String?=null;private var pendingCameraQuick=false;private var pendingCameraMaxPhotos=4;private var pendingScan:(()->Unit)?=null;var ttsInitializationError=false
+ private var pendingVoice:((String)->Unit)?=null;private var voiceRecognitionActive=false;private var voiceStopRequested=false;private var voiceCuePlayed=false;private var voiceUseCustomAudio=false;private val voiceTranscript=VoiceTranscriptAccumulator();private var speechRecognizer:SpeechRecognizer?=null;private var voiceAudioSource:VoiceAudioSource?=null;private var voiceAudioJob:Job?=null;private var voiceFinishJob:Job?=null;private var pendingAudioRecord=false;private var pendingCameraPrompt:String?=null;private var pendingCameraQuick=false;private var pendingCameraMaxPhotos=4;private var pendingScan:(()->Unit)?=null;var ttsInitializationError=false
  var handsFreeJob:Job?=null
- private var voiceLaunchJob:Job?=null
+ private var voiceRestartJob:Job?=null
  private var audioRecordJob:Job?=null
  @Volatile private var isRecordingAudioFlag=false
  private var notificationPermissionPrompted=false
@@ -248,37 +250,20 @@ class MainActivity:ComponentActivity(){
     pendingAudioRecord=false
     beginWavRecording()
    }else if(pendingVoice!=null){
-    scheduleVoiceLaunch()
+    launchVoice()
    }
   }else{
    pendingAudioRecord=false
    pendingVoice=null
-   voiceLaunchJob?.cancel()
-   voiceLaunchJob=null
+   voiceRecognitionActive=false
+   onVoiceInputState?.invoke(false)
+   voiceRestartJob?.cancel()
+   voiceRestartJob=null
    onPermissionIssue?.invoke("Microphone access is needed for voice input and audio recording. You can grant it in Lantern app settings.")
   }
  }
  private val notificationPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()){ _-> }
  private val wifiPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()){ok->if(ok)pendingScan?.invoke()else onPermissionIssue?.invoke("Nearby devices access is needed to discover local Wi-Fi servers. You can grant it in Lantern app settings.");pendingScan=null}
- private val voice=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){result->
-  voiceRecognitionActive=false
-  val callback=pendingVoice
-  pendingVoice=null
-  voiceLaunchJob=null
-  val transcript=if(result.resultCode==RESULT_OK){
-   SpeechRecognitionResult.firstUsableTranscript(
-    result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-   )
-  }else null
-  if(transcript!=null){
-   callback?.invoke(transcript)
-  }else if(callback!=null){
-   announce(
-    if(result.resultCode==RESULT_CANCELED) "Voice input was cancelled. You can try again or type your message."
-    else "No speech was recognized. You can try again or type your message."
-   )
-  }
- }
  override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);assistantLaunchVersion=if(intent.action==Intent.ACTION_ASSIST&&AssistantLaunchToken.consume(intent.getStringExtra(AssistantLaunchToken.EXTRA)))1 else 0;isIncomingShare=intent.action==Intent.ACTION_SEND||intent.action==Intent.ACTION_SEND_MULTIPLE;if(intent.action==Intent.ACTION_SEND){if(intent.type?.startsWith("text/")==true)initialText=intent.getStringExtra(Intent.EXTRA_TEXT);if(intent.type?.startsWith("image/")==true)initialImage=intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?:intent.clipData?.takeIf{it.itemCount>0}?.getItemAt(0)?.uri};if(intent.action==Intent.ACTION_SEND_MULTIPLE&&intent.type?.startsWith("image/")==true)initialImages=(intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?:intent.clipData?.let{clip->(0 until clip.itemCount).mapNotNull{clip.getItemAt(it).uri}}?:emptyList())
   val migrationPreferences=getSharedPreferences("settings",0)
   speechRateValue=migrationPreferences.getFloat("speech_rate",1f)
@@ -322,6 +307,7 @@ class MainActivity:ComponentActivity(){
  }
 
  private fun initializeTts(enginePackage:String?){
+  Log.i("LanternTTS","binding selected engine=${enginePackage?.takeIf{it.isNotBlank()}?:"system-default"}")
   // Advance the engine generation before stopping the previous instance. Any
   // callback already in flight from that instance is now stale and must be ignored.
   val generation=++ttsGeneration
@@ -342,6 +328,7 @@ class MainActivity:ComponentActivity(){
    runOnUiThread{
     if(generation!=ttsGeneration)return@runOnUiThread
     if(result==TextToSpeech.SUCCESS){
+     Log.i("LanternTTS","selected engine initialised requested=${enginePackage?.takeIf{it.isNotBlank()}?:"system-default"} frameworkDefault=${tts.defaultEngine}")
      runCatching{tts.setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ASSISTANT).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build());tts.language=Locale.getDefault();tts.setSpeechRate(speechRateValue);activeVoiceName?.let{name->tts.voices?.firstOrNull{it.name==name}?.let{tts.voice=it}}}
      availableTtsEngines=runCatching{val engines=tts.engines.distinctBy{it.name};val labels=engines.groupingBy{it.label?.takeIf(String::isNotBlank)?:it.name}.eachCount();engines.map{engine->val label=engine.label?.takeIf(String::isNotBlank)?:engine.name;engine.name to if((labels[label]?:0)>1)"$label (${engine.name.substringAfterLast('.')})" else label}}.getOrDefault(emptyList())
      availableTtsVoices=runCatching{tts.voices.orEmpty().sortedWith(compareBy<Voice>{it.locale.displayName}.thenBy{it.name}).map{val extra=if(it.locale.country.equals("GB",ignoreCase=true))" UK" else "";TtsVoiceOption(it.name,"${it.locale.displayName} · ${it.name}","${it.locale.displayName} ${it.locale.toLanguageTag()}$extra ${it.name}")}}.getOrDefault(emptyList())
@@ -393,6 +380,7 @@ class MainActivity:ComponentActivity(){
      queuedSpeech?.also{queuedSpeech=null;speakReady(it)}
      if(ttsQueue.isNotEmpty()&&!isQueueActive)pumpTtsQueue()
     }else{
+     Log.e("LanternTTS","selected engine initialisation failed requested=${enginePackage?.takeIf{it.isNotBlank()}?:"system-default"} result=$result")
      isTtsReady=false
      ttsInitializationError=true
      queuedSpeech=null
@@ -411,6 +399,14 @@ class MainActivity:ComponentActivity(){
   tts=if(enginePackage.isNullOrBlank())TextToSpeech(this,listener)else TextToSpeech(this,listener,enginePackage)
  }
  fun selectTtsEngine(enginePackage:String){getSharedPreferences("settings",0).edit().putString("tts_engine",enginePackage).remove("tts_voice").apply();activeVoiceName=null;initializeTts(enginePackage.takeIf{it.isNotBlank()})}
+ fun restartSelectedTtsEngine(){
+  val prefs=getSharedPreferences("settings",0)
+  val selectedEngine=prefs.getString("tts_engine",null)
+  activeVoiceName=prefs.getString("tts_voice",null)
+  Log.i("LanternTTS","manual engine restart requested selected=${selectedEngine?.takeIf{it.isNotBlank()}?:"system-default"}")
+  announce("Restarting the selected speech engine.")
+  initializeTts(selectedEngine?.takeIf{it.isNotBlank()})
+ }
  fun selectTtsVoice(name:String){activeVoiceName=name.takeIf{it.isNotBlank()};val prefs=getSharedPreferences("settings",0);val edit=prefs.edit();if(name.isBlank())edit.remove("tts_voice")else edit.putString("tts_voice",name);edit.apply();if(name.isBlank())initializeTts(prefs.getString("tts_engine",null))else if(isTtsReady)availableTtsVoices.firstOrNull{it.name==name}?.let{v->runCatching{tts.voice=tts.voices.first{it.name==v.name}}}}
  fun vibratePhoto(){if(!getSharedPreferences("settings",0).getBoolean("camera_haptics",true))return;runCatching{val vibrator=if(android.os.Build.VERSION.SDK_INT>=31)getSystemService(android.os.VibratorManager::class.java).defaultVibrator else @Suppress("DEPRECATION") getSystemService(Context.VIBRATOR_SERVICE) as android.os.Vibrator;if(android.os.Build.VERSION.SDK_INT>=26)vibrator.vibrate(android.os.VibrationEffect.createOneShot(45,android.os.VibrationEffect.DEFAULT_AMPLITUDE))else @Suppress("DEPRECATION") vibrator.vibrate(45)}}
  fun requestCamera(prompt:String?=null,quick:Boolean=prompt!=null,maxPhotos:Int=4){pendingCameraPrompt=prompt;pendingCameraQuick=quick;pendingCameraMaxPhotos=maxPhotos.coerceIn(1,4);if(ContextCompat.checkSelfPermission(this,Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)launchCamera()else{announce("Lantern needs camera permission to take a photo.");cameraPermission.launch(Manifest.permission.CAMERA)}}
@@ -424,44 +420,204 @@ class MainActivity:ComponentActivity(){
    announce("Audio recording is already waiting for microphone permission. Complete or cancel that request before starting voice input.")
    return
   }
-  if(voiceRecognitionActive){
-   announce("Voice recognition is already open. Finish or cancel it before starting another voice request.")
-   return
-  }
-  if(pendingVoice!=null){
-   announce("A voice input request is already waiting for microphone permission or is being prepared. Finish or cancel it before starting another request.")
+  if(voiceRecognitionActive||pendingVoice!=null){
+   announce("Voice input is already active. Tap Stop voice input to keep the words captured so far.")
    return
   }
   stopSpeak()
-  voiceLaunchJob?.cancel()
-  voiceLaunchJob=null
+  voiceRestartJob?.cancel()
+  voiceRestartJob=null
+  voiceFinishJob?.cancel()
+  voiceFinishJob=null
+  voiceTranscript.clear()
+  voiceStopRequested=false
+  voiceCuePlayed=false
+  voiceUseCustomAudio=Build.VERSION.SDK_INT>=33
   pendingVoice=cb
-  if(ContextCompat.checkSelfPermission(this,Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)scheduleVoiceLaunch()
-  else{announce("Lantern needs microphone permission for voice input.");microphonePermission.launch(Manifest.permission.RECORD_AUDIO)}
- }
- private fun scheduleVoiceLaunch(){
-  voiceLaunchJob?.cancel()
-  voiceLaunchJob=lifecycleScope.launch{
-   delay(500)
-   launchVoice()
-  }
- }
- private fun launchVoice(){
-  val callback=pendingVoice
-  if(callback==null||voiceRecognitionActive)return
   voiceRecognitionActive=true
-  runCatching{
-   voice.launch(
-    Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-     .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-   )
-  }.onFailure{
-   voiceRecognitionActive=false
-   pendingVoice=null
-   voiceLaunchJob=null
-   onPermissionIssue?.invoke("Voice recognition is unavailable: ${it.message}")
+  onVoiceInputState?.invoke(true)
+  if(ContextCompat.checkSelfPermission(this,Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){
+   launchVoice()
+  }else{
+   announce("Lantern needs microphone permission for voice input.")
+   microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
   }
  }
+
+ private fun launchVoice(){
+  if(pendingVoice==null||!voiceRecognitionActive)return
+  if(!SpeechRecognizer.isRecognitionAvailable(this)){
+   finishVoiceInput("No speech recognition service is available on this device.")
+   return
+  }
+  try{
+   speechRecognizer=SpeechRecognizer.createSpeechRecognizer(this).also{recognizer->
+    recognizer.setRecognitionListener(object:RecognitionListener{
+     override fun onReadyForSpeech(params:Bundle?){
+      if(!voiceCuePlayed){
+       voiceCuePlayed=true
+       playCue("start")
+       announce("Listening. Pause for as long as you need. Tap Stop voice input to use the words captured so far.")
+      }
+     }
+     override fun onBeginningOfSpeech()=Unit
+     override fun onRmsChanged(rmsdB:Float)=Unit
+     override fun onBufferReceived(buffer:ByteArray?)=Unit
+     override fun onEndOfSpeech()=Unit
+     override fun onPartialResults(partialResults:Bundle?)=Unit
+     override fun onEvent(eventType:Int,params:Bundle?)=Unit
+     override fun onSegmentResults(segmentResults:Bundle?){
+      val segment=SpeechRecognitionResult.firstUsableTranscript(
+       segmentResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+      )
+      voiceTranscript.appendSegment(segment)
+     }
+     override fun onEndOfSegmentedSession(){
+      handleVoiceRecognitionEnd()
+     }
+     override fun onResults(results:Bundle?){
+      val finalText=SpeechRecognitionResult.firstUsableTranscript(
+       results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+      )
+      voiceTranscript.appendFinal(finalText)
+      handleVoiceRecognitionEnd()
+     }
+     override fun onError(error:Int){
+      Log.w("LanternVoice","recognition segment ended error=$error accumulatedChars=${voiceTranscript.value.length}")
+      if(!voiceStopRequested&&error in listOf(SpeechRecognizer.ERROR_NO_MATCH,SpeechRecognizer.ERROR_SPEECH_TIMEOUT)){
+       restartVoiceRecognitionSegment()
+      }else{
+       val message=if(voiceTranscript.value.isNotBlank())null else
+        "Voice recognition stopped with error $error. You can try again or type your message."
+       finishVoiceInput(message)
+      }
+     }
+    })
+   }
+   startVoiceRecognitionSegment()
+  }catch(error:Throwable){
+   finishVoiceInput("Voice recognition could not be started: ${error.message?:error.javaClass.simpleName}")
+  }
+ }
+
+ private fun startVoiceRecognitionSegment(){
+  val recognizer=speechRecognizer?:return
+  if(!voiceRecognitionActive||voiceStopRequested||pendingVoice==null)return
+  val intent=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+   .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+   .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true)
+
+  if(voiceUseCustomAudio&&Build.VERSION.SDK_INT>=33){
+   val source=runCatching{VoiceAudioSource.create(this)}.getOrElse{error->
+    Log.w("LanternVoice","custom processed audio source unavailable; using system recognizer input: ${error.message}")
+    voiceUseCustomAudio=false
+    null
+   }
+   if(source!=null){
+    voiceAudioSource=source
+    intent.putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE,source.recognitionReadDescriptor)
+     .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT,VoiceAudioSource.CHANNEL_COUNT)
+     .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING,VoiceAudioSource.ENCODING)
+     .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE,VoiceAudioSource.SAMPLE_RATE)
+     .putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION,RecognizerIntent.EXTRA_AUDIO_SOURCE)
+    try{
+     recognizer.startListening(intent)
+     source.closeRecognitionDescriptor()
+     voiceAudioJob=source.pump(lifecycleScope){error->
+      runOnUiThread{
+       if(voiceRecognitionActive&&!voiceStopRequested){
+        Log.e("LanternVoice","microphone pipeline stopped: ${error.message}",error)
+        finishVoiceInput("The microphone input stopped unexpectedly. Any recognised words have been kept.")
+       }
+      }
+     }
+     return
+    }catch(error:Throwable){
+     Log.w("LanternVoice","recognizer rejected app-provided audio; falling back to managed microphone: ${error.message}")
+     source.closeRecognitionDescriptor()
+     source.stopCapture()
+     voiceAudioSource=null
+     voiceUseCustomAudio=false
+    }
+   }
+  }
+
+  intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,60_000L)
+  recognizer.startListening(intent)
+ }
+
+ private fun handleVoiceRecognitionEnd(){
+  if(!voiceRecognitionActive)return
+  if(voiceStopRequested){
+   finishVoiceInput()
+  }else{
+   restartVoiceRecognitionSegment()
+  }
+ }
+
+ private fun restartVoiceRecognitionSegment(){
+  if(!voiceRecognitionActive||voiceStopRequested||pendingVoice==null)return
+  voiceAudioSource?.stopCapture()
+  voiceAudioSource?.closeRecognitionDescriptor()
+  voiceAudioSource=null
+  voiceAudioJob?.cancel()
+  voiceAudioJob=null
+  voiceRestartJob?.cancel()
+  voiceRestartJob=lifecycleScope.launch{
+   delay(200)
+   if(voiceRecognitionActive&&!voiceStopRequested){
+    runCatching{startVoiceRecognitionSegment()}.onFailure{
+     finishVoiceInput("Voice recognition could not continue: ${it.message?:it.javaClass.simpleName}")
+    }
+   }
+  }
+ }
+
+ fun stopVoiceInput(){
+  if(!voiceRecognitionActive||voiceStopRequested)return
+  voiceStopRequested=true
+  announce("Stopping voice input. Lantern is keeping the speech captured so far.")
+  // For segmented app-provided audio, EOF closes the open-ended audio session.
+  voiceAudioSource?.stopCapture()
+  voiceAudioJob?.cancel()
+  runCatching{speechRecognizer?.stopListening()}
+  voiceFinishJob?.cancel()
+  voiceFinishJob=lifecycleScope.launch{
+   // A broken recognizer must not leave the microphone owned indefinitely.
+   // This is a stop-finalisation bound, not a recording-duration limit.
+   delay(8_000)
+   finishVoiceInput()
+  }
+ }
+
+ private fun finishVoiceInput(message:String?=null){
+  if(!voiceRecognitionActive&&pendingVoice==null)return
+  voiceStopRequested=true
+  voiceFinishJob?.cancel()
+  voiceFinishJob=null
+  voiceRestartJob?.cancel()
+  voiceRestartJob=null
+  voiceAudioSource?.stopCapture()
+  voiceAudioSource?.closeRecognitionDescriptor()
+  voiceAudioSource=null
+  voiceAudioJob?.cancel()
+  voiceAudioJob=null
+  runCatching{speechRecognizer?.destroy()}
+  speechRecognizer=null
+  val callback=pendingVoice
+  pendingVoice=null
+  voiceRecognitionActive=false
+  onVoiceInputState?.invoke(false)
+  val captured=voiceTranscript.value
+  if(captured.isNotBlank()){
+   callback?.invoke(captured)
+   if(message!=null)announce(message)
+  }else{
+   if(callback!=null)announce(message?: "No speech was recognised. Nothing was added to the message.")
+  }
+  voiceStopRequested=false
+ }
+
  fun ensureNotificationPermissionIfNeeded(){
   if(Build.VERSION.SDK_INT>=33&&!notificationPermissionPrompted&&ContextCompat.checkSelfPermission(this,Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
    notificationPermissionPrompted=true
@@ -741,11 +897,19 @@ class MainActivity:ComponentActivity(){
  fun openAppSettings(){startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName")))}
   override fun onDestroy(){
    handsFreeJob?.cancel()
-   voiceLaunchJob?.cancel()
-   voiceLaunchJob=null
+   voiceRestartJob?.cancel()
+   voiceFinishJob?.cancel()
+   voiceAudioJob?.cancel()
+   voiceAudioSource?.stopCapture()
+   voiceAudioSource?.closeRecognitionDescriptor()
+   voiceAudioSource=null
+   runCatching{speechRecognizer?.cancel()}
+   runCatching{speechRecognizer?.destroy()}
+   speechRecognizer=null
    pendingVoice=null
    pendingAudioRecord=false
    voiceRecognitionActive=false
+   onVoiceInputState?.invoke(false)
    isRecordingAudioFlag=false
    audioRecordJob?.cancel()
    activeStreamingCall?.cancel()
