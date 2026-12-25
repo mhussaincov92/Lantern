@@ -24,6 +24,10 @@ This mode:
   including Compose controls represented as android.view.View;
 - excludes dynamic descriptions that may contain server addresses or
   conversation titles;
+- resolves duplicate Compose semantic labels to their nearest clickable
+  ancestor and collapses repeated hierarchy matches that share the same
+  clickable bounds; genuinely separate matching controls still require an
+  explicit scenario index;
 - omits editable-field contents and ordinary TextView, WebView and generic
   View/Compose text values;
 - records the UIAutomator root-bounds viewport separately from Android's
