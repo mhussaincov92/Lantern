@@ -135,9 +135,9 @@ class MainActivity:ComponentActivity(){
  private var audioRecordJob:Job?=null
  @Volatile private var isRecordingAudioFlag=false
  private var notificationPermissionPrompted=false
- val gallery=registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)){uris->if(uris.isNotEmpty())processBatch(uris.take(pendingGalleryMaxPhotos))}
+ val gallery=registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)){uris->if(uris.isNotEmpty())processBatch(uris,maxPhotos=pendingGalleryMaxPhotos)}
  val textFile=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)lifecycleScope.launch(Dispatchers.IO){val result=runCatching{contentResolver.openInputStream(uri)?.use{stream->val out=ByteArrayOutputStream();val buffer=ByteArray(8192);var total=0;while(true){val n=stream.read(buffer);if(n<0)break;total+=n;require(total<=1_048_576){"File exceeds 1 MiB"};out.write(buffer,0,n)};out.toString(Charsets.UTF_8.name())}?:error("File could not be opened")};withContext(Dispatchers.Main){result.onSuccess{if(it.isBlank())announce("The selected file is empty")else onTextFile?.invoke(it)}.onFailure{announce("Could not attach text file: ${it.message}")}}}}
- private val cameraScreen=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){r->if(r.resultCode==RESULT_OK){val paths=r.data?.getStringArrayListExtra("photo_paths")?:r.data?.getStringExtra("photo_path")?.let{arrayListOf(it)};Log.i("LanternPhotoFlow","camera_result count=${paths?.size?:0} quick=$pendingCameraQuick exists=${paths?.count{File(it).isFile}?:0}");if(paths!=null){if(pendingCameraQuick&&paths.size==1)process(Uri.fromFile(File(paths.single())),true,false)else processBatch(paths.map{Uri.fromFile(File(it))},false)};pendingCameraQuick=false}else{Log.i("LanternPhotoFlow","camera_result cancelled code=${r.resultCode}");pendingCameraQuick=false}}
+ private val cameraScreen=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){r->if(r.resultCode==RESULT_OK){val paths=r.data?.getStringArrayListExtra("photo_paths")?:r.data?.getStringExtra("photo_path")?.let{arrayListOf(it)};Log.i("LanternPhotoFlow","camera_result count=${paths?.size?:0} quick=$pendingCameraQuick exists=${paths?.count{File(it).isFile}?:0}");if(paths!=null){if(pendingCameraQuick&&paths.size==1)process(Uri.fromFile(File(paths.single())),true,false)else processBatch(paths.map{Uri.fromFile(File(it))},false,pendingCameraMaxPhotos)};pendingCameraQuick=false}else{Log.i("LanternPhotoFlow","camera_result cancelled code=${r.resultCode}");pendingCameraQuick=false}}
   val export=registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")){uri->if(uri!=null)runCatching{contentResolver.openOutputStream(uri)?.use{it.write(exportText.toByteArray())}}.onFailure{onPermissionIssue?.invoke("Export failed: ${it.message}")}}
   var transferText:String=""
   val exportPrompt=registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")){uri->if(uri!=null)runCatching{contentResolver.openOutputStream(uri)?.bufferedWriter()?.use{it.write(transferText)}}.onFailure{onPermissionIssue?.invoke("Prompt export failed: ${it.message}")}}
@@ -897,13 +897,14 @@ class MainActivity:ComponentActivity(){
    }
   }
 
-  fun processBatch(uris:List<Uri>,vibrateAttachment:Boolean=true){
-   // Apply the RAM Saver cap before decoding so discarded selections never
-   // allocate bitmaps or Base64 payloads. Also delete unselected camera temp
-   // files; camera captures are stored in the app cache until consumed.
-   val selected=uris.take(maxPhotosPerTurn())
+  fun processBatch(uris:List<Uri>,vibrateAttachment:Boolean=true,maxPhotos:Int=maxPhotosPerTurn()){
+   // Apply both the configured cap and the remaining slots before decoding.
+   // Discarded camera temp files are cleaned up too, so they cannot accumulate.
+   val allowed=minOf(maxPhotosPerTurn(),maxPhotos.coerceIn(0,RamSaverPolicy.DEFAULT_MAX_IMAGES))
+   val selected=uris.take(allowed)
    if(selected.isEmpty()){
     lifecycleScope.launch(Dispatchers.IO){uris.forEach(::deleteCameraTempPhoto)}
+    if(uris.isNotEmpty())announce("The photo limit for this message has already been reached.")
     return
    }
    lifecycleScope.launch{
@@ -922,17 +923,35 @@ class MainActivity:ComponentActivity(){
       if(vibrateAttachment){playCue("photo");vibratePhoto()}
       onImages?.invoke(encoded)
      }
-     if(uris.size>selected.size)announce("RAM Saver photo limit is ${selected.size} per batch. Only the first ${selected.size} photos were prepared.")
+     if(uris.size>selected.size)announce("Only the first ${selected.size} selected photos were prepared to stay within this message's photo limit.")
     } finally { onImageBatchState?.invoke(false,0) }
    }
   }
 
-  fun processSharedImages(uris:List<Uri>){lifecycleScope.launch(Dispatchers.IO){val maximum=maxPhotosPerTurn();val result=runCatching{uris.take(maximum).map{uri->imageDecodePermit.withPermit{encodeImage(uri)}}};withContext(Dispatchers.Main){result.onSuccess{encoded->
-   // ACTION_SEND is an exported entry point. Treat supplied images as
-   // attachments only; never forward them to a configured inference server
-   // until the user explicitly activates Send in the chat composer.
-   playCue("photo");vibratePhoto();onImages?.invoke(encoded);if(uris.size>maximum)announce("RAM Saver photo limit is $maximum per message. Only the first $maximum photos were prepared.")
-  }.onFailure{announce("Could not load shared photos: ${it.message}")}}}}
+  fun processSharedImages(uris:List<Uri>){
+   val maximum=maxPhotosPerTurn()
+   val selected=uris.take(maximum)
+   if(selected.isEmpty())return
+   lifecycleScope.launch{
+    onImageBatchState?.invoke(true,selected.size)
+    try{
+     val results=withContext(Dispatchers.IO){
+      selected.map{uri->runCatching{imageDecodePermit.withPermit{encodeImage(uri)}}}
+     }
+     val encoded=results.mapNotNull{it.getOrNull()}
+     results.filter{it.isFailure}.forEach{error->announce("Could not load a shared photo: ${error.exceptionOrNull()?.message?:"image unavailable"}")}
+     if(encoded.isNotEmpty()){
+      // ACTION_SEND is an exported entry point. Treat supplied images as
+      // attachments only; never forward them to a configured inference server
+      // until the user explicitly activates Send in the chat composer.
+      playCue("photo");vibratePhoto();onImages?.invoke(encoded)
+     }
+     if(uris.size>selected.size)announce("Only the first ${selected.size} shared photos were prepared to stay within this message's photo limit.")
+    }finally{
+     onImageBatchState?.invoke(false,0)
+    }
+   }
+  }
 
   private fun encodeImage(uri:Uri):String{
    val preferences=getSharedPreferences("settings",0)
@@ -2070,7 +2089,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     }
    }
   }
-  LaunchedEffect(Unit){a.onPermissionIssue={permissionIssue=it};a.onAudioRecordingState={recordingAudio=it};a.onVoiceInputState={voiceInputActive=it};a.onAudioClip={b64,secs->attachedAudio=b64;attachedAudioSecs=secs;announce("Audio clip attached, $secs ${if(secs==1)"second" else "seconds"}")};a.onPromptImported={text->val item=PromptPreset(UUID.randomUUID().toString(),"Imported prompt",text,isImported=true);prompts=prompts+item;editingPromptId=item.id;promptTitle=item.title;promptDraft=item.text;promptImported=true;systemPrompt=text;selectedPrompt=item.id;savePromptPresets(prefs,prompts);saveSettings();screen=LanternScreen.PROMPTS;announce("Imported prompt, read-only")};a.onTtsCatalogChanged={ttsRefresh++};a.onTtsError={a.cancelHandsFreePending();permissionIssue="System text-to-speech could not start. Check that a TTS engine is installed and enabled."};if(a.ttsInitializationError)permissionIssue="System text-to-speech could not start. Check that a TTS engine is installed and enabled.";a.onTextFile={text->a.cancelHandsFreePending();input=if(input.isBlank())text else "$input\n\n$text";announce("Text file attached")};a.onSpeakingState={speaking=it};a.onHandsFreeVoice={text->a.cancelHandsFreePending();input=text;a.lifecycleScope.launch{delay(80);send()}};a.onTtsFinished={if(handsfreeLoop&&!busy){a.cancelHandsFreePending();a.handsFreeJob=a.lifecycleScope.launch{delay(1000);if(handsfreeLoop&&!busy)a.requestVoice{heard->a.handsFreeJob=null;if(heard.isBlank())announce("No speech recognized. Hands-free listening stopped.")else{input=heard;send()}}}}};a.speechRate(speechRate);a.onImageBatchState={loading,count->imageBatchCount=if(loading)count else 0};a.onImages={encoded->val maximum=a.maxPhotosPerTurn();val accepted=encoded.take((maximum-images.size).coerceAtLeast(0));images=images+accepted;if(accepted.isNotEmpty())announce("${images.size} ${if(images.size==1)"photo" else "photos"} attached");if(accepted.size<encoded.size)announce("RAM Saver allows up to $maximum photos per message")};a.onImage={val maximum=a.maxPhotosPerTurn();if(images.size<maximum){images=images+it;announce("${images.size} ${if(images.size==1)"photo" else "photos"} attached")}else announce("RAM Saver allows up to $maximum photos per message")};a.onQuickImage={photo->Log.i("LanternPhotoFlow","quick_callback chars=${photo.length} promptPresent=${!a.quickPrompt.isNullOrBlank()}");a.cancelHandsFreePending();images=listOf(photo);input=a.quickPrompt?:"Describe what is shown in this image clearly and concisely, including any visible text, labels, or important details.";a.quickPrompt=null;a.lifecycleScope.launch{delay(50);send()}};a.onQuickImages={photos->a.cancelHandsFreePending();images=photos.take(a.maxPhotosPerTurn());input="Describe what is shown in these images clearly and concisely, including visible text, labels, and important details.";a.lifecycleScope.launch{delay(50);send()}};a.initialText?.let{input=it;a.initialText=null};a.initialImage?.let{a.process(it,false);a.initialImage=null};if(a.initialImages.isNotEmpty())a.processSharedImages(a.initialImages.take(a.maxPhotosPerTurn()));a.initialImages=emptyList()
+  LaunchedEffect(Unit){a.onPermissionIssue={permissionIssue=it};a.onAudioRecordingState={recordingAudio=it};a.onVoiceInputState={voiceInputActive=it};a.onAudioClip={b64,secs->attachedAudio=b64;attachedAudioSecs=secs;announce("Audio clip attached, $secs ${if(secs==1)"second" else "seconds"}")};a.onPromptImported={text->val item=PromptPreset(UUID.randomUUID().toString(),"Imported prompt",text,isImported=true);prompts=prompts+item;editingPromptId=item.id;promptTitle=item.title;promptDraft=item.text;promptImported=true;systemPrompt=text;selectedPrompt=item.id;savePromptPresets(prefs,prompts);saveSettings();screen=LanternScreen.PROMPTS;announce("Imported prompt, read-only")};a.onTtsCatalogChanged={ttsRefresh++};a.onTtsError={a.cancelHandsFreePending();permissionIssue="System text-to-speech could not start. Check that a TTS engine is installed and enabled."};if(a.ttsInitializationError)permissionIssue="System text-to-speech could not start. Check that a TTS engine is installed and enabled.";a.onTextFile={text->a.cancelHandsFreePending();input=if(input.isBlank())text else "$input\n\n$text";announce("Text file attached")};a.onSpeakingState={speaking=it};a.onHandsFreeVoice={text->a.cancelHandsFreePending();input=text;a.lifecycleScope.launch{delay(80);send()}};a.onTtsFinished={if(handsfreeLoop&&!busy){a.cancelHandsFreePending();a.handsFreeJob=a.lifecycleScope.launch{delay(1000);if(handsfreeLoop&&!busy)a.requestVoice{heard->a.handsFreeJob=null;if(heard.isBlank())announce("No speech recognized. Hands-free listening stopped.")else{input=heard;send()}}}}};a.speechRate(speechRate);a.onImageBatchState={loading,count->imageBatchCount=if(loading)count else 0};a.onImages={encoded->val maximum=a.maxPhotosPerTurn();val accepted=encoded.take((maximum-images.size).coerceAtLeast(0));images=images+accepted;if(accepted.isNotEmpty())announce("${images.size} ${if(images.size==1)"photo" else "photos"} attached");if(accepted.size<encoded.size)announce("RAM Saver allows up to $maximum photos per message")};a.onImage={val maximum=a.maxPhotosPerTurn();if(images.size<maximum){images=images+it;announce("${images.size} ${if(images.size==1)"photo" else "photos"} attached")}else announce("RAM Saver allows up to $maximum photos per message")};a.onQuickImage={photo->Log.i("LanternPhotoFlow","quick_callback chars=${photo.length} promptPresent=${!a.quickPrompt.isNullOrBlank()}");a.cancelHandsFreePending();images=listOf(photo);input=a.quickPrompt?:"Describe what is shown in this image clearly and concisely, including any visible text, labels, or important details.";a.quickPrompt=null;a.lifecycleScope.launch{delay(50);send()}};a.onQuickImages={photos->a.cancelHandsFreePending();images=photos.take(a.maxPhotosPerTurn());input="Describe what is shown in these images clearly and concisely, including visible text, labels, and important details.";a.lifecycleScope.launch{delay(50);send()}};a.initialText?.let{input=it;a.initialText=null};a.initialImage?.let{a.process(it,false);a.initialImage=null};if(a.initialImages.isNotEmpty())a.processSharedImages(a.initialImages);a.initialImages=emptyList()
     if(ServerStartupPolicy.shouldClearPersistedUrl(storedServerUrl,storedServerUrlExplicit,initialSavedServers.map{it.base})){
      prefs.edit().remove("url").putBoolean("server_url_explicitly_configured",false).apply()
      Log.i("LanternNetwork","startup migration removed an unconfigured legacy or invalid server URL")
