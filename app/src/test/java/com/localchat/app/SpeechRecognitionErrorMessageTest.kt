@@ -59,6 +59,15 @@ class SpeechRecognitionErrorMessageTest {
     }
 
     @Test
+    fun clientErrorGivesProviderNeutralRecoveryAdvice() {
+        val message = SpeechRecognitionErrorMessage.forError(SpeechRecognizer.ERROR_CLIENT)
+
+        assertTrue(message.contains("could not start the speech recognition session"))
+        assertTrue(message.contains("choose another provider"))
+        assertFalse(message.contains("no speech recognition provider is selected"))
+    }
+
+    @Test
     fun unexpectedErrorsUseFriendlyFallbackInsteadOfRawNumber() {
         val unknownError = 987654
         val message = SpeechRecognitionErrorMessage.forError(unknownError)
