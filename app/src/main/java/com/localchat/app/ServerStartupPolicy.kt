@@ -14,7 +14,7 @@ internal object ServerStartupPolicy {
         savedServerUrls: Collection<String>
     ): String {
         val normalized = ServerUrlValidator.normalize(storedUrl.orEmpty())
-        if (normalized.isBlank()) return ""
+        if (normalized.isBlank() || !ServerUrlValidator.isSafeConnectionTransport(normalized)) return ""
 
         val hasMatchingSavedServer = savedServerUrls.any {
             ServerUrlValidator.normalize(it) == normalized
@@ -30,7 +30,7 @@ internal object ServerStartupPolicy {
     }
 
     fun shouldAutoConnect(serverUrl: String): Boolean =
-        ServerUrlValidator.normalize(serverUrl).isNotBlank()
+        ServerUrlValidator.isSafeConnectionTransport(serverUrl)
 
     fun shouldClearPersistedUrl(
         storedUrl: String?,

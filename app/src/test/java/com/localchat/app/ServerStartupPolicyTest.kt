@@ -73,4 +73,16 @@ class ServerStartupPolicyTest {
         assertEquals("", ServerStartupPolicy.initialServerUrl("file:///tmp/model", true, emptyList()))
         assertTrue(ServerStartupPolicy.shouldClearPersistedUrl("file:///tmp/model", true, emptyList()))
     }
+
+    @Test
+    fun publicCleartextServerIsNotUsedAtStartupButHttpsIsAllowed() {
+        val publicHttp = "http://example.com:11434"
+        assertEquals("", ServerStartupPolicy.initialServerUrl(publicHttp, true, emptyList()))
+        assertFalse(ServerStartupPolicy.shouldAutoConnect(publicHttp))
+        assertTrue(ServerStartupPolicy.shouldClearPersistedUrl(publicHttp, true, emptyList()))
+
+        val publicHttps = "https://example.com:11434"
+        assertEquals(publicHttps, ServerStartupPolicy.initialServerUrl(publicHttps, false, emptyList()))
+        assertTrue(ServerStartupPolicy.shouldAutoConnect(publicHttps))
+    }
 }
