@@ -42,16 +42,15 @@ internal class VoiceAudioSource private constructor(
 
     fun pump(scope: CoroutineScope, onError: (Throwable) -> Unit): Job =
         scope.launch(Dispatchers.IO) {
-            var stream: ParcelFileDescriptor.AutoCloseOutputStream? = null
             try {
-                stream = ParcelFileDescriptor.AutoCloseOutputStream(writeDescriptor)
-                output = stream
+                val audioOutput = ParcelFileDescriptor.AutoCloseOutputStream(writeDescriptor)
+                output = audioOutput
                 recorder.startRecording()
                 val buffer = ByteArray(BUFFER_BYTES)
                 while (currentCoroutineContext().isActive && !stopped.get()) {
                     val count = recorder.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
                     when {
-                        count > 0 -> stream.write(buffer, 0, count)
+                        count > 0 -> audioOutput.write(buffer, 0, count)
                         count == 0 -> delay(5)
                         else -> throw IOException("AudioRecord stopped with error $count")
                     }
