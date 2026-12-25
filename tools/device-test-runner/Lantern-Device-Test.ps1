@@ -528,7 +528,7 @@ function Invoke-Scenario {
                     $target = Get-ClickableBounds -Xml $xml -By $action.by -Value ([string]$action.value) -Index $index
                     Invoke-Adb -Arguments @('shell', 'input', 'tap', [string]$target.X, [string]$target.Y) | Out-Null
                     Start-Sleep -Milliseconds 900
-                    Add-Result -Name $name -Status 'PASS' -Details ("Tapped {0}='{1}' at {2},{3}; matched bounds {4}" -f $action.by, $action.value, $target.X, $target.Y, $target.Bounds)
+                    Add-Result -Name $name -Status 'PASS' -Details ("Tapped {0}='{1}' at {2},{3}; matched bounds {4}; collapsed {5} hierarchy node match(es) to {6} distinct clickable target(s)." -f $action.by, $action.value, $target.X, $target.Y, $target.Bounds, $target.MatchedNodes, $target.DistinctTargets)
                 }
                 'swipe' {
                     $direction = ([string]$action.direction).ToLowerInvariant()
