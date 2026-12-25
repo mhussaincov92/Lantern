@@ -57,16 +57,16 @@ internal object LanIpv4Subnet {
         val localIsUsable = ip in first..last
         val scanAvailable = (available - if (localIsUsable) 1L else 0L).coerceAtLeast(0L)
         val truncated = scanAvailable > maxHosts
-        val scanLimit = minOf(scanAvailable, maxHosts.toLong()).toInt()
+        val windowCount = minOf(available, maxHosts.toLong() + if (localIsUsable) 1L else 0L).toInt()
 
         val centre = ip.coerceIn(first, last)
-        var start = (centre - scanLimit / 2L).coerceAtLeast(first)
-        val end = (start + scanLimit - 1L).coerceAtMost(last)
-        start = (end - scanLimit + 1L).coerceAtLeast(first)
+        var start = (centre - windowCount / 2L).coerceAtLeast(first)
+        val end = (start + windowCount - 1L).coerceAtMost(last)
+        start = (end - windowCount + 1L).coerceAtLeast(first)
 
-        val result = ArrayList<String>(scanLimit)
+        val result = ArrayList<String>(minOf(scanAvailable, maxHosts.toLong()).toInt())
         var current = start
-        while (current <= end && result.size < scanLimit) {
+        while (current <= end && result.size < maxHosts) {
             if (current != ip) result += formatIpv4(current)
             current++
         }
