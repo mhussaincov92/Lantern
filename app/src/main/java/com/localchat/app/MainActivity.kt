@@ -2669,7 +2669,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      SettingSwitch("Quick chat mode","Automatically send recognized voice input",quickChat,{quickChat=it;saveSettings()})
      SettingSwitch("Volume Down starts voice while speaking","Stop speech and open voice input with Volume Down",volumeDownVoice,{volumeDownVoice=it;saveSettings()})
      SettingSwitch("Auto-start voice input","Start listening when Lantern opens as the digital assistant",autoStart,{autoStart=it;saveSettings()})
-     SettingSwitch("Play subtle audio cues","Cue photo capture, generation start, and completion",audioCues,{audioCues=it;saveSettings()})
+     SettingSwitch("Play subtle audio cues","Cue voice input readiness, audio recording, photo capture, and generation",audioCues,{audioCues=it;saveSettings()})
     }}
     LanternScreen.KOBOLDCPP_SETTINGS->KoboldCppSettingsScreen(
      padding=padding,
