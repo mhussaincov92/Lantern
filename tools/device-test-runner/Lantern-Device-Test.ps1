@@ -44,6 +44,11 @@ $script:Results = New-Object System.Collections.Generic.List[object]
 $script:Failures = New-Object System.Collections.Generic.List[string]
 $script:ScreenWidth = 0
 $script:ScreenHeight = 0
+$script:DisplayWidth = 0
+$script:DisplayHeight = 0
+$script:UiViewportWidth = 0
+$script:UiViewportHeight = 0
+$script:UiViewportBounds = ''
 $script:AppLaunchSucceeded = $false
 $script:RunIncomplete = $false
 $script:FinalizationStage = 'device checks'
@@ -193,9 +198,11 @@ function Get-ScreenSize {
     $matches = [regex]::Matches($sizeOutput, '(?m)(?:Physical|Override) size:\s*(\d+)x(\d+)')
     if ($matches.Count -eq 0) { throw "Could not read screen dimensions from: $sizeOutput" }
     $chosen = $matches[$matches.Count - 1]
-    $script:ScreenWidth = [int]$chosen.Groups[1].Value
-    $script:ScreenHeight = [int]$chosen.Groups[2].Value
-    Add-Result -Name 'Display dimensions' -Status 'INFO' -Details ("{0} x {1} pixels; no display or navigation settings changed" -f $script:ScreenWidth, $script:ScreenHeight)
+    $script:DisplayWidth = [int]$chosen.Groups[1].Value
+    $script:DisplayHeight = [int]$chosen.Groups[2].Value
+    $script:ScreenWidth = $script:DisplayWidth
+    $script:ScreenHeight = $script:DisplayHeight
+    Add-Result -Name 'Display dimensions' -Status 'INFO' -Details ("{0} x {1} pixels reported by Android; no display or navigation settings changed" -f $script:DisplayWidth, $script:DisplayHeight)
 }
 
 function Save-TextFile {
@@ -218,6 +225,30 @@ function Get-UiHierarchy {
         }
 
         [xml]$xml = [System.IO.File]::ReadAllText($localPath)
+
+        # UIAutomator bounds use the current logical orientation. wm size may
+        # report the panel's natural portrait dimensions while the app is
+        # displayed in landscape. Use hierarchy root bounds for touch geometry.
+        $rootNode = $xml.SelectSingleNode('/hierarchy/node')
+        if (-not $rootNode) { $rootNode = $xml.SelectSingleNode('//node[1]') }
+        if ($rootNode) {
+            $rootMatch = [regex]::Match($rootNode.GetAttribute('bounds'), '^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$')
+            if ($rootMatch.Success) {
+                $rootLeft = [int]$rootMatch.Groups[1].Value
+                $rootTop = [int]$rootMatch.Groups[2].Value
+                $rootRight = [int]$rootMatch.Groups[3].Value
+                $rootBottom = [int]$rootMatch.Groups[4].Value
+                $rootWidth = $rootRight - $rootLeft
+                $rootHeight = $rootBottom - $rootTop
+                if ($rootWidth -gt 0 -and $rootHeight -gt 0 -and $rootWidth -le 10000 -and $rootHeight -le 10000) {
+                    $script:UiViewportWidth = $rootWidth
+                    $script:UiViewportHeight = $rootHeight
+                    $script:UiViewportBounds = $rootNode.GetAttribute('bounds')
+                    $script:ScreenWidth = $rootWidth
+                    $script:ScreenHeight = $rootHeight
+                }
+            }
+        }
         if ($Persist) {
             $savedPath = Join-Path $script:RunFolder ("ui-hierarchy-{0}.xml" -f (Get-Date -Format 'HHmmss-fff'))
             Copy-Item -LiteralPath $localPath -Destination $savedPath -Force
@@ -269,21 +300,29 @@ function Save-UiInventory {
         $rawText = $node.GetAttribute('text')
         $rawDescription = $node.GetAttribute('content-desc')
 
-        # Only retain labels on conventional native control classes. Text from
-        # TextViews, editable fields, WebViews and generic Compose/View nodes is
-        # intentionally omitted because it could contain conversation content.
+        # Jetpack Compose commonly exposes semantic controls as android.view.View.
+        # Retain short developer-supplied content descriptions on actionable nodes,
+        # excluding descriptions that embed server addresses or conversation titles.
+        # Never retain EditText contents, ordinary text values, or long descriptions.
         $labelAllowed = ($className -match '(?i)(Button|Switch|CheckBox|RadioButton|ToggleButton|Spinner|SeekBar|RatingBar|CompoundButton)$')
+        $descriptionIsDynamic = ($rawDescription -match '(?i)^(connect to|open conversation|delete conversation)\\b') -or
+            ($rawDescription -match '(?i)https?://|(?:\\d{1,3}\\.){3}\\d{1,3}')
+        $descriptionIsSafe = $clickable -and
+            ($className -notmatch '(?i)EditText|WebView') -and
+            $rawDescription -and
+            ($rawDescription.Length -le 96) -and
+            ($rawDescription -notmatch '[\\r\\n]') -and
+            (-not $descriptionIsDynamic)
+
         $safeLabel = $null
         $labelSource = $null
-        if ($labelAllowed) {
-            if ($rawText -and $rawText.Length -le 48 -and $rawText -notmatch '[\r\n]') {
-                $safeLabel = $rawText
-                $labelSource = 'text'
-            }
-            elseif ($rawDescription -and $rawDescription.Length -le 64 -and $rawDescription -notmatch '[\r\n]') {
-                $safeLabel = $rawDescription
-                $labelSource = 'contentDescription'
-            }
+        if ($descriptionIsSafe) {
+            $safeLabel = $rawDescription
+            $labelSource = 'contentDescription'
+        }
+        elseif ($labelAllowed -and $rawText -and $rawText.Length -le 48 -and $rawText -notmatch '[\\r\\n]') {
+            $safeLabel = $rawText
+            $labelSource = 'text'
         }
 
         $index++
@@ -314,7 +353,12 @@ function Save-UiInventory {
         packageName = $PackageName
         screenWidth = $script:ScreenWidth
         screenHeight = $script:ScreenHeight
-        privacy = 'No screenshot or raw UI XML saved. Editable text and ordinary TextView/WebView/Compose text values omitted. Short labels retained only for conventional native control classes.'
+        displayWidth = $script:DisplayWidth
+        displayHeight = $script:DisplayHeight
+        coordinateViewportWidth = $script:ScreenWidth
+        coordinateViewportHeight = $script:ScreenHeight
+        coordinateViewportBounds = $script:UiViewportBounds
+        privacy = 'No screenshot or raw UI XML saved. Editable text and ordinary TextView/WebView/Compose text values omitted. Short content descriptions retained only on actionable nodes after excluding server addresses and conversation titles.'
         interactiveElementCount = $entries.Count
         elements = $entries.ToArray()
     }
@@ -328,7 +372,8 @@ function Save-UiInventory {
     $lines.Add(('Run: {0}' -f $script:RunId))
     $lines.Add(('Device: {0}' -f $script:DeviceSerial))
     $lines.Add(('Package: {0}' -f $PackageName))
-    $lines.Add(('Screen: {0} x {1}' -f $script:ScreenWidth, $script:ScreenHeight))
+    $lines.Add(('Display reported by Android: {0} x {1}' -f $script:DisplayWidth, $script:DisplayHeight))
+    $lines.Add(('UI coordinate viewport: {0} x {1} (root bounds {2})' -f $script:ScreenWidth, $script:ScreenHeight, $script:UiViewportBounds))
     $lines.Add(('Interactive/focusable/scrollable nodes: {0}' -f $entries.Count))
     $lines.Add('No screenshot or raw XML saved. Editable and ordinary message text values omitted.')
     $lines.Add('')
