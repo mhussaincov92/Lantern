@@ -1891,6 +1891,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
  fun openChat(){screen=LanternScreen.CHAT}
    LaunchedEffect(screen){
    if(screen!=LanternScreen.SERVER_SETUP&&scanning)cancelScan()
+   if(screen!=LanternScreen.CHAT&&voiceInputActive)a.stopVoiceInput()
    if(screen==LanternScreen.HISTORY){
     storedHistory=withContext(Dispatchers.IO){a.conversationRepository.listConversations()}
    }
