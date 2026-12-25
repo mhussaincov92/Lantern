@@ -7,6 +7,9 @@ import android.speech.SpeechRecognizer
  * Android's optional custom-audio input.
  */
 internal object SpeechRecognitionRecoveryPolicy {
+    fun hasSelectedProvider(configuredComponent: String?): Boolean =
+        !configuredComponent.isNullOrBlank()
+
     fun shouldFallbackToManagedMicrophone(
         error: Int,
         customAudioInUse: Boolean,

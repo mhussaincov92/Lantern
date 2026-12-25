@@ -9,7 +9,7 @@ import android.speech.RecognitionService
 import android.speech.SpeechRecognizer
 
 // The legacy VoiceInteractionService contract reads this hidden Secure setting.
-private const val VOICE_RECOGNITION_SERVICE_SETTING = "voice_recognition_service"
+internal const val VOICE_RECOGNITION_SERVICE_SETTING = "voice_recognition_service"
 
 /**
  * Compatibility bridge for the RecognitionService required by the legacy

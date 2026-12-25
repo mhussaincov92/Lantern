@@ -8,6 +8,18 @@ import org.junit.Test
 
 class SpeechRecognitionRecoveryPolicyTest {
     @Test
+    fun missingOrBlankSelectedProviderIsDetectedBeforeRecognitionStarts() {
+        assertFalse(SpeechRecognitionRecoveryPolicy.hasSelectedProvider(null))
+        assertFalse(SpeechRecognitionRecoveryPolicy.hasSelectedProvider(""))
+        assertFalse(SpeechRecognitionRecoveryPolicy.hasSelectedProvider("   "))
+        assertTrue(
+            SpeechRecognitionRecoveryPolicy.hasSelectedProvider(
+                "com.example.speech/.RecognitionService"
+            )
+        )
+    }
+
+    @Test
     fun clientErrorDuringCustomAudioGetsOneManagedMicrophoneFallback() {
         assertTrue(
             SpeechRecognitionRecoveryPolicy.shouldFallbackToManagedMicrophone(

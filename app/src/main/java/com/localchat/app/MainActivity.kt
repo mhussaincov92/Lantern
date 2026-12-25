@@ -129,7 +129,8 @@ class MainActivity:ComponentActivity(){
  val currentTtsVoiceName:String?
   get() = if(::tts.isInitialized)runCatching{tts.voice?.name}.getOrNull() else null
  var onTtsCatalogChanged:(()->Unit)?=null
- private var pendingVoice:((String)->Unit)?=null;private var voiceRecognitionActive=false;private var voiceStopRequested=false;private var voiceCuePlayed=false;private var voiceUseCustomAudio=false;private val voiceTranscript=VoiceTranscriptAccumulator();private var voicePartialText:String?=null;private var voiceManagedMicrophoneFallbackAttempted=false;private var speechRecognizer:SpeechRecognizer?=null;private var voiceAudioSource:VoiceAudioSource?=null;private var voiceAudioJob:Job?=null;private var voiceFinishJob:Job?=null;private var pendingAudioRecord=false;private var pendingCameraPrompt:String?=null;private var pendingCameraQuick=false;private var pendingCameraMaxPhotos=4;private var pendingGalleryMaxPhotos=4;private var pendingScan:(()->Unit)?=null;var ttsInitializationError=false
+ private var pendingVoice:((String)->Unit)?=null;private var voiceRecognitionActive=false;private var voiceStopRequested=false;private var voiceCuePlayed=false;private var voiceUseCustomAudio=false;private val voiceTranscript=VoiceTranscriptAccumulator();private var voicePartialText:String?=null;private var voiceManagedMicrophoneFallbackAttempted=false;private var speechRecognizer:SpeechRecognizer?=null;private var voiceAudioSource:VoiceAudioSource?=null;private var voiceAudioJob:Job?=null;private var voiceFinishJob:Job?=null;private var pendingAudioRecord=false;private var pendingCameraPrompt:String?=null;private var pendingCameraQuick=false;private var pendingCameraMaxPhotos=4;private var pendingGalleryMaxPhotos=4;private var pendingScan:(()->Unit)?=null;var voiceInputSettingsRequired=false;private set
+  var ttsInitializationError=false
  var handsFreeJob:Job?=null
  private var voiceRestartJob:Job?=null
  private var audioRecordJob:Job?=null
@@ -568,6 +569,17 @@ class MainActivity:ComponentActivity(){
 
  private fun launchVoice(){
   if(pendingVoice==null||!voiceRecognitionActive)return
+  val selectedRecognitionService=android.provider.Settings.Secure.getString(
+   contentResolver,
+   VOICE_RECOGNITION_SERVICE_SETTING
+  )
+  if(!SpeechRecognitionRecoveryPolicy.hasSelectedProvider(selectedRecognitionService)){
+   Log.w("LanternVoice","no default voice recognition provider is selected in Android settings")
+   voiceInputSettingsRequired=true
+   finishVoiceInput("No speech recognition provider is selected. Choose one in Android Voice Input settings, then try again.")
+   onPermissionIssue?.invoke("Android has no voice recognition provider selected. Choose an installed provider in Voice Input settings. If none is listed, install a speech recognition provider.")
+   return
+  }
   if(!SpeechRecognizer.isRecognitionAvailable(this)){
    finishVoiceInput("No speech recognition service is available on this device.")
    return
@@ -1093,6 +1105,12 @@ class MainActivity:ComponentActivity(){
   fun cancelHandsFreePending(){handsFreeJob?.cancel();handsFreeJob=null}
  fun announce(message:String){window.decorView.announceForAccessibility(message)}
   override fun onKeyDown(keyCode:Int,event:android.view.KeyEvent):Boolean{if(keyCode==android.view.KeyEvent.KEYCODE_VOLUME_DOWN&&event.repeatCount==0&&::tts.isInitialized&&tts.isSpeaking&&getSharedPreferences("settings",0).getBoolean("volume_down_voice",true)){stopSpeak();onHandsFreeVoice?.let{callback->requestVoice(callback)};return true};return super.onKeyDown(keyCode,event)}
+ fun clearVoiceInputSettingsRequired(){voiceInputSettingsRequired=false}
+ fun openVoiceInputSettings(){
+  voiceInputSettingsRequired=false
+  runCatching{startActivity(Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS))}
+   .onFailure{onPermissionIssue?.invoke("Android could not open Voice Input settings. Open system Settings and search for Voice Input.")}
+ }
  fun openAppSettings(){startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName")))}
   override fun onDestroy(){
    handsFreeJob?.cancel()
@@ -3005,7 +3023,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    LanternScreen.BACKUP->{Column(Modifier.fillMaxSize().padding(padding).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){Text("Export server, speech, camera, accessibility, prompt presets, RAM Saver, and assistant preferences to a portable JSON file. API keys and server credentials are deliberately excluded. Existing keys on this device are retained for matching saved-server addresses when importing.");SettingSwitch("Include Chat History (text only)","Include saved conversations as text; image and audio payloads are omitted",includeChatHistoryBackup,{includeChatHistoryBackup=it;a.includeHistoryInBackup=it});Button(onClick={a.includeHistoryInBackup=includeChatHistoryBackup;a.exportBackup.launch("lantern-settings.json")},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Export credential-free Lantern settings as JSON"}){Text("Export Settings (No Credentials)")};OutlinedButton(onClick={a.importBackup.launch(arrayOf("application/json","text/json"))},enabled=!busy,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Import credential-free settings from JSON; server keys are not imported"}){Text("Import / Restore Settings")}}}
  }
 }
-if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null},title={Text(if(a.ttsInitializationError)"Speech engine needs attention" else "Permission or service needed")},text={Text(permissionIssue!!)},confirmButton={if(a.ttsInitializationError)TextButton(onClick={permissionIssue=null;screen=LanternScreen.TTS}){Text("Open Speech Settings")}else TextButton(onClick={permissionIssue=null;a.openAppSettings()}){Text("Open App Settings")}},dismissButton={TextButton(onClick={permissionIssue=null}){Text("Close")}})
+if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null;a.clearVoiceInputSettingsRequired()},title={Text(if(a.ttsInitializationError)"Speech engine needs attention" else "Permission or service needed")},text={Text(permissionIssue!!)},confirmButton={when{a.voiceInputSettingsRequired->TextButton(onClick={permissionIssue=null;a.openVoiceInputSettings()}){Text("Open Voice Input Settings")};a.ttsInitializationError->TextButton(onClick={permissionIssue=null;a.clearVoiceInputSettingsRequired();screen=LanternScreen.TTS}){Text("Open Speech Settings")};else->TextButton(onClick={permissionIssue=null;a.openAppSettings()}){Text("Open App Settings")}}},dismissButton={TextButton(onClick={permissionIssue=null;a.clearVoiceInputSettingsRequired()}){Text("Close")}})
 }
 
 @Composable private fun KoboldCppSettingsScreen(
