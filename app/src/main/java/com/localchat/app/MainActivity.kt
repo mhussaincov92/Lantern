@@ -691,7 +691,11 @@ class MainActivity:ComponentActivity(){
      .putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION,RecognizerIntent.EXTRA_AUDIO_SOURCE)
     try{
      recognizer.startListening(intent)
-     source.closeRecognitionDescriptor()
+     // Keep the read end alive until the recognition session is finished.
+     // SpeechRecognizer queues this request before dispatching it to the
+     // service, so startListening returning does not mean the Binder hand-off
+     // has consumed the descriptor. Segment cleanup closes it after the
+     // recognizer ends or when the session is stopped.
      voiceAudioJob=source.pump(lifecycleScope){error->
       runOnUiThread{
        if(voiceRecognitionActive&&!voiceStopRequested){
