@@ -2801,7 +2801,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
         }
        ){Text("Choose Voice")}
        Button(
-        onClick={a.speak("Lantern speech preview. This is the selected system voice.")},
+        onClick={a.speak("Lantern speech preview. This is the voice currently selected in Lantern.")},
         modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Test selected text-to-speech voice"}
        ){Text("Test Voice")}
        OutlinedButton(
@@ -2889,7 +2889,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
         Text("Provider voice identifier (not a file name): ${voice.name}")
        }
        Button(
-        onClick={a.speak("Lantern speech preview. This is the selected system voice.")},
+        onClick={a.speak("Lantern speech preview. This is the voice currently selected in Lantern.")},
         modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Test selected text-to-speech voice"}
        ){Text("Test Voice")}
       }
