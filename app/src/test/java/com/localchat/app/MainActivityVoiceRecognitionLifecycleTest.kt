@@ -43,6 +43,15 @@ class MainActivityVoiceRecognitionLifecycleTest {
     }
 
     @Test
+    fun latestPartialPhraseIsRetainedAfterPreviouslyFinalisedSegments() {
+        val transcript = VoiceTranscriptAccumulator()
+        transcript.appendSegment("I have checked the settings")
+        transcript.appendFinal("and the microphone is working")
+
+        assertEquals("I have checked the settings and the microphone is working", transcript.value)
+    }
+
+    @Test
     fun clearingARequestRemovesOnlyThatRequestsTranscript() {
         val transcript = VoiceTranscriptAccumulator()
         transcript.appendSegment("First request")
