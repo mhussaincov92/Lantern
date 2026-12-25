@@ -30,7 +30,8 @@ class RamSaverPolicyTest {
         assertEquals(listOf(21, 22, 23, 24, 25),
             RamSaverPolicy.context(turns, 5))
         assertEquals(turns, RamSaverPolicy.context(turns, 0))
-        assertEquals(turns, RamSaverPolicy.context(turns, -5))
+        assertEquals(turns.takeLast(RamSaverPolicy.DEFAULT_CONTEXT_TURNS),
+            RamSaverPolicy.context(turns, -5))
         assertEquals(turns.takeLast(50), RamSaverPolicy.context(turns, 500))
     }
 
