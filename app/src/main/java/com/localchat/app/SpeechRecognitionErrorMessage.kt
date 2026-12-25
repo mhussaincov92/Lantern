@@ -23,7 +23,7 @@ internal object SpeechRecognitionErrorMessage {
             "The speech service reported an error. Try again; if it keeps happening, choose another speech recognition service."
 
         SpeechRecognizer.ERROR_CLIENT ->
-            "Android stopped the voice input session. Try again, or type your message."
+            "Android could not start a speech recognition session. Check that an external provider is selected in Voice Input settings, then try again or type your message."
 
         SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
             "No speech was detected before listening timed out. Try again and begin speaking after Lantern says Listening."
