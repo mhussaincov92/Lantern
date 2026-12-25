@@ -478,7 +478,17 @@ class MainActivity:ComponentActivity(){
    else->"Not reported ($value)"
   }
 
- fun selectTtsEngine(enginePackage:String){getSharedPreferences("settings",0).edit().putString("tts_engine",enginePackage).remove("tts_voice").apply();activeVoiceName=null;initializeTts(enginePackage.takeIf{it.isNotBlank()})}
+ fun selectTtsEngine(enginePackage:String){
+  val prefs=getSharedPreferences("settings",0)
+  val currentPackage=prefs.getString("tts_engine","")?:""
+  if(currentPackage==enginePackage){
+   announce("That speech engine is already selected. Use Choose Voice to open the separate voice picker.")
+   return
+  }
+  prefs.edit().putString("tts_engine",enginePackage).remove("tts_voice").apply()
+  activeVoiceName=null
+  initializeTts(enginePackage.takeIf{it.isNotBlank()})
+ }
  fun restartSelectedTtsEngine(){
   val prefs=getSharedPreferences("settings",0)
   val selectedEngine=prefs.getString("tts_engine",null)
