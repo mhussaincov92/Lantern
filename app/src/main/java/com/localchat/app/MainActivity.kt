@@ -1156,9 +1156,9 @@ private fun validateSettingsBackup(json:JSONObject,allowedKeys:Set<String>){
   }
   require(valid){"Backup setting '$key' has the wrong data type."}
   when(key){
-   "context_turn_limit"->require(value is Int && value in 0..RamSaverPolicy.MAX_CONTEXT_TURNS){"Backup context turn limit is outside the supported range."}
+   "context_turn_limit"->require(value is Int && RamSaverPolicy.isSupportedContextTurnLimit(value)){"Backup context turn limit is not supported."}
    "image_max_dimension"->require(value is Int && RamSaverPolicy.isSupportedImageDimension(value)){"Backup image dimension is not supported."}
-   "image_jpeg_quality"->require(value is Int && value in 35..95){"Backup JPEG quality is outside the supported range."}
+   "image_jpeg_quality"->require(value is Int && RamSaverPolicy.isSupportedJpegQuality(value)){"Backup JPEG quality is not supported."}
    "max_images_per_turn"->require(value is Int && value in 1..RamSaverPolicy.DEFAULT_MAX_IMAGES){"Backup photo limit is outside the supported range."}
   }
  }
