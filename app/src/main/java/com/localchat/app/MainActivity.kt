@@ -3165,7 +3165,7 @@ private fun readKoboldCppVersion(base:String,key:String="",quickProbe:Boolean=fa
   payload.optString("version").takeIf{it.isNotBlank()}
  }catch(e:Exception){
   if(e is ProviderHttpException&&!quickProbe)throw e
-  Log.d("LanternNetwork","KoboldCpp fingerprint unavailable: ${e.message}")
+  if(!quickProbe)Log.d("LanternNetwork","KoboldCpp fingerprint unavailable: ${e.message}")
   null
  }finally{runCatching{c?.disconnect()}}
 }
@@ -3180,7 +3180,7 @@ private fun readLmStudioModels(base:String,key:String="",quickProbe:Boolean=fals
    val code=c.responseCode
    throwIfProviderFailure(c,key,quickProbe)
    if(code !in 200..299){
-    Log.d("LanternNetwork","LM Studio model discovery endpoint=$path HTTP $code")
+    if(!quickProbe)Log.d("LanternNetwork","LM Studio model discovery endpoint=$path HTTP $code")
     return@forEach
    }
    val payload=JSONObject(readBoundedUtf8(c.inputStream,4194304))
@@ -3198,7 +3198,7 @@ private fun readLmStudioModels(base:String,key:String="",quickProbe:Boolean=fals
    }
   }catch(e:Exception){
    if(e is ProviderHttpException&&!quickProbe)throw e
-   Log.d("LanternNetwork","LM Studio model discovery failed endpoint=$path: ${e.message}")
+   if(!quickProbe)Log.d("LanternNetwork","LM Studio model discovery failed endpoint=$path: ${e.message}")
   }finally{
    runCatching{c?.disconnect()}
   }
