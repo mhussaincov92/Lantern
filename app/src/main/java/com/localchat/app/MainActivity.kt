@@ -106,7 +106,7 @@ data class TtsVoiceOption(
 )
 private const val MAX_PROMPT_IMPORT_BYTES = 1L * 1024L * 1024L
 private const val MAX_SETTINGS_IMPORT_BYTES = 10L * 1024L * 1024L
-private val settingsBackupKeys=setOf("url","model","key","saved_servers","server_url_explicitly_configured","auto_start","auto_read","speech_rate","system_prompt","trim_context","omit_images","ultra_low_ram","show_speed","speak_speed","show_ocr","keep_awake","audio_cues","camera_countdown","camera_haptics","volume_shutter","single_image_openai","selected_prompt","system_prompts","tts_engine","tts_voice","guided_focus_cues","focus_lock_haptic","focus_lock_speech","auto_torch_low_light","handsfree_loop","quick_chat","volume_down_voice","ollama_num_ctx","ollama_keep_alive","strip_think_tts","no_think_mode","stream_tts","combine_tts_screens")
+private val settingsBackupKeys=setOf("url","model","key","saved_servers","server_url_explicitly_configured","auto_start","auto_read","speech_rate","system_prompt","trim_context","omit_images","ultra_low_ram","show_speed","speak_speed","show_ocr","keep_awake","audio_cues","camera_countdown","camera_haptics","volume_shutter","single_image_openai","selected_prompt","system_prompts","tts_engine","tts_voice","guided_focus_cues","focus_lock_haptic","focus_lock_speech","auto_torch_low_light","handsfree_loop","quick_chat","volume_down_voice","ollama_num_ctx","ollama_keep_alive","strip_think_tts","no_think_mode","stream_tts")
 
 class MainActivity:ComponentActivity(){
   var assistantLaunchVersion by mutableIntStateOf(0)
@@ -551,7 +551,7 @@ class MainActivity:ComponentActivity(){
       )
      }
      override fun onEvent(eventType:Int,params:Bundle?)=Unit
-     override fun onSegmentResults(segmentResults:Bundle?){
+     override fun onSegmentResults(segmentResults:Bundle){
       val segment=SpeechRecognitionResult.firstUsableTranscript(
        segmentResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
       )
@@ -1023,7 +1023,7 @@ class MainActivity:ComponentActivity(){
    super.onDestroy()
   }
 }
-private enum class LanternScreen { CHAT, HISTORY, SERVER_SETUP, SAVED_SERVERS, SELECT_MODEL, SETTINGS, CAMERA_SETTINGS, TTS, TTS_ENGINE, TTS_VOICE, PROMPTS, BACKUP, FOCUS_ASSIST, VOICE_SETTINGS, ASSISTANT_SETTINGS, OLLAMA_SETTINGS, LM_STUDIO_SETTINGS, KOBOLDCPP_SETTINGS, RAM_SAVER }
+private enum class LanternScreen { CHAT, HISTORY, SERVER_SETUP, SAVED_SERVERS, SELECT_MODEL, SETTINGS, CAMERA_SETTINGS, TTS, TTS_VOICE, PROMPTS, BACKUP, FOCUS_ASSIST, VOICE_SETTINGS, ASSISTANT_SETTINGS, OLLAMA_SETTINGS, LM_STUDIO_SETTINGS, KOBOLDCPP_SETTINGS, RAM_SAVER }
 private fun validateSettingsBackup(json:JSONObject,allowedKeys:Set<String>){
  val keys=json.keys().asSequence().toList()
  val serverSettingKeys=keys.filter{it.startsWith("server_settings_")}
@@ -1319,10 +1319,10 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
  var cameraCountdown by remember{mutableIntStateOf(prefs.getInt("camera_countdown",0))};var cameraHaptics by remember{mutableStateOf(prefs.getBoolean("camera_haptics",true))};var volumeShutter by remember{mutableStateOf(prefs.getBoolean("volume_shutter",true))};var focusCues by remember{mutableStateOf(prefs.getBoolean("guided_focus_cues",true))};var focusHaptic by remember{mutableStateOf(prefs.getBoolean("focus_lock_haptic",true))};var focusSpeech by remember{mutableStateOf(prefs.getBoolean("focus_lock_speech",true))};var autoTorch by remember{mutableStateOf(prefs.getBoolean("auto_torch_low_light",false))};var handsfreeLoop by remember{mutableStateOf(prefs.getBoolean("handsfree_loop",false))};var quickChat by remember{mutableStateOf(prefs.getBoolean("quick_chat",false))};var volumeDownVoice by remember{mutableStateOf(prefs.getBoolean("volume_down_voice",true))};var ollamaContext by remember{mutableStateOf(prefs.getString("ollama_num_ctx","Auto")?:"Auto")};var ollamaKeepAlive by remember{mutableStateOf(prefs.getString("ollama_keep_alive","2h")?:"2h")};var koboldVersion by remember{mutableStateOf("")};var koboldDiagnostics by remember{mutableStateOf("")};var koboldDiagnosticsBusy by remember{mutableStateOf(false)};var lmStudioContext by remember{mutableStateOf("")};var lmStudioStatus by remember{mutableStateOf("")};var lmStudioBusy by remember{mutableStateOf(false)};var ramInfo by remember{mutableStateOf("")};var ramBusy by remember{mutableStateOf(false)}
  var prompts by remember{mutableStateOf(loadPromptPresets(prefs))};var promptTitle by remember{mutableStateOf("")};var promptDraft by remember{mutableStateOf("")};var promptImported by remember{mutableStateOf(false)};var editingPromptId by remember{mutableStateOf<String?>(null)};var selectedPrompt by remember{mutableStateOf(loadSelectedPromptId(prefs,prompts))};var ttsRefresh by remember{mutableIntStateOf(0)};var ttsReturnScreen by remember{mutableStateOf(LanternScreen.VOICE_SETTINGS)}
  var trimContext by remember{mutableStateOf(prefs.getBoolean("trim_context",true))};var omitImages by remember{mutableStateOf(prefs.getBoolean("omit_images",true))};var ultraLowRam by remember{mutableStateOf(prefs.getBoolean("ultra_low_ram",false))};var showSpeed by remember{mutableStateOf(prefs.getBoolean("show_speed",true))};var speakSpeed by remember{mutableStateOf(prefs.getBoolean("speak_speed",false))};var showOcr by remember{mutableStateOf(prefs.getBoolean("show_ocr",true))};var keepAwake by remember{mutableStateOf(prefs.getBoolean("keep_awake",true))};var audioCues by remember{mutableStateOf(prefs.getBoolean("audio_cues",true))};var singleImageOpenAi by remember{mutableStateOf(prefs.getBoolean("single_image_openai",false))}
- var stripThinkFromTts by remember{mutableStateOf(prefs.getBoolean("strip_think_tts",true))};var noThinkMode by remember{mutableStateOf(prefs.getBoolean("no_think_mode",false))};var streamTts by remember{mutableStateOf(prefs.getBoolean("stream_tts",true))};var combineTtsScreens by remember{mutableStateOf(prefs.getBoolean("combine_tts_screens",false))};var includeChatHistoryBackup by remember{mutableStateOf(false)}
+ var stripThinkFromTts by remember{mutableStateOf(prefs.getBoolean("strip_think_tts",true))};var noThinkMode by remember{mutableStateOf(prefs.getBoolean("no_think_mode",false))};var streamTts by remember{mutableStateOf(prefs.getBoolean("stream_tts",true))};var includeChatHistoryBackup by remember{mutableStateOf(false)}
   var turns by remember{mutableStateOf(if(a.isIncomingShare)emptyList()else loadCurrentTurns(prefs))};var activeConversationId by remember{mutableStateOf<String?>(null)};var activeConversationSelection by remember{mutableIntStateOf(0)};var storedHistory by remember{mutableStateOf(emptyList<StoredConversationSummary>())};var imageBatchCount by remember{mutableIntStateOf(0)};var shareAutoRead by remember{mutableStateOf(a.initialImage!=null||a.initialImages.isNotEmpty())};var input by remember{mutableStateOf("")};var images by remember{mutableStateOf(emptyList<String>())};var attachedAudio by remember{mutableStateOf<String?>(null)};var attachedAudioSecs by remember{mutableIntStateOf(0)};var recordingAudio by remember{mutableStateOf(false)};var voiceInputActive by remember{mutableStateOf(false)};var servers by remember{mutableStateOf(listOf<Server>())};var savedServers by remember{mutableStateOf(initialSavedServers)};var models by remember{mutableStateOf(emptyList<ModelOption>())};var modelReturnScreen by remember{mutableStateOf(LanternScreen.SERVER_SETUP)};var scanning by remember{mutableStateOf(false)};var scanProgress by remember{mutableStateOf("")};var scanJob by remember{mutableStateOf<Job?>(null)};var testing by remember{mutableStateOf(false)};var serverStatus by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)};var speaking by remember{mutableStateOf(false)};var liveStatus by remember{mutableStateOf("")};var liveSpeed by remember{mutableStateOf("")};var requestError by remember{mutableStateOf<String?>(null)};var permissionIssue by remember{mutableStateOf<String?>(null)};var conn by remember{mutableStateOf<Call?>(null)};var work by remember{mutableStateOf<Job?>(null)};var activePointerUpdate by remember{mutableStateOf<Job?>(null)};var livenessJob by remember{mutableStateOf<Job?>(null)};var reconnectJob by remember{mutableStateOf<Job?>(null)};var disconnected by remember{mutableStateOf(false)};var finalizingTurn by remember{mutableStateOf(false)};var reconnectRequiresUserAction by remember{mutableStateOf(false)};var deviceIdleMode by remember{mutableStateOf(isDeviceIdleMode(ctx))};var lowPowerStandbyRestricted by remember{mutableStateOf(isLowPowerStandbyRestrictingApp(ctx))};var connectionBanner by remember{mutableStateOf("")};var networkAvailable by remember{mutableStateOf(isDefaultNetworkAvailable(ctx))};var reconnectTrigger by remember{mutableIntStateOf(0)};var lastReconnectFailureMessage by remember{mutableStateOf("")};var connectionAttemptId by remember{mutableIntStateOf(0)};val activeRequestCancellation=remember{java.util.concurrent.atomic.AtomicReference<java.util.concurrent.atomic.AtomicBoolean?>(null)};var menuIndex by remember{mutableIntStateOf(-1)}
  fun announce(text:String){a.announce(text)}
-  fun saveSettings(){prefs.edit().putString("url",base).putBoolean("server_url_explicitly_configured",serverUrlExplicitlyConfigured).putString("model",model).putString("key",CredentialVault.encrypt(key)).putBoolean("auto_start",autoStart).putBoolean("auto_read",autoRead).putFloat("speech_rate",speechRate).putString("system_prompt",systemPrompt).putBoolean("trim_context",trimContext).putBoolean("omit_images",omitImages).putBoolean("ultra_low_ram",ultraLowRam).putBoolean("show_speed",showSpeed).putBoolean("speak_speed",speakSpeed).putBoolean("show_ocr",showOcr).putBoolean("keep_awake",keepAwake).putBoolean("audio_cues",audioCues).putInt("camera_countdown",cameraCountdown).putBoolean("camera_haptics",cameraHaptics).putBoolean("volume_shutter",volumeShutter).putBoolean("single_image_openai",singleImageOpenAi).putBoolean("guided_focus_cues",focusCues).putBoolean("focus_lock_haptic",focusHaptic).putBoolean("focus_lock_speech",focusSpeech).putBoolean("auto_torch_low_light",autoTorch).putBoolean("handsfree_loop",handsfreeLoop).putBoolean("quick_chat",quickChat).putBoolean("volume_down_voice",volumeDownVoice).putString("selected_prompt",selectedPrompt).putBoolean("strip_think_tts",stripThinkFromTts).putBoolean("no_think_mode",noThinkMode).putBoolean("stream_tts",streamTts).putBoolean("combine_tts_screens",combineTtsScreens).apply()}
+  fun saveSettings(){prefs.edit().putString("url",base).putBoolean("server_url_explicitly_configured",serverUrlExplicitlyConfigured).putString("model",model).putString("key",CredentialVault.encrypt(key)).putBoolean("auto_start",autoStart).putBoolean("auto_read",autoRead).putFloat("speech_rate",speechRate).putString("system_prompt",systemPrompt).putBoolean("trim_context",trimContext).putBoolean("omit_images",omitImages).putBoolean("ultra_low_ram",ultraLowRam).putBoolean("show_speed",showSpeed).putBoolean("speak_speed",speakSpeed).putBoolean("show_ocr",showOcr).putBoolean("keep_awake",keepAwake).putBoolean("audio_cues",audioCues).putInt("camera_countdown",cameraCountdown).putBoolean("camera_haptics",cameraHaptics).putBoolean("volume_shutter",volumeShutter).putBoolean("single_image_openai",singleImageOpenAi).putBoolean("guided_focus_cues",focusCues).putBoolean("focus_lock_haptic",focusHaptic).putBoolean("focus_lock_speech",focusSpeech).putBoolean("auto_torch_low_light",autoTorch).putBoolean("handsfree_loop",handsfreeLoop).putBoolean("quick_chat",quickChat).putBoolean("volume_down_voice",volumeDownVoice).putString("selected_prompt",selectedPrompt).putBoolean("strip_think_tts",stripThinkFromTts).putBoolean("no_think_mode",noThinkMode).putBoolean("stream_tts",streamTts).apply()}
   fun saveHistory(){if(turns.isEmpty())return;val title=turns.first().user.lineSequence().first().take(48).ifBlank{"New chat"};val arr=JSONArray();turns.forEach{t->val attached=t.images.ifEmpty{t.image?.let(::listOf).orEmpty()};val hasImages=attached.isNotEmpty()||t.imageReferences.isNotEmpty();val userLabel=buildString{append(t.user);if(omitImages&&hasImages)append(" [Photo attached]");if(t.audio!=null||t.audioReference!=null)append(" [Audio attached]")};val item=JSONObject().put("user",userLabel).put("answer",t.answer).put("tokens",t.tokenCount).put("speed",t.speedTps);if(!omitImages&&attached.isNotEmpty())item.put("images",JSONArray(attached));arr.put(item)};val history=runCatching{JSONObject(prefs.getString("history","{}"))}.getOrDefault(JSONObject());val times=runCatching{JSONObject(prefs.getString("history_times","{}"))}.getOrDefault(JSONObject());history.put(title,arr);times.put(title,System.currentTimeMillis());prefs.edit().putString("history",history.toString()).putString("history_times",times.toString()).putString("current_chat",arr.toString()).apply()}
  fun activeApiProtocol():String=savedServers.firstOrNull{serverDedupeKey(it.base)==serverDedupeKey(base)}?.apiProtocol.orEmpty()
  fun activeServerType():String=savedServers.firstOrNull{serverDedupeKey(it.base)==serverDedupeKey(base)}?.serverType.orEmpty()
@@ -2265,13 +2265,13 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   onDispose{if(protectSettings)a.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)}
  }
  DisposableEffect(busy,keepAwake){if(busy&&keepAwake)a.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)else a.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);onDispose{a.window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)}}
-  val title=when(screen){LanternScreen.CHAT->"Lantern";LanternScreen.HISTORY->"Chat History";LanternScreen.SERVER_SETUP->"Server Setup";LanternScreen.SAVED_SERVERS->"Saved Servers";LanternScreen.SELECT_MODEL->"Select Model";LanternScreen.SETTINGS->"Settings";LanternScreen.CAMERA_SETTINGS->"Camera Settings";LanternScreen.TTS->"TTS Engine & Voice";LanternScreen.TTS_ENGINE->"TTS Engine";LanternScreen.TTS_VOICE->"Voice Selection";LanternScreen.PROMPTS->"System Prompts";LanternScreen.BACKUP->"Backup & Restore";LanternScreen.FOCUS_ASSIST->"Guided Focus & Vision Assistance";LanternScreen.VOICE_SETTINGS->"Speech & Accessibility";LanternScreen.ASSISTANT_SETTINGS->"Assistant & Audio";LanternScreen.OLLAMA_SETTINGS->"Ollama Model Memory";LanternScreen.LM_STUDIO_SETTINGS->"LM Studio Model Settings";LanternScreen.KOBOLDCPP_SETTINGS->"KoboldCpp Settings";LanternScreen.RAM_SAVER->"RAM Saver & Performance"}
+  val title=when(screen){LanternScreen.CHAT->"Lantern";LanternScreen.HISTORY->"Chat History";LanternScreen.SERVER_SETUP->"Server Setup";LanternScreen.SAVED_SERVERS->"Saved Servers";LanternScreen.SELECT_MODEL->"Select Model";LanternScreen.SETTINGS->"Settings";LanternScreen.CAMERA_SETTINGS->"Camera Settings";LanternScreen.TTS->"TTS Engine";LanternScreen.TTS_VOICE->"Voice Selection";LanternScreen.PROMPTS->"System Prompts";LanternScreen.BACKUP->"Backup & Restore";LanternScreen.FOCUS_ASSIST->"Guided Focus & Vision Assistance";LanternScreen.VOICE_SETTINGS->"Speech & Accessibility";LanternScreen.ASSISTANT_SETTINGS->"Assistant & Audio";LanternScreen.OLLAMA_SETTINGS->"Ollama Model Memory";LanternScreen.LM_STUDIO_SETTINGS->"LM Studio Model Settings";LanternScreen.KOBOLDCPP_SETTINGS->"KoboldCpp Settings";LanternScreen.RAM_SAVER->"RAM Saver & Performance"}
  fun navigateBack(){
   screen=when(screen){
    LanternScreen.SAVED_SERVERS->LanternScreen.SERVER_SETUP
    LanternScreen.SELECT_MODEL->modelReturnScreen
-   LanternScreen.TTS_VOICE->LanternScreen.TTS_ENGINE
-   LanternScreen.TTS_ENGINE,LanternScreen.TTS->ttsReturnScreen
+   LanternScreen.TTS_VOICE->LanternScreen.TTS
+   LanternScreen.TTS->ttsReturnScreen
    LanternScreen.CAMERA_SETTINGS,LanternScreen.PROMPTS,LanternScreen.BACKUP,LanternScreen.FOCUS_ASSIST,LanternScreen.VOICE_SETTINGS,LanternScreen.ASSISTANT_SETTINGS,LanternScreen.OLLAMA_SETTINGS,LanternScreen.LM_STUDIO_SETTINGS,LanternScreen.KOBOLDCPP_SETTINGS,LanternScreen.RAM_SAVER->LanternScreen.SETTINGS
    LanternScreen.HISTORY,LanternScreen.SERVER_SETUP,LanternScreen.SETTINGS->LanternScreen.CHAT
    LanternScreen.CHAT->LanternScreen.CHAT
@@ -2622,7 +2622,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      if(base.isNotBlank()&&activeServerType()=="lm_studio")SettingsLink("LM Studio Model Settings","Choose a model, set context length, and load it on the server"){screen=LanternScreen.LM_STUDIO_SETTINGS}
      if(base.isNotBlank()&&activeServerType()=="koboldcpp")SettingsLink("KoboldCpp Settings","Server identity, loaded model, version, and API connection details"){screen=LanternScreen.KOBOLDCPP_SETTINGS}
      SettingsLink("RAM Saver & Performance","Image size, saved history, context, and photo cache"){screen=LanternScreen.RAM_SAVER}
-     SettingsLink("TTS Engine & Voice","Choose an installed speech engine and voice"){ttsReturnScreen=LanternScreen.SETTINGS;screen=if(combineTtsScreens)LanternScreen.TTS else LanternScreen.TTS_ENGINE}
+     SettingsLink("TTS Engine & Voice","Choose an installed speech engine, then open the separate voice picker"){ttsReturnScreen=LanternScreen.SETTINGS;screen=LanternScreen.TTS}
      SettingsLink("System Prompts","Create, select, edit, import, and export prompts"){screen=LanternScreen.PROMPTS}
      SettingsLink("Backup & Restore","Export and restore Lantern settings as JSON"){screen=LanternScreen.BACKUP}
      Text("Lantern v${BuildConfig.VERSION_NAME}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(top=12.dp).semantics{contentDescription="Lantern version ${BuildConfig.VERSION_NAME}"})
@@ -2635,8 +2635,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      Text("TTS speech rate · ${"%.2f".format(speechRate)}×")
      Slider(speechRate,{speechRate=it;a.speechRate(it);saveSettings()},valueRange=.75f..2.5f,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).semantics{contentDescription="Speech rate, 0.75 to 2.5 times"})
      SettingSwitch("Speak speed stats with TTS","Include the estimated speed line when reading",speakSpeed,{speakSpeed=it;saveSettings()})
-     SettingSwitch("Combine TTS Engine and Voice on one screen","Show engine and voice selection together",combineTtsScreens,{combineTtsScreens=it;saveSettings()})
-     SettingsLink("TTS Engine & Voice","Choose an installed speech engine and voice"){ttsReturnScreen=LanternScreen.VOICE_SETTINGS;screen=if(combineTtsScreens)LanternScreen.TTS else LanternScreen.TTS_ENGINE}
+     SettingsLink("TTS Engine & Voice","Choose an installed speech engine, then open the separate voice picker"){ttsReturnScreen=LanternScreen.VOICE_SETTINGS;screen=LanternScreen.TTS}
     }}
     LanternScreen.ASSISTANT_SETTINGS->{Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
      SettingsHeading("Assistant & Audio")
@@ -2728,34 +2727,140 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     }}
    LanternScreen.CAMERA_SETTINGS->{Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){SettingsHeading("Capture Countdown Timer");Text("A countdown before a camera capture. Each remaining second is announced and signaled with a subtle tick.");listOf(0 to "Off",3 to "3 seconds",5 to "5 seconds",10 to "10 seconds").forEach{(value,label)->RadioButtonRow(label,cameraCountdown==value){cameraCountdown=value;saveSettings()}};SettingSwitch("Vibrate on photo capture and attachment","Use a short haptic pulse when a photo is taken or attached",cameraHaptics,{cameraHaptics=it;saveSettings()});SettingSwitch("Volume button shutter","Use Volume Up or Volume Down to capture while the camera is open",volumeShutter,{volumeShutter=it;saveSettings()});SettingSwitch("Single-image mode for OpenAI servers","Send only one photo per turn to OpenAI-compatible servers that limit images",singleImageOpenAi,{singleImageOpenAi=it;saveSettings()})}}
    LanternScreen.FOCUS_ASSIST->{Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){Text("Tap an area in the camera preview to focus there. Lantern also uses the camera focus state and image analysis to guide capture.");SettingSwitch("Guided Focus Cues","Announce when focus is searching or locked",focusCues,{focusCues=it;saveSettings()});SettingSwitch("Focus Lock Haptic","Use a gentle vibration when camera focus locks",focusHaptic,{focusHaptic=it;saveSettings()});SettingSwitch("Focus Lock Speech","Speak brief focus status updates",focusSpeech,{focusSpeech=it;saveSettings()});SettingSwitch("Auto Torch in Low Light","Turn on the camera flashlight when the preview is dark",autoTorch,{autoTorch=it;saveSettings()})}}
-    LanternScreen.TTS->{val enginePackage=prefs.getString("tts_engine","")?:"";Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){key(ttsRefresh){Text(if(a.ttsInitializationError)"Speech has been paused after an engine error." else if(a.isTtsReady)"Text-to-speech is ready." else "Loading installed speech engines…",Modifier.semantics{liveRegion=LiveRegionMode.Polite});if(a.ttsInitializationError)Text("Lantern has stopped further speech rather than continuing through Android’s system-default fallback. Restart the selected engine to try Pocket TTS again.");Text("Android may fall back to the system-default speech engine if the selected engine cannot connect or reconnect.");SettingsHeading("Speech engine");RadioButtonRow("System Default",enginePackage.isBlank()){a.selectTtsEngine("")};a.availableTtsEngines.forEach{(name,label)->RadioButtonRow(label,enginePackage==name){a.selectTtsEngine(name)}};SettingsHeading("Voice");RadioButtonRow("Engine default voice",prefs.getString("tts_voice",null).isNullOrBlank()){prefs.edit().remove("tts_voice").apply();a.selectTtsVoice("")};a.availableTtsVoices.forEach{voice->RadioButtonRow(voice.label,prefs.getString("tts_voice",null)==voice.name){a.selectTtsVoice(voice.name)}};Button(onClick={a.speak("Lantern speech preview. This is the selected system voice.")},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Test selected text-to-speech voice"}){Text("Test Voice")};OutlinedButton(onClick={a.restartSelectedTtsEngine()},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Restart the selected speech engine without changing the selected engine"}){Text("Restart Selected Speech Engine")}}}}
-    LanternScreen.TTS_ENGINE->{val enginePackage=prefs.getString("tts_engine","")?:"";Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){key(ttsRefresh){Text(if(a.ttsInitializationError)"Speech is paused after an engine error." else if(a.isTtsReady)"Select a speech engine." else "Loading installed speech engines…",Modifier.semantics{liveRegion=LiveRegionMode.Polite});if(a.ttsInitializationError)Text("Lantern has stopped further speech rather than continuing through Android’s system-default fallback. Restart the selected engine to try it again.");Text("Android may fall back to the system-default speech engine if the selected engine cannot connect or reconnect.");SettingsHeading("Speech engine");RadioButtonRow("System Default",enginePackage.isBlank()){a.selectTtsEngine("");screen=LanternScreen.TTS_VOICE};a.availableTtsEngines.forEach{(name,label)->RadioButtonRow(label,enginePackage==name){a.selectTtsEngine(name);screen=LanternScreen.TTS_VOICE}};OutlinedButton(onClick={a.restartSelectedTtsEngine()},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Restart the selected speech engine"}){Text("Restart Selected Speech Engine")}}}}}
-    LanternScreen.TTS_VOICE->{
-     var voiceQuery by remember{mutableStateOf("")}
-     val tokens=voiceQuery.trim().lowercase(Locale.ROOT).split(Regex("\\s+")).filter{it.isNotBlank()}
-     key(ttsRefresh){
-      val filteredVoices=if(tokens.isEmpty())a.availableTtsVoices else a.availableTtsVoices.filter{v->val hay=v.searchText.lowercase(Locale.ROOT);tokens.all{hay.contains(it)}}
-      LaunchedEffect(voiceQuery,filteredVoices.size){
-       if(voiceQuery.isNotBlank()){
-        announce("${filteredVoices.size} ${if(filteredVoices.size==1)"voice" else "voices"} found")
+     LanternScreen.TTS->{
+      val enginePackage=prefs.getString("tts_engine","")?:""
+      val engineLabel=a.availableTtsEngines.firstOrNull{it.first==enginePackage}?.second
+       ?:if(enginePackage.isBlank())"System Default" else "Selected engine is not currently listed"
+      val selectedVoiceId=prefs.getString("tts_voice",null)?:a.currentTtsVoiceName
+      val selectedVoice=a.availableTtsVoices.firstOrNull{it.name==selectedVoiceId}
+      Column(
+       Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+       verticalArrangement=Arrangement.spacedBy(10.dp)
+      ){
+       Text(
+        if(a.ttsInitializationError)"Speech has been paused after an engine error."
+        else if(a.isTtsReady)"Text-to-speech is ready."
+        else "Loading installed speech engines…",
+        Modifier.semantics{liveRegion=LiveRegionMode.Polite}
+       )
+       if(a.ttsInitializationError){
+        Text("Lantern has paused speech rather than continuing through a possible Android system-default fallback. Restart the selected engine to try again.")
        }
-      }
-      Column(Modifier.fillMaxSize().padding(padding).padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-       Text(if(a.isTtsReady)"Text-to-speech is ready." else "Loading voices…",Modifier.semantics{liveRegion=LiveRegionMode.Polite})
-       OutlinedTextField(voiceQuery,{voiceQuery=it},modifier=Modifier.fillMaxWidth().semantics{contentDescription="Search voices"},label={Text("Search voices")},placeholder={Text("e.g. english uk")},singleLine=true)
-       LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
-        item{RadioButtonRow("Engine default voice",prefs.getString("tts_voice",null).isNullOrBlank()){prefs.edit().remove("tts_voice").apply();a.selectTtsVoice("")}}
-        items(filteredVoices,key={it.name}){voice->RadioButtonRow(voice.label,prefs.getString("tts_voice",null)==voice.name){a.selectTtsVoice(voice.name)}}
+       Text("Android may fall back to its system-default engine if the selected provider stops responding.")
+       SettingsHeading("Speech engine")
+       Text("Selected engine: $engineLabel")
+       if(enginePackage.isNotBlank())Text("Engine package: $enginePackage")
+       RadioButtonRow("System Default",enginePackage.isBlank()){
+        a.selectTtsEngine("")
+        ttsRefresh++
        }
-       Button(onClick={a.speak("Lantern speech preview. This is the selected system voice.")},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Test selected text-to-speech voice"}){Text("Test Voice")}
+       a.availableTtsEngines.forEach{(name,label)->
+        RadioButtonRow(label,enginePackage==name){
+         a.selectTtsEngine(name)
+         ttsRefresh++
+        }
+       }
+       SettingsHeading("Voice selection")
+       Text(
+        selectedVoice?.let{"Current voice: ${it.label}. Provider language: ${it.localeDisplayName} (${it.localeTag})."}
+         ?:if(selectedVoiceId.isNullOrBlank())"The selected engine will choose its default voice."
+         else "Saved voice identifier: $selectedVoiceId"
+       )
+       OutlinedButton(
+        onClick={screen=LanternScreen.TTS_VOICE},
+        enabled=a.availableTtsVoices.isNotEmpty(),
+        modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{
+         contentDescription="Choose a voice from ${a.availableTtsVoices.size} voices reported by the selected speech engine"
+        }
+       ){Text("Choose Voice")}
+       Button(
+        onClick={a.speak("Lantern speech preview. This is the selected system voice.")},
+        modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Test selected text-to-speech voice"}
+       ){Text("Test Voice")}
+       OutlinedButton(
+        onClick={a.restartSelectedTtsEngine()},
+        modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Restart the selected speech engine without changing its selection"}
+       ){Text("Restart Selected Speech Engine")}
       }
      }
-    }
+     LanternScreen.TTS_VOICE->{
+      var voiceQuery by remember{mutableStateOf("")}
+      val tokens=voiceQuery.trim().lowercase(Locale.ROOT).split(Regex("\\s+")).filter{it.isNotBlank()}
+      val selectedVoiceId=prefs.getString("tts_voice",null)?:a.currentTtsVoiceName
+      val selectedVoice=a.availableTtsVoices.firstOrNull{it.name==selectedVoiceId}
+      val filteredVoices=if(tokens.isEmpty())a.availableTtsVoices else a.availableTtsVoices.filter{voice->
+       val hay=voice.searchText.lowercase(Locale.ROOT)
+       tokens.all{hay.contains(it)}
+      }
+      LaunchedEffect(voiceQuery,filteredVoices.size){
+       if(voiceQuery.isNotBlank())announce("${filteredVoices.size} ${if(filteredVoices.size==1)"voice" else "voices"} found")
+      }
+      Column(
+       Modifier.fillMaxSize().padding(padding).padding(16.dp),
+       verticalArrangement=Arrangement.spacedBy(8.dp)
+      ){
+       Text(
+        if(a.isTtsReady)"Text-to-speech is ready." else "Loading voices…",
+        Modifier.semantics{liveRegion=LiveRegionMode.Polite}
+       )
+       OutlinedTextField(
+        voiceQuery,{voiceQuery=it},
+        modifier=Modifier.fillMaxWidth().semantics{contentDescription="Search voices by name, language, provider ID or feature"},
+        label={Text("Search voices")},
+        placeholder={Text("e.g. English UK, English US, custom voice")},
+        singleLine=true
+       )
+       LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
+        item{
+         RadioButtonRow(
+          "Engine default voice",
+          prefs.getString("tts_voice",null).isNullOrBlank()
+         ){
+          prefs.edit().remove("tts_voice").apply()
+          a.selectTtsVoice("")
+          ttsRefresh++
+         }
+        }
+        items(filteredVoices,key={it.name}){voice->
+         Column(verticalArrangement=Arrangement.spacedBy(2.dp)){
+          RadioButtonRow(
+           voice.label,
+           prefs.getString("tts_voice",null)==voice.name,
+           description="${voice.label}. Language ${voice.localeDisplayName}, ${voice.localeTag}. Quality ${voice.qualityLabel}. Latency ${voice.latencyLabel}. ${if(voice.networkRequired)"Network required" else "No network required"}.",
+          ){
+           a.selectTtsVoice(voice.name)
+           ttsRefresh++
+          }
+          Text(
+           "${voice.localeDisplayName} (${voice.localeTag}) · ${voice.qualityLabel} quality · ${voice.latencyLabel} latency" +
+            if(voice.networkRequired)" · Network required" else " · No network reported",
+           Modifier.fillMaxWidth().padding(start=52.dp,end=8.dp,bottom=6.dp),
+           style=MaterialTheme.typography.bodySmall,
+           color=MaterialTheme.colorScheme.onSurfaceVariant
+          )
+         }
+        }
+       }
+       selectedVoice?.let{voice->
+        SettingsHeading("Selected voice details")
+        Text("Provider-reported language: ${voice.localeDisplayName} (${voice.localeTag})")
+        Text("Voice quality: ${voice.qualityLabel}")
+        Text("Voice latency: ${voice.latencyLabel}")
+        Text(if(voice.networkRequired)"Requires a network connection." else "Provider reports no network connection requirement.")
+        if(voice.features.isNotEmpty())Text("Provider features: ${voice.features.joinToString(", ")}")
+        Text("Provider voice identifier (not a file name): ${voice.name}")
+       }
+       Button(
+        onClick={a.speak("Lantern speech preview. This is the selected system voice.")},
+        modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Test selected text-to-speech voice"}
+       ){Text("Test Voice")}
+      }
+     }
    LanternScreen.PROMPTS->{Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){SettingSwitch("Append /no_think to prompts","Disable chain-of-thought reasoning on supported Qwen models",noThinkMode,{noThinkMode=it;saveSettings()});SettingsHeading("Select a prompt");prompts.forEach{preset->RadioButtonRow(preset.title,selectedPrompt==preset.id){selectedPrompt=preset.id;editingPromptId=preset.id;promptTitle=preset.title;promptDraft=preset.text;promptImported=preset.isImported;systemPrompt=preset.text;prefs.edit().putString("system_prompt",systemPrompt).putString("selected_prompt",selectedPrompt).apply()}};Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Button(onClick={editingPromptId=null;promptTitle="";promptDraft="";promptImported=false},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Create a new system prompt"}){Text("New Prompt")};OutlinedButton(onClick={a.importPrompt.launch(arrayOf("text/plain"))},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Import prompt from text file"}){Text("Import Prompt")}};if(promptImported){Text("Imported prompt (read-only)",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary);OutlinedButton(onClick={val baseTitle=promptTitle.ifBlank{"Imported prompt"};promptTitle="$baseTitle (Copy)";editingPromptId=null;promptImported=false;announce("Editable copy created")},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp).semantics{contentDescription="Make editable copy of imported prompt"}){Text("Make Editable Copy")}};OutlinedTextField(promptTitle,{if(!promptImported)promptTitle=it},readOnly=promptImported,modifier=Modifier.fillMaxWidth(),label={Text("Prompt name")},singleLine=true);OutlinedTextField(promptDraft,{if(!promptImported)promptDraft=it},readOnly=promptImported,modifier=Modifier.fillMaxWidth().semantics{if(promptImported)stateDescription="Imported prompt, read-only"},label={Text("System prompt")},minLines=6);if(!promptImported){Button(onClick={if(promptTitle.isBlank()||promptDraft.isBlank())announce("Enter a prompt name and prompt text")else{val next=prompts.toMutableList();val index=editingPromptId?.let{id->next.indexOfFirst{it.id==id}}?:-1;val entry=PromptPreset(editingPromptId?:UUID.randomUUID().toString(),promptTitle.trim(),promptDraft,false);if(index>=0)next[index]=entry else next.add(entry);prompts=next;editingPromptId=entry.id;savePromptPresets(prefs,next);systemPrompt=entry.text;selectedPrompt=entry.id;saveSettings();announce("Prompt saved and selected")}},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Save and select this prompt"}){Text("Save Prompt")}};Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedButton(onClick={if(editingPromptId==null)announce("Select a prompt to delete")else if(prompts.size<=1)announce("Keep at least one prompt preset")else{val deleteId=editingPromptId!!;val next=prompts.filterNot{it.id==deleteId};if(next.size==prompts.size)announce("Select a prompt to delete")else{prompts=next;if(selectedPrompt==deleteId){val replacement=next.first();selectedPrompt=replacement.id;systemPrompt=replacement.text;promptTitle=replacement.title;promptDraft=replacement.text;promptImported=replacement.isImported;editingPromptId=replacement.id;saveSettings()}else{editingPromptId=selectedPrompt;next.firstOrNull{it.id==selectedPrompt}?.let{promptTitle=it.title;promptDraft=it.text;promptImported=it.isImported}};savePromptPresets(prefs,next);announce("Prompt deleted")}}},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Delete current prompt"}){Text("Delete Prompt")};OutlinedButton(onClick={if(promptDraft.isBlank())announce("Select or enter a prompt first")else{a.transferText=promptDraft;a.exportPrompt.launch((promptTitle.ifBlank{"lantern-prompt"}.replace(Regex("[^A-Za-z0-9_-]"),"_"))+".txt")}},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Export prompt as text file"}){Text("Export Prompt")}}}}
    LanternScreen.BACKUP->{Column(Modifier.fillMaxSize().padding(padding).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){Text("Export server, speech, camera, accessibility, prompt presets, RAM Saver, and assistant preferences to a portable JSON file. API keys and server credentials are deliberately excluded. Existing keys on this device are retained for matching saved-server addresses when importing.");SettingSwitch("Include Chat History (text only)","Include saved conversations as text; image and audio payloads are omitted",includeChatHistoryBackup,{includeChatHistoryBackup=it;a.includeHistoryInBackup=it});Button(onClick={a.includeHistoryInBackup=includeChatHistoryBackup;a.exportBackup.launch("lantern-settings.json")},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Export credential-free Lantern settings as JSON"}){Text("Export Settings (No Credentials)")};OutlinedButton(onClick={a.importBackup.launch(arrayOf("application/json","text/json"))},enabled=!busy,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Import credential-free settings from JSON; server keys are not imported"}){Text("Import / Restore Settings")}}}
  }
 }
-if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null},title={Text(if(a.ttsInitializationError)"Speech engine needs attention" else "Permission or service needed")},text={Text(permissionIssue!!)},confirmButton={if(a.ttsInitializationError)TextButton(onClick={permissionIssue=null;screen=LanternScreen.TTS_ENGINE}){Text("Open Speech Settings")}else TextButton(onClick={permissionIssue=null;a.openAppSettings()}){Text("Open App Settings")}},dismissButton={TextButton(onClick={permissionIssue=null}){Text("Close")}})
+if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null},title={Text(if(a.ttsInitializationError)"Speech engine needs attention" else "Permission or service needed")},text={Text(permissionIssue!!)},confirmButton={if(a.ttsInitializationError)TextButton(onClick={permissionIssue=null;screen=LanternScreen.TTS}){Text("Open Speech Settings")}else TextButton(onClick={permissionIssue=null;a.openAppSettings()}){Text("Open App Settings")}},dismissButton={TextButton(onClick={permissionIssue=null}){Text("Close")}})
 }
 
 @Composable private fun KoboldCppSettingsScreen(
