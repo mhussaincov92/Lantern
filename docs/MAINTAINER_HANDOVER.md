@@ -2,8 +2,9 @@
 
 > Internal working notes for future maintainers and coding iterations. This file is deliberately more candid and implementation-oriented than the user-facing README. Read this before changing persistence, startup, networking, assistant integration, or platform configuration.
 >
-> Last updated: 2026-12-20  
-> Working branch: `fix/server-discovery-protocol`  
+> Last updated: 2026-12-25  
+> Release baseline branch: `fix/assistant-security-hardening`  
+> Stacked feature branch: `fix/voice-input-and-discovery`  
 > Repository: `mhussaincov92/Lantern`
 
 ## 1. What Lantern is
@@ -27,15 +28,20 @@ Working preferences:
 - Do not use fragile broad string replacements for structural Kotlin changes.
 - Stop and report the last verified state if a tool, repository operation, or build check fails. Do not pretend an unverified change succeeded.
 - Do not ask the maintainer to install an APK for a compile checkpoint. A successful `assembleDebug` only verifies compilation and packaging; it is not a runtime/device test.
-- Do not merge draft PR #1. It is intentionally left as a draft unless the maintainer explicitly changes that instruction.
+- Do not merge draft PRs #1, #2 or #3 without an explicit release decision and completion of the release-readiness gates. A green CI run is not physical-device or accessibility acceptance.
+- Keep release signing material outside the checkout. Never commit `keystore.properties`, keystore files or signing passwords. Use the external `lanternSigningProperties` Gradle property or `LANTERN_SIGNING_PROPERTIES` environment variable.
 
 ### Repository workflow
 
 - Local clone: `C:\users\majid\git\lantern`
 - GitHub repository: `mhussaincov92/Lantern`
-- Working branch: `fix/server-discovery-protocol`
-- Draft PR #1: https://github.com/mhussaincov92/Lantern/pull/1 (do not merge)
-- User pulls the branch locally before running build checks.
+- Release baseline branch: `fix/assistant-security-hardening`
+- Draft PR #3 reviews that accumulated baseline against `main`: https://github.com/mhussaincov92/Lantern/pull/3
+- Stacked feature branch: `fix/voice-input-and-discovery`
+- Draft PR #2 adds continuous voice input, TTS catalogue/navigation and network discovery on top of the baseline: https://github.com/mhussaincov92/Lantern/pull/2
+- Draft PR #1 is an older server-discovery checkpoint and is superseded by the later cumulative baseline: https://github.com/mhussaincov92/Lantern/pull/1
+- Do not merge any of these draft PRs independently until the baseline, feature scope, device tests and accessibility acceptance have been reviewed.
+- The user pulls the selected release-candidate branch locally before any physical-device test or signed release build.
 
 Use these separate Windows PowerShell commands at compile checkpoints. The maintainer reported that the compound redirection/exit-code command was troublesome in their PowerShell session:
 
