@@ -93,7 +93,17 @@ private data class SavedServer(val name:String,val base:String,val key:String=""
 private data class Server(val name:String,val base:String,val models:List<ModelOption>,val apiProtocol:String,val hasCacheMetadata:Boolean=false,val serverType:String="",val serverVersion:String="",val serverDetails:String="")
 private data class FetchedModels(val models:List<ModelOption>,val apiProtocol:String,val serverVersion:String="",val runningModels:List<String> = emptyList(),val serverType:String="",val serverDetails:String="")
 private data class Turn(val user:String,val answer:String="",val image:String?=null,val tokenCount:Int=0,val speedTps:Double=0.0,val images:List<String> = image?.let(::listOf) ?: emptyList(),val audio:String?=null,val id:String=java.util.UUID.randomUUID().toString(),val createdAt:Long=System.currentTimeMillis(),val imageReferences:List<StoredAttachmentReference> = emptyList(),val audioReference:StoredAttachmentReference?=null)
-data class TtsVoiceOption(val name:String,val label:String,val searchText:String=label)
+data class TtsVoiceOption(
+ val name:String,
+ val label:String,
+ val searchText:String=label,
+ val localeDisplayName:String="",
+ val localeTag:String="",
+ val qualityLabel:String="Unknown",
+ val latencyLabel:String="Unknown",
+ val networkRequired:Boolean=false,
+ val features:List<String> = emptyList()
+)
 private const val MAX_PROMPT_IMPORT_BYTES = 1L * 1024L * 1024L
 private const val MAX_SETTINGS_IMPORT_BYTES = 10L * 1024L * 1024L
 private val settingsBackupKeys=setOf("url","model","key","saved_servers","server_url_explicitly_configured","auto_start","auto_read","speech_rate","system_prompt","trim_context","omit_images","ultra_low_ram","show_speed","speak_speed","show_ocr","keep_awake","audio_cues","camera_countdown","camera_haptics","volume_shutter","single_image_openai","selected_prompt","system_prompts","tts_engine","tts_voice","guided_focus_cues","focus_lock_haptic","focus_lock_speech","auto_torch_low_light","handsfree_loop","quick_chat","volume_down_voice","ollama_num_ctx","ollama_keep_alive","strip_think_tts","no_think_mode","stream_tts","combine_tts_screens")
@@ -116,6 +126,8 @@ class MainActivity:ComponentActivity(){
   }
  var availableTtsEngines:List<Pair<String,String>> = emptyList(); private set
  var availableTtsVoices:List<TtsVoiceOption> = emptyList(); private set
+ val currentTtsVoiceName:String?
+  get() = if(::tts.isInitialized)runCatching{tts.voice?.name}.getOrNull() else null
  var onTtsCatalogChanged:(()->Unit)?=null
  private var pendingVoice:((String)->Unit)?=null;private var voiceRecognitionActive=false;private var voiceStopRequested=false;private var voiceCuePlayed=false;private var voiceUseCustomAudio=false;private val voiceTranscript=VoiceTranscriptAccumulator();private var voicePartialText:String?=null;private var speechRecognizer:SpeechRecognizer?=null;private var voiceAudioSource:VoiceAudioSource?=null;private var voiceAudioJob:Job?=null;private var voiceFinishJob:Job?=null;private var pendingAudioRecord=false;private var pendingCameraPrompt:String?=null;private var pendingCameraQuick=false;private var pendingCameraMaxPhotos=4;private var pendingScan:(()->Unit)?=null;var ttsInitializationError=false
  var handsFreeJob:Job?=null
