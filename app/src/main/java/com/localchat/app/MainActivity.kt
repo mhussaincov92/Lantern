@@ -617,8 +617,10 @@ class MainActivity:ComponentActivity(){
        voicePartialText=null
        restartVoiceRecognitionSegment()
       }else{
-       val message=if(voiceTranscript.value.isNotBlank())null else
-        "Voice recognition stopped with error $error. You can try again or type your message."
+       // A partial result can still be waiting outside the accumulator.
+       // Preserve it, and avoid replacing a useful transcript with an error alert.
+       val hasCapturedSpeech=voiceTranscript.value.isNotBlank()||!voicePartialText.isNullOrBlank()
+       val message=if(hasCapturedSpeech)null else SpeechRecognitionErrorMessage.forError(error)
        finishVoiceInput(message)
       }
      }
