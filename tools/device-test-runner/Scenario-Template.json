@@ -1,0 +1,4 @@
+{
+  "actions": [],
+  "description": "Empty by design. Inventory mode is discovery-only and sends no taps, swipes or key events."
+}
