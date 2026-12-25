@@ -116,7 +116,9 @@ Build a debug APK:
 
 On Windows, use `gradlew.bat assembleDebug`. The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
-The project caps the Gradle JVM heap at 2048 MB. Release signing files are intentionally excluded from Git. To make your own signed release, generate a keystore and create an untracked `keystore.properties` file at the project root:
+The project caps the Gradle JVM heap at 2048 MB. Release signing files are intentionally excluded from Git. The build can read a `keystore.properties` file from the project root, or a properties file stored outside the checkout using the `lanternSigningProperties` Gradle property or `LANTERN_SIGNING_PROPERTIES` environment variable. This lets you keep the keystore and its passwords in a separate protected backup folder without copying them into the repository.
+
+For a new signing identity, generate a keystore and create an untracked `keystore.properties` file beside it:
 
 ```sh
 keytool -genkeypair -v -keystore release.keystore -alias localchatrelease -keyalg RSA -keysize 2048 -validity 10000
@@ -129,7 +131,16 @@ keyAlias=localchatrelease
 keyPassword=YOUR_KEY_PASSWORD
 ```
 
-Keep the keystore and passwords backed up securely. Never commit or share them. Then run:
+A relative `storeFile` path is resolved relative to the directory containing `keystore.properties`. Absolute paths are also accepted. To use signing material kept outside the checkout, point Gradle at the existing properties file:
+
+```powershell
+.\\gradlew.bat -PlanternSigningProperties="C:\\path\\to\\Lantern_Signing_Backup\\keystore.properties" verifyReleaseSigningMaterial
+.\\gradlew.bat -PlanternSigningProperties="C:\\path\\to\\Lantern_Signing_Backup\\keystore.properties" testDebugUnitTest assembleRelease
+```
+
+Alternatively, set `LANTERN_SIGNING_PROPERTIES` to that file path in the current PowerShell session and run the Gradle tasks normally. The external properties file can contain `storeFile=release.keystore` when the keystore sits beside it.
+
+Keep the keystore and passwords backed up securely. Never commit or share them. For an existing app, use the same signing certificate as the currently published APK; creating a different key will prevent a normal in-place update. Check the keystore certificate with `keytool -list -v -keystore "C:\\path\\to\\release.keystore"` and check a built APK with Android SDK's `apksigner verify --print-certs`. Compare the SHA-256 certificate fingerprints before treating a new APK as an update.
 
 ```sh
 ./gradlew assembleRelease
