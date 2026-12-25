@@ -32,7 +32,7 @@ internal object RamSaverPolicy {
         value.coerceIn(1, DEFAULT_MAX_IMAGES)
 
     fun normalizeContextTurnLimit(value: Int): Int =
-        value.coerceIn(0, MAX_CONTEXT_TURNS)
+        if (value < 0) DEFAULT_CONTEXT_TURNS else value.coerceAtMost(MAX_CONTEXT_TURNS)
 
     fun <T> context(history: List<T>, maxTurns: Int): List<T> {
         val limit = normalizeContextTurnLimit(maxTurns)
