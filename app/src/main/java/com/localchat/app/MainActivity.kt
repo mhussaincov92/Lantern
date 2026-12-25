@@ -2970,11 +2970,11 @@ if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null},tit
   Switch(checked,onCheckedChange=null,modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp))
  }
 }
-@Composable private fun RadioButtonRow(label:String,selected:Boolean,onClick:()->Unit){
+@Composable private fun RadioButtonRow(label:String,selected:Boolean,description:String=label,onClick:()->Unit){
  Row(
   Modifier.fillMaxWidth().heightIn(min=52.dp)
    .selectable(selected=selected,onClick=onClick,role=Role.RadioButton)
-   .semantics(mergeDescendants=true){contentDescription=label},
+   .semantics(mergeDescendants=true){contentDescription=description},
   verticalAlignment=Alignment.CenterVertically
  ){
   // The row owns the single radio-button action. A second clickable node on
