@@ -283,6 +283,9 @@ function Save-UiInventory {
     # local copy before returning. No screenshot, chat body, or editable field
     # contents are written to disk.
     $xml = Get-UiHierarchy
+    if ($script:UiViewportWidth -gt 0 -and $script:UiViewportHeight -gt 0) {
+        Add-Result -Name 'UI coordinate viewport' -Status 'INFO' -Details ("UIAutomator logical bounds are {0} x {1} ({2}); gesture coordinates will use this orientation, not the panel's natural dimensions." -f $script:UiViewportWidth, $script:UiViewportHeight, $script:UiViewportBounds)
+    }
     $entries = New-Object System.Collections.Generic.List[object]
     $index = 0
 
@@ -460,6 +463,15 @@ function Invoke-Scenario {
     if ($scenario.actions.Count -eq 0) {
         Add-Result -Name 'Interactive scenario' -Status 'SKIP' -Details 'Scenario contains no actions; no taps, swipes or keys were sent.'
         return
+    }
+
+    $requiresSwipe = @($scenario.actions | Where-Object { $_.type -eq 'swipe' }).Count -gt 0
+    if ($requiresSwipe) {
+        $null = Get-UiHierarchy
+        if ($script:UiViewportWidth -le 0 -or $script:UiViewportHeight -le 0) {
+            throw 'Could not determine the UIAutomator coordinate viewport. Refusing to send a swipe using unverified display dimensions.'
+        }
+        Add-Result -Name 'Gesture coordinate viewport' -Status 'INFO' -Details ("Using UIAutomator logical viewport {0} x {1} ({2}) for swipe geometry." -f $script:UiViewportWidth, $script:UiViewportHeight, $script:UiViewportBounds)
     }
 
     $stepNumber = 0
