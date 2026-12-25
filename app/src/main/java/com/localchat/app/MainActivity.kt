@@ -1226,7 +1226,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
  var prompts by remember{mutableStateOf(loadPromptPresets(prefs))};var promptTitle by remember{mutableStateOf("")};var promptDraft by remember{mutableStateOf("")};var promptImported by remember{mutableStateOf(false)};var editingPromptId by remember{mutableStateOf<String?>(null)};var selectedPrompt by remember{mutableStateOf(loadSelectedPromptId(prefs,prompts))};var ttsRefresh by remember{mutableIntStateOf(0)};var ttsReturnScreen by remember{mutableStateOf(LanternScreen.VOICE_SETTINGS)}
  var trimContext by remember{mutableStateOf(prefs.getBoolean("trim_context",true))};var omitImages by remember{mutableStateOf(prefs.getBoolean("omit_images",true))};var ultraLowRam by remember{mutableStateOf(prefs.getBoolean("ultra_low_ram",false))};var showSpeed by remember{mutableStateOf(prefs.getBoolean("show_speed",true))};var speakSpeed by remember{mutableStateOf(prefs.getBoolean("speak_speed",false))};var showOcr by remember{mutableStateOf(prefs.getBoolean("show_ocr",true))};var keepAwake by remember{mutableStateOf(prefs.getBoolean("keep_awake",true))};var audioCues by remember{mutableStateOf(prefs.getBoolean("audio_cues",true))};var singleImageOpenAi by remember{mutableStateOf(prefs.getBoolean("single_image_openai",false))}
  var stripThinkFromTts by remember{mutableStateOf(prefs.getBoolean("strip_think_tts",true))};var noThinkMode by remember{mutableStateOf(prefs.getBoolean("no_think_mode",false))};var streamTts by remember{mutableStateOf(prefs.getBoolean("stream_tts",true))};var combineTtsScreens by remember{mutableStateOf(prefs.getBoolean("combine_tts_screens",false))};var includeChatHistoryBackup by remember{mutableStateOf(false)}
-  var turns by remember{mutableStateOf(if(a.isIncomingShare)emptyList()else loadCurrentTurns(prefs))};var activeConversationId by remember{mutableStateOf<String?>(null)};var activeConversationSelection by remember{mutableIntStateOf(0)};var storedHistory by remember{mutableStateOf(emptyList<StoredConversationSummary>())};var imageBatchCount by remember{mutableIntStateOf(0)};var shareAutoRead by remember{mutableStateOf(a.initialImage!=null||a.initialImages.isNotEmpty())};var input by remember{mutableStateOf("")};var images by remember{mutableStateOf(emptyList<String>())};var attachedAudio by remember{mutableStateOf<String?>(null)};var attachedAudioSecs by remember{mutableIntStateOf(0)};var recordingAudio by remember{mutableStateOf(false)};var voiceInputActive by remember{mutableStateOf(false)};var servers by remember{mutableStateOf(listOf<Server>())};var savedServers by remember{mutableStateOf(initialSavedServers)};var models by remember{mutableStateOf(emptyList<ModelOption>())};var modelReturnScreen by remember{mutableStateOf(LanternScreen.SERVER_SETUP)};var scanning by remember{mutableStateOf(false)};var testing by remember{mutableStateOf(false)};var serverStatus by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)};var speaking by remember{mutableStateOf(false)};var liveStatus by remember{mutableStateOf("")};var liveSpeed by remember{mutableStateOf("")};var requestError by remember{mutableStateOf<String?>(null)};var permissionIssue by remember{mutableStateOf<String?>(null)};var conn by remember{mutableStateOf<Call?>(null)};var work by remember{mutableStateOf<Job?>(null)};var activePointerUpdate by remember{mutableStateOf<Job?>(null)};var livenessJob by remember{mutableStateOf<Job?>(null)};var reconnectJob by remember{mutableStateOf<Job?>(null)};var disconnected by remember{mutableStateOf(false)};var finalizingTurn by remember{mutableStateOf(false)};var reconnectRequiresUserAction by remember{mutableStateOf(false)};var deviceIdleMode by remember{mutableStateOf(isDeviceIdleMode(ctx))};var lowPowerStandbyRestricted by remember{mutableStateOf(isLowPowerStandbyRestrictingApp(ctx))};var connectionBanner by remember{mutableStateOf("")};var networkAvailable by remember{mutableStateOf(isDefaultNetworkAvailable(ctx))};var reconnectTrigger by remember{mutableIntStateOf(0)};var lastReconnectFailureMessage by remember{mutableStateOf("")};var connectionAttemptId by remember{mutableIntStateOf(0)};val activeRequestCancellation=remember{java.util.concurrent.atomic.AtomicReference<java.util.concurrent.atomic.AtomicBoolean?>(null)};var menuIndex by remember{mutableIntStateOf(-1)}
+  var turns by remember{mutableStateOf(if(a.isIncomingShare)emptyList()else loadCurrentTurns(prefs))};var activeConversationId by remember{mutableStateOf<String?>(null)};var activeConversationSelection by remember{mutableIntStateOf(0)};var storedHistory by remember{mutableStateOf(emptyList<StoredConversationSummary>())};var imageBatchCount by remember{mutableIntStateOf(0)};var shareAutoRead by remember{mutableStateOf(a.initialImage!=null||a.initialImages.isNotEmpty())};var input by remember{mutableStateOf("")};var images by remember{mutableStateOf(emptyList<String>())};var attachedAudio by remember{mutableStateOf<String?>(null)};var attachedAudioSecs by remember{mutableIntStateOf(0)};var recordingAudio by remember{mutableStateOf(false)};var voiceInputActive by remember{mutableStateOf(false)};var servers by remember{mutableStateOf(listOf<Server>())};var savedServers by remember{mutableStateOf(initialSavedServers)};var models by remember{mutableStateOf(emptyList<ModelOption>())};var modelReturnScreen by remember{mutableStateOf(LanternScreen.SERVER_SETUP)};var scanning by remember{mutableStateOf(false)};var scanProgress by remember{mutableStateOf("")};var scanJob by remember{mutableStateOf<Job?>(null)};var testing by remember{mutableStateOf(false)};var serverStatus by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)};var speaking by remember{mutableStateOf(false)};var liveStatus by remember{mutableStateOf("")};var liveSpeed by remember{mutableStateOf("")};var requestError by remember{mutableStateOf<String?>(null)};var permissionIssue by remember{mutableStateOf<String?>(null)};var conn by remember{mutableStateOf<Call?>(null)};var work by remember{mutableStateOf<Job?>(null)};var activePointerUpdate by remember{mutableStateOf<Job?>(null)};var livenessJob by remember{mutableStateOf<Job?>(null)};var reconnectJob by remember{mutableStateOf<Job?>(null)};var disconnected by remember{mutableStateOf(false)};var finalizingTurn by remember{mutableStateOf(false)};var reconnectRequiresUserAction by remember{mutableStateOf(false)};var deviceIdleMode by remember{mutableStateOf(isDeviceIdleMode(ctx))};var lowPowerStandbyRestricted by remember{mutableStateOf(isLowPowerStandbyRestrictingApp(ctx))};var connectionBanner by remember{mutableStateOf("")};var networkAvailable by remember{mutableStateOf(isDefaultNetworkAvailable(ctx))};var reconnectTrigger by remember{mutableIntStateOf(0)};var lastReconnectFailureMessage by remember{mutableStateOf("")};var connectionAttemptId by remember{mutableIntStateOf(0)};val activeRequestCancellation=remember{java.util.concurrent.atomic.AtomicReference<java.util.concurrent.atomic.AtomicBoolean?>(null)};var menuIndex by remember{mutableIntStateOf(-1)}
  fun announce(text:String){a.announce(text)}
   fun saveSettings(){prefs.edit().putString("url",base).putBoolean("server_url_explicitly_configured",serverUrlExplicitlyConfigured).putString("model",model).putString("key",CredentialVault.encrypt(key)).putBoolean("auto_start",autoStart).putBoolean("auto_read",autoRead).putFloat("speech_rate",speechRate).putString("system_prompt",systemPrompt).putBoolean("trim_context",trimContext).putBoolean("omit_images",omitImages).putBoolean("ultra_low_ram",ultraLowRam).putBoolean("show_speed",showSpeed).putBoolean("speak_speed",speakSpeed).putBoolean("show_ocr",showOcr).putBoolean("keep_awake",keepAwake).putBoolean("audio_cues",audioCues).putInt("camera_countdown",cameraCountdown).putBoolean("camera_haptics",cameraHaptics).putBoolean("volume_shutter",volumeShutter).putBoolean("single_image_openai",singleImageOpenAi).putBoolean("guided_focus_cues",focusCues).putBoolean("focus_lock_haptic",focusHaptic).putBoolean("focus_lock_speech",focusSpeech).putBoolean("auto_torch_low_light",autoTorch).putBoolean("handsfree_loop",handsfreeLoop).putBoolean("quick_chat",quickChat).putBoolean("volume_down_voice",volumeDownVoice).putString("selected_prompt",selectedPrompt).putBoolean("strip_think_tts",stripThinkFromTts).putBoolean("no_think_mode",noThinkMode).putBoolean("stream_tts",streamTts).putBoolean("combine_tts_screens",combineTtsScreens).apply()}
   fun saveHistory(){if(turns.isEmpty())return;val title=turns.first().user.lineSequence().first().take(48).ifBlank{"New chat"};val arr=JSONArray();turns.forEach{t->val attached=t.images.ifEmpty{t.image?.let(::listOf).orEmpty()};val hasImages=attached.isNotEmpty()||t.imageReferences.isNotEmpty();val userLabel=buildString{append(t.user);if(omitImages&&hasImages)append(" [Photo attached]");if(t.audio!=null||t.audioReference!=null)append(" [Audio attached]")};val item=JSONObject().put("user",userLabel).put("answer",t.answer).put("tokens",t.tokenCount).put("speed",t.speedTps);if(!omitImages&&attached.isNotEmpty())item.put("images",JSONArray(attached));arr.put(item)};val history=runCatching{JSONObject(prefs.getString("history","{}"))}.getOrDefault(JSONObject());val times=runCatching{JSONObject(prefs.getString("history_times","{}"))}.getOrDefault(JSONObject());history.put(title,arr);times.put(title,System.currentTimeMillis());prefs.edit().putString("history",history.toString()).putString("history_times",times.toString()).putString("current_chat",arr.toString()).apply()}
@@ -1446,32 +1446,81 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   announce("Retrying connection")
   reconnectTrigger++
  }
+ fun cancelScan(){
+  val running=scanJob
+  if(running==null&&!scanning)return
+  scanJob=null
+  scanning=false
+  scanProgress=""
+  serverStatus="Scan cancelled."
+  running?.cancel()
+  announce("Network scan cancelled. Any servers already found remain available.")
+ }
  fun scan(){
-  scanning=true;serverStatus="Scanning local Wi-Fi network…"
+  if(scanning){announce("A network scan is already running.");return}
+  scanning=true
+  scanProgress="Preparing local network discovery…"
+  serverStatus="Scanning local Wi-Fi network…"
   Log.i("LanternDiscovery","manual scan requested")
-  a.lifecycleScope.launch(Dispatchers.IO){
+  val task=a.lifecycleScope.launch(Dispatchers.IO){
+   val ownJob=currentCoroutineContext()[Job]
    val startedAt=System.currentTimeMillis()
-   val result=runCatching{discover(ctx)}
-   val elapsedMs=System.currentTimeMillis()-startedAt
-   result.onFailure{Log.e("LanternDiscovery","manual scan failed after ${elapsedMs}ms: ${it.message}",it)}
-   withContext(Dispatchers.Main){
-    val found=result.getOrDefault(emptyList())
-    Log.i("LanternDiscovery","manual scan completed elapsedMs=$elapsedMs compatibleServers=${found.size} candidates=${found.joinToString(","){it.base}} failed=${result.isFailure}")
-    servers=found;scanning=false
-    if(found.isNotEmpty()){
-     var updated=savedServers
-     found.forEach{s->
-      val dedupe=serverDedupeKey(s.base)
-      if(updated.any{serverDedupeKey(it.base)==dedupe}){
-       updated=upsertSavedServer(updated,s.base,"",s.name,s.apiProtocol,s.serverType)
+   try{
+    val found=discover(ctx){completed,total,percent->
+     withContext(Dispatchers.Main){
+      if(scanning){
+       scanProgress="Checked $completed of $total network endpoints."
+       announce("Network scan progress: $percent percent. $completed of $total endpoints checked.")
       }
      }
-     if(updated!=savedServers){savedServers=updated;saveSavedServers(prefs,updated)}
     }
-    serverStatus=result.fold({if(found.isEmpty())"No compatible servers found on this Wi-Fi network." else "Found ${found.size} compatible servers."},{"Network scan failed: ${it.message}"})
-    announce(serverStatus)
+    val elapsedMs=System.currentTimeMillis()-startedAt
+    withContext(NonCancellable+Dispatchers.Main){
+     if(scanJob===ownJob){
+      Log.i("LanternDiscovery","manual scan completed elapsedMs=$elapsedMs compatibleServers=${found.size} candidates=${found.joinToString(","){it.base}} failed=false")
+      servers=found
+      scanning=false
+      scanProgress=""
+      if(found.isNotEmpty()){
+       var updated=savedServers
+       found.forEach{server->
+        val dedupe=serverDedupeKey(server.base)
+        if(updated.any{serverDedupeKey(it.base)==dedupe}){
+         updated=upsertSavedServer(updated,server.base,"",server.name,server.apiProtocol,server.serverType)
+        }
+       }
+       if(updated!=savedServers){savedServers=updated;saveSavedServers(prefs,updated)}
+      }
+      serverStatus=if(found.isEmpty())"No compatible servers found on this Wi-Fi network." else "Found ${found.size} compatible servers."
+      announce(serverStatus)
+      scanJob=null
+     }
+    }
+   }catch(cancelled:CancellationException){
+    withContext(NonCancellable+Dispatchers.Main){
+     if(scanJob===ownJob){
+      scanning=false
+      scanProgress=""
+      serverStatus="Scan cancelled."
+      announce("Network scan cancelled. Any servers already found remain available.")
+      scanJob=null
+     }
+    }
+   }catch(error:Throwable){
+    val elapsedMs=System.currentTimeMillis()-startedAt
+    Log.e("LanternDiscovery","manual scan failed after ${elapsedMs}ms: ${error.message}",error)
+    withContext(NonCancellable+Dispatchers.Main){
+     if(scanJob===ownJob){
+      scanning=false
+      scanProgress=""
+      serverStatus="Network scan failed: ${error.message?:error.javaClass.simpleName}"
+      announce(serverStatus)
+      scanJob=null
+     }
+    }
    }
   }
+  scanJob=task
  }
  fun useServer(server:Server){
   val credential=ServerCredentialPolicy.resolve(
@@ -1821,6 +1870,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
  fun scanWithPermission(){a.requestNetworkScan{scan()}}
  fun openChat(){screen=LanternScreen.CHAT}
    LaunchedEffect(screen){
+   if(screen!=LanternScreen.SERVER_SETUP&&scanning)cancelScan()
    if(screen==LanternScreen.HISTORY){
     storedHistory=withContext(Dispatchers.IO){a.conversationRepository.listConversations()}
    }
@@ -2318,6 +2368,10 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
       Button(onClick={scanWithPermission()},enabled=!scanning,modifier=Modifier.weight(1f).heightIn(min=52.dp).semantics{contentDescription="Scan local Wi-Fi network"}){Text(if(scanning)"Scanning…" else "Scan Network")}
       OutlinedButton(onClick={screen=LanternScreen.SAVED_SERVERS},modifier=Modifier.weight(1f).heightIn(min=52.dp).semantics{contentDescription="Open saved servers, ${savedServers.size} saved"}){Text("Saved Servers (${savedServers.size})")}
+     }
+     if(scanning){
+      Text(scanProgress,Modifier.fillMaxWidth().semantics{liveRegion=LiveRegionMode.Polite})
+      OutlinedButton(onClick={cancelScan()},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Cancel network scan"}){Text("Cancel Scan")}
      }
      OutlinedTextField(manualUrl,{nextUrl->
       if(ServerUrlValidator.normalize(nextUrl)!=ServerUrlValidator.normalize(manualUrl)){
