@@ -1754,6 +1754,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    work=a.lifecycleScope.launch(Dispatchers.IO){
     var succeeded=false
     var ioDisconnected=false
+    var durableConversationId:String?=null
     try{
      // Make the user's turn durable before allowing cancellation to finish.
      // History switching/New Chat can cancel this job while it is waiting for a
@@ -1798,6 +1799,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
       )
       id
      }
+     durableConversationId=conversationId
      val lastStreamActivity = java.util.concurrent.atomic.AtomicLong(started)
      withContext(Dispatchers.Main){
       activeConversationId=conversationId
@@ -1922,11 +1924,11 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
      Log.e("LanternStorage","Final assistant checkpoint failed for message ${newTurn.id}",finalCheckpoint.exceptionOrNull())
     }
     val compactedTurns=if(finalCheckpoint.isSuccess)runCatching{
-     withContext(Dispatchers.IO){a.conversationRepository.loadConversation(conversationId)?.turns}
+     durableConversationId?.let{id->a.conversationRepository.loadConversation(id)?.turns}
     }.onFailure{Log.w("LanternStorage","Could not reload file-backed turns after saving; keeping the current in-memory turns",it)}.getOrNull()else null
 
     withContext(Dispatchers.Main){
-     if(compactedTurns!=null&&activeConversationId==conversationId&&turns.lastOrNull()?.id==newTurn.id&&turns.size==compactedTurns.size){
+     if(compactedTurns!=null&&activeConversationId==durableConversationId&&turns.lastOrNull()?.id==newTurn.id&&turns.size==compactedTurns.size){
       turns=compactedTurns.map{stored->Turn(stored.user,stored.answer,stored.images.firstOrNull(),stored.tokenCount,stored.speedTps,stored.images,stored.audio,stored.id,stored.createdAt,stored.imageReferences,stored.audioReference)}
      }
      // Clear the process-owned call only when it is still this turn's call.
