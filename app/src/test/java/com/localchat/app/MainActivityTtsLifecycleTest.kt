@@ -212,15 +212,15 @@ class MainActivityTtsLifecycleTest {
     }
 
     @Test
-    fun utteranceErrorDoesNotCloseTheUpstreamStreamingSession() {
+    fun utteranceErrorKeepsStreamingSessionOpenButRequiresEngineRestart() {
         val speakingStates = mutableListOf<Boolean>()
         var errorCount = 0
         var finishedCount = 0
         activity.onSpeakingState = { speakingStates += it }
         activity.onTtsError = { errorCount++ }
         activity.onTtsFinished = { finishedCount++ }
-        val engine = initialiseCurrentEngine()
-        val listener = requireNotNull(shadowOf(engine).getUtteranceProgressListener())
+        val failedEngine = initialiseCurrentEngine()
+        val failedListener = requireNotNull(shadowOf(failedEngine).getUtteranceProgressListener())
 
         activity.startStreamingSpeech()
         activity.enqueueStreamingSentence("This utterance will fail.")
@@ -228,24 +228,47 @@ class MainActivityTtsLifecycleTest {
         val failedId = activeUtteranceId()
         assertNotNull(failedId)
 
-        listener.onError(failedId)
+        failedListener.onError(failedId)
         assertEquals(1, errorCount)
         assertEquals(0, finishedCount)
         assertFalse(speakingStates.last())
+        assertFalse(activity.isTtsReady)
+        assertTrue(activity.ttsInitializationError)
+        assertTrue(isStreamingSessionOpen())
 
-        activity.enqueueStreamingSentence("A later sentence can still be spoken.")
+        // A surfaced engine failure is fail-closed: queued and later sentences
+        // must not silently fall back to Android's system-default voice.
+        activity.enqueueStreamingSentence("This later sentence waits for an engine restart.")
         shadowOf(Looper.getMainLooper()).idle()
-
-        assertEquals(
-            listOf("This utterance will fail.", "A later sentence can still be spoken."),
-            shadowOf(engine).spokenTextList
-        )
-        assertTrue(speakingStates.last())
+        assertEquals(listOf("This utterance will fail."), shadowOf(failedEngine).spokenTextList)
+        assertFalse(speakingStates.last())
         assertEquals(0, finishedCount)
+        assertTrue(isStreamingSessionOpen())
+
+        // The upstream generation session remains open, so speech can resume
+        // after the user explicitly restarts the selected engine.
+        activity.restartSelectedTtsEngine()
+        val recoveredEngine = requireNotNull(ShadowTextToSpeech.getLastTextToSpeechInstance())
+        shadowOf(recoveredEngine).getOnInitListener().onInit(TextToSpeech.SUCCESS)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(activity.isTtsReady)
+
+        activity.enqueueStreamingSentence("Speech resumes after the selected engine is restarted.")
+        val recoveredId = activeUtteranceId()
+        assertNotNull(recoveredId)
+        assertEquals(
+            listOf("Speech resumes after the selected engine is restarted."),
+            shadowOf(recoveredEngine).spokenTextList
+        )
+        val recoveredListener = requireNotNull(shadowOf(recoveredEngine).getUtteranceProgressListener())
 
         activity.finishStreamingSpeech()
+        recoveredListener.onDone(recoveredId)
+        shadowOf(Looper.getMainLooper()).idle()
 
+        assertFalse(isStreamingSessionOpen())
         assertFalse(speakingStates.last())
+        assertEquals(1, errorCount)
         assertEquals(1, finishedCount)
     }
 
@@ -342,5 +365,11 @@ class MainActivityTtsLifecycleTest {
         val field = MainActivity::class.java.getDeclaredField("activeUtteranceId")
         field.isAccessible = true
         return field.get(activity) as? String
+    }
+
+    private fun isStreamingSessionOpen(): Boolean {
+        val field = MainActivity::class.java.getDeclaredField("streamSessionOpen")
+        field.isAccessible = true
+        return field.getBoolean(activity)
     }
 }

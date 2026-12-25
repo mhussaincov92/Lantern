@@ -63,8 +63,26 @@ Do not require Shizuku, root, an accessibility-service permission or a privilege
 5. Open Lantern from Android's digital-assistant gesture. Confirm the Assistant pane title, readiness statement, Open Lantern chat and Dismiss actions are discoverable.
 6. Confirm opening chat is explicit and that Lantern does not read or transmit the foreground app's screen automatically.
 7. Test repeated Assistant invocation and confirm it returns to the existing Activity rather than creating a confusing second chat session.
+8. With **Play subtle audio cues** enabled, start voice input. Confirm one brief readiness cue is heard when the recognizer reports that it is ready, not once per internal recognition segment. Confirm the spoken “Listening” announcement remains clear alongside the cue.
+9. Disable **Play subtle audio cues** and repeat. Voice input and the spoken readiness announcement must still work, but the tone must be silent. Re-enable the setting and confirm the preference persists after leaving and reopening Lantern.
+10. Confirm the same setting consistently controls the short cues for generation start/completion, manual audio-recording start/completion and photo attachment. No cue should play when the setting is disabled.
 
-### 5. SandFly keyboard and braille
+### 5. TTS engine, voice selection and speech recovery
+
+1. Open **Settings → Speech & Accessibility → TTS Engine** using only the screen reader. Confirm the TTS Engine page and its heading are announced.
+2. Navigate the installed-engine list. Each engine must be one actionable selection target with a useful spoken name and selected state.
+3. Select a different engine. Confirm Lantern remains on the TTS Engine page; it must not automatically navigate to voice selection.
+4. Select the already-active engine again. Confirm the selected voice is preserved and no unnecessary engine restart or voice reset occurs.
+5. Activate **Choose Voice**. Confirm it opens a separate voice-selection page. Use Back and confirm focus returns to the TTS Engine page in a sensible position.
+6. Navigate the voice list. Each voice must be one actionable item, not a parent row plus a separate duplicate radio control. Its spoken description should identify the friendly name, provider-reported language/locale, and relevant capabilities.
+7. Search by friendly voice name, locale/language tag, provider identifier and provider features. Confirm matching results update accessibly, the search field has a stable label, and clearing the search restores the list.
+8. Confirm the selected voice details identify the provider and Android package, human-readable name, locale display name and tag, quality, latency, network requirement, provider features and stable provider ID. The raw ID must be clearly identified as a machine identifier rather than a spoken voice name or file name.
+9. With Pocket TTS active, confirm custom voices show their stored friendly display name when the provider supplies it. Older provider versions may use a fallback label. Confirm the en-US locale explanation says this is model/provider locale metadata and does not infer the accent of an imported or cloned speaker.
+10. Activate **Test Voice**. Confirm the preview uses the voice selected in Lantern and that Stop/interrupt behaviour is reachable.
+11. Trigger a surfaced TTS engine error. Confirm Lantern does not silently switch to Android's system-default voice. The error must remain announced and reachable, and **Restart Selected Speech Engine** must be discoverable.
+12. Restart the selected engine. Confirm the same selected engine and valid voice selection are restored where the provider still exposes that voice, and that subsequent speech can proceed.
+
+### 6. SandFly keyboard and braille
 
 1. Enable SandFly's physical-keyboard layout that matches NVDA, JAWS or Orca. Confirm Tab/Shift+Tab or SandFly's browse/object navigation can reach each action in a logical order.
 2. Activate buttons and selectable controls with the keyboard's normal activation key. No action may require a gesture-only interaction.
@@ -72,7 +90,7 @@ Do not require Shizuku, root, an accessibility-service permission or a privilege
 4. With a braille display connected, verify message text, server/model labels, button names, selected states and connection/error announcements appear as useful text rather than icon-only output.
 5. Ensure long messages can be reviewed without forcing the focus cursor back to the newest streamed token after every update.
 
-### 6. Service and lifecycle announcements
+### 7. Service and lifecycle announcements
 
 1. Start generation, background Lantern and return. Verify the generation notification is present while the data-sync service is active and disappears when generation ends.
 2. Start TTS after generation completes. Verify the speech notification uses the independent mediaPlayback service and disappears when speech ends or is stopped.

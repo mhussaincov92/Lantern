@@ -14,9 +14,9 @@ Lantern can be selected as Android's Digital Assistant. It does not require a La
 
 ### TalkBack-first navigation and live chat
 
-Lantern uses separate full screens with a labeled Back action: Main Chat, Chat History, Server Setup, Saved Servers, Select Model, Settings, dedicated Speech & Accessibility, Assistant & Audio, Camera Settings, Guided Focus & Vision Assistance, Ollama Model Memory, RAM Saver & Performance, TTS Engine & Voice, System Prompts, and Backup & Restore. New Chat clears the active conversation and announces the action. Controls use descriptive labels, heading semantics, single-focus switch/radio actions, polite state announcements, and accessible touch targets. The UI uses standard Android/Compose accessibility semantics rather than detecting or depending on one reader, with TalkBack and SandFly as primary compatibility targets. SandFly also supports physical-keyboard layouts for NVDA, JAWS and Orca and braille displays; its keyboard/braille checks are listed in [the accessibility acceptance plan](docs/ACCESSIBILITY_ACCEPTANCE.md). Generation updates remain concise; failures, interruption, permission states, and completion are announced without repeating the same message through both a live region and a separate accessibility announcement.
+Lantern uses separate full screens with a labeled Back action: Main Chat, Chat History, Server Setup, Saved Servers, Select Model, Settings, dedicated Speech & Accessibility, Assistant & Audio, Camera Settings, Guided Focus & Vision Assistance, Ollama Model Memory, RAM Saver & Performance, TTS Engine, Choose Voice, System Prompts, and Backup & Restore. New Chat clears the active conversation and announces the action. Controls use descriptive labels, heading semantics, single-focus switch/radio actions, polite state announcements, and accessible touch targets. The UI uses standard Android/Compose accessibility semantics rather than detecting or depending on one reader, with TalkBack and SandFly as primary compatibility targets. SandFly also supports physical-keyboard layouts for NVDA, JAWS and Orca and braille displays; its keyboard/braille checks are listed in [the accessibility acceptance plan](docs/ACCESSIBILITY_ACCEPTANCE.md). Generation updates remain concise; failures, interruption, permission states, and completion are announced without repeating the same message through both a live region and a separate accessibility announcement.
 
-The chat screen shows user prompts in bubbles, assistant replies in readable cards, and attached photo thumbnails. While a response is pending it reports **Working…**, **Analyzing image…**, or **Generating…**. Generation speed can show an estimated tokens-per-second (`t/s`) footer. Optional subtle earcons signal generation start, completion, and photo capture.
+The chat screen shows user prompts in bubbles, assistant replies in readable cards, and attached photo thumbnails. While a response is pending it reports **Working…**, **Analyzing image…**, or **Generating…**. Generation speed can show an estimated tokens-per-second (`t/s`) footer. Optional subtle earcons signal voice-input readiness, audio-recording start/completion, generation start/completion, and photo capture. They are controlled by **Settings → Assistant & Audio → Play subtle audio cues**.
 
 ### Local network servers
 
@@ -43,7 +43,7 @@ Photos are downsampled while decoding to a maximum dimension of 1024 pixels, or 
 
 ### Speech and assistant mode
 
-The TTS Engine & Voice screen lists the system default and installed engines and voices, including engines such as Pocket TTS and Google TTS when installed and visible to Android. Select a voice, preview it with Test Voice, enable Auto-Read, and set speech rate from 0.75× to 2.5×. Long answers are split into safe sentence-oriented chunks. Each completed assistant reply has Listen/Stop, Copy, Share, Regenerate, and Shorter/Longer actions. Optional Hands-free Conversation Loop opens voice recognition one second after TTS finishes; Quick Chat sends recognized voice directly. Volume Down can stop TTS and launch voice recognition.
+The TTS Engine screen lists the system default and installed speech engines, including engines such as Pocket TTS and Google TTS when installed and visible to Android. It has a separate Choose Voice page with searchable provider-reported voice details. Changing engines does not automatically open the voice picker; use Choose Voice whenever you want to browse or change voices. Preview the selected voice with Test Voice, enable Auto-Read, and set speech rate from 0.75× to 2.5×. Long answers are split into safe sentence-oriented chunks. Each completed assistant reply has Listen/Stop, Copy, Share, Regenerate, and Shorter/Longer actions. Optional Hands-free Conversation Loop opens voice recognition one second after TTS finishes; Quick Chat sends recognized voice directly. Volume Down can stop TTS and launch voice recognition.
 
 Lantern registers `ACTION_ASSIST` and Android VoiceInteractionService components. Its voice-interaction session presents a small, accessible Lantern entry surface with explicit **Open Lantern chat** and **Dismiss** actions. Opening chat uses a one-use in-process launch capability; an arbitrary app cannot force the optional auto-listening flow merely by sending an `ACTION_ASSIST` intent. To make Lantern the active assistant, open **Settings → Apps → Default apps → Digital assistant app** (wording may vary by Android build), select Lantern, then enable **Auto-start Voice Input when launched as Assistant** if you want the system assistant gesture to open speech recognition immediately. With it disabled, Lantern opens chat and waits for an explicit voice or text action. Lantern does not automatically capture or forward the foreground screen. Android may continue to use its own configured speech-recognition provider for RecognizerIntent voice input.
 
@@ -116,7 +116,9 @@ Build a debug APK:
 
 On Windows, use `gradlew.bat assembleDebug`. The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
-The project caps the Gradle JVM heap at 2048 MB. Release signing files are intentionally excluded from Git. To make your own signed release, generate a keystore and create an untracked `keystore.properties` file at the project root:
+The project caps the Gradle JVM heap at 2048 MB. Release signing files are intentionally excluded from Git. The build can read a `keystore.properties` file from the project root, or a properties file stored outside the checkout using the `lanternSigningProperties` Gradle property or `LANTERN_SIGNING_PROPERTIES` environment variable. This lets you keep the keystore and its passwords in a separate protected backup folder without copying them into the repository.
+
+For a new signing identity, generate a keystore and create an untracked `keystore.properties` file beside it:
 
 ```sh
 keytool -genkeypair -v -keystore release.keystore -alias localchatrelease -keyalg RSA -keysize 2048 -validity 10000
@@ -129,13 +131,24 @@ keyAlias=localchatrelease
 keyPassword=YOUR_KEY_PASSWORD
 ```
 
-Keep the keystore and passwords backed up securely. Never commit or share them. Then run:
+A relative `storeFile` path is resolved relative to the directory containing `keystore.properties`. Absolute paths are also accepted. To use signing material kept outside the checkout, point Gradle at the existing properties file:
+
+```powershell
+.\\gradlew.bat -PlanternSigningProperties="C:\\path\\to\\Lantern_Signing_Backup\\keystore.properties" verifyReleaseSigningMaterial
+.\\gradlew.bat -PlanternSigningProperties="C:\\path\\to\\Lantern_Signing_Backup\\keystore.properties" testDebugUnitTest assembleRelease
+```
+
+Alternatively, set `LANTERN_SIGNING_PROPERTIES` to that file path in the current PowerShell session and run the Gradle tasks normally. The external properties file can contain `storeFile=release.keystore` when the keystore sits beside it.
+
+Keep the keystore and passwords backed up securely. Never commit or share them. For an existing app, use the same signing certificate as the currently published APK; creating a different key will prevent a normal in-place update. Check the keystore certificate with `keytool -list -v -keystore "C:\\path\\to\\release.keystore"` and check a built APK with Android SDK's `apksigner verify --print-certs`. Compare the SHA-256 certificate fingerprints before treating a new APK as an update.
 
 ```sh
 ./gradlew assembleRelease
 ```
 
 ## Release APK
+
+The six-gate process, current blockers and signing procedure are tracked in [docs/RELEASE_READINESS.md](docs/RELEASE_READINESS.md).
 
 The versioned release artifact and SHA-256 checksum are published on the [latest GitHub Release](https://github.com/mhussaincov92/Lantern/releases/latest) for this repository. To verify a downloaded APK:
 
