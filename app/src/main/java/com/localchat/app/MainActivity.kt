@@ -1462,7 +1462,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   scanProgress="Preparing local network discovery…"
   serverStatus="Scanning local Wi-Fi network…"
   Log.i("LanternDiscovery","manual scan requested")
-  val task=a.lifecycleScope.launch(Dispatchers.IO){
+  val task=a.lifecycleScope.launch(Dispatchers.IO,start=CoroutineStart.LAZY){
    val ownJob=currentCoroutineContext()[Job]
    val startedAt=System.currentTimeMillis()
    try{
@@ -1521,6 +1521,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    }
   }
   scanJob=task
+  task.start()
  }
  fun useServer(server:Server){
   val credential=ServerCredentialPolicy.resolve(
@@ -3059,7 +3060,7 @@ private suspend fun probe(
  if(norm.isBlank()||!ServerUrlValidator.isSafeConnectionTransport(norm))return@withContext null
  val port=preferredPort?:runCatching{URI(norm).port}.getOrNull()
  val standardDiscoveryPorts=setOf(11434,5272,5001,8080,8000,5000,1234)
- val allowFullFallback=!quickProbe&&port !in standardDiscoveryPorts
+ val allowFullFallback=!quickProbe&&(port==null||port !in standardDiscoveryPorts)
 
  fun ollamaServer(native:Pair<List<ModelOption>,Boolean>)=
   Server("Ollama API",norm,native.first,"ollama",native.second,"ollama")
