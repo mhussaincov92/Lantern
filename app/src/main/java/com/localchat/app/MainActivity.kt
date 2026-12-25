@@ -890,16 +890,24 @@ class MainActivity:ComponentActivity(){
   }
 
   fun process(uri:Uri,quick:Boolean=false,vibrateAttachment:Boolean=true){
-   lifecycleScope.launch(Dispatchers.IO){
-    val result=try{
-     runCatching{imageDecodePermit.withPermit{encodeImage(uri)}}
+   lifecycleScope.launch{
+    onImageBatchState?.invoke(true,1)
+    try{
+     val result=withContext(Dispatchers.IO){
+      try{runCatching{imageDecodePermit.withPermit{encodeImage(uri)}}}
+      finally{deleteCameraTempPhoto(uri)}
+     }
+     result.onSuccess{encoded->
+      Log.i("LanternPhotoFlow","image_encoded chars=${encoded.length} quick=$quick")
+      if(vibrateAttachment){playCue("photo");vibratePhoto()}
+      if(quick)onQuickImage?.invoke(encoded)else onImage?.invoke(encoded)
+     }.onFailure{error->
+      Log.e("LanternPhotoFlow","image_decode_failed type=${error.javaClass.simpleName} message=${error.message}")
+      announce("Could not load image: ${error.message}")
+     }
     }finally{
-     deleteCameraTempPhoto(uri)
+     onImageBatchState?.invoke(false,1)
     }
-    result.onSuccess{encoded->withContext(Dispatchers.Main){Log.i("LanternPhotoFlow","image_encoded chars=${encoded.length} quick=$quick");
-     if(vibrateAttachment){playCue("photo");vibratePhoto()}
-     if(quick)onQuickImage?.invoke(encoded)else onImage?.invoke(encoded)
-    }}.onFailure{error->withContext(Dispatchers.Main){Log.e("LanternPhotoFlow","image_decode_failed type=${error.javaClass.simpleName} message=${error.message}");announce("Could not load image: ${error.message}")}}
    }
   }
 
