@@ -305,13 +305,13 @@ function Save-UiInventory {
         # excluding descriptions that embed server addresses or conversation titles.
         # Never retain EditText contents, ordinary text values, or long descriptions.
         $labelAllowed = ($className -match '(?i)(Button|Switch|CheckBox|RadioButton|ToggleButton|Spinner|SeekBar|RatingBar|CompoundButton)$')
-        $descriptionIsDynamic = ($rawDescription -match '(?i)^(connect to|open conversation|delete conversation)\\b') -or
-            ($rawDescription -match '(?i)https?://|(?:\\d{1,3}\\.){3}\\d{1,3}')
+        $descriptionIsDynamic = ($rawDescription -match '(?i)^(connect to|open conversation|delete conversation)\b') -or
+            ($rawDescription -match '(?i)https?://|(?:\d{1,3}\.){3}\d{1,3}')
         $descriptionIsSafe = $clickable -and
             ($className -notmatch '(?i)EditText|WebView') -and
             $rawDescription -and
             ($rawDescription.Length -le 96) -and
-            ($rawDescription -notmatch '[\\r\\n]') -and
+            ($rawDescription -notmatch '[\r\n]') -and
             (-not $descriptionIsDynamic)
 
         $safeLabel = $null
@@ -320,7 +320,7 @@ function Save-UiInventory {
             $safeLabel = $rawDescription
             $labelSource = 'contentDescription'
         }
-        elseif ($labelAllowed -and $rawText -and $rawText.Length -le 48 -and $rawText -notmatch '[\\r\\n]') {
+        elseif ($labelAllowed -and $rawText -and $rawText.Length -le 48 -and $rawText -notmatch '[\r\n]') {
             $safeLabel = $rawText
             $labelSource = 'text'
         }
