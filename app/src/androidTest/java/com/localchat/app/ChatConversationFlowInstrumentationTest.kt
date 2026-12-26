@@ -260,6 +260,11 @@ class ChatConversationFlowInstrumentationTest {
                         composeRule.onAllNodesWithContentDescription("Send message")
                             .fetchSemanticsNodes().isNotEmpty()
                     }
+                    assertEquals(
+                        "Stopping generation must not automatically resend the user's prompt.",
+                        1,
+                        server.requestPaths.count { it == "/v1/chat/completions" }
+                    )
                 }
 
                 createdConversationId = repository.getAppState("active_conversation_id")
