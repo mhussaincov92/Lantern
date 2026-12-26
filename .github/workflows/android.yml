@@ -70,6 +70,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      # Tests the production Compose components in an API 35 virtual Android device.
       - name: Run Compose UI tests on a virtual Android phone
         uses: reactivecircus/android-emulator-runner@v2
         with:
