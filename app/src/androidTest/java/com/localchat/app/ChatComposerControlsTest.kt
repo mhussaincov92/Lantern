@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
@@ -19,7 +20,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -283,6 +286,51 @@ class ChatComposerControlsTest {
         composeRule.onNodeWithContentDescription("Message input")
             .assertTextEquals("$originalDraft the corrected interim words")
     }
+
+
+    @Test
+    fun activeVoiceComposerKeepsTalkBackActionsAvailableAtDoubleFontScale() {
+        composeRule.setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = 1f, fontScale = 2f)
+            ) {
+                MaterialTheme {
+                    Box(Modifier.width(320.dp)) {
+                        ChatComposerControls(
+                            input = "Text shared from Google Keep",
+                            onInputChange = {},
+                            voiceInputActive = true,
+                            onVoiceButtonClick = {},
+                            onSubmitClick = {},
+                            busy = false,
+                            recordingAudio = false,
+                            imageBatchCount = 0,
+                            leadingActions = { crowdedLeadingActions() }
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Message input")
+            .assertIsDisplayed()
+            .assertTextEquals("Text shared from Google Keep")
+        composeRule.onNodeWithContentDescription("Stop voice input and keep captured speech")
+            .assertIsDisplayed()
+            .assertHasClickAction()
+        composeRule.onNodeWithContentDescription("Stop voice input and send captured speech")
+            .assertIsDisplayed()
+            .assertHasClickAction()
+        composeRule.onNodeWithTag(VOICE_INPUT_STATUS_TEST_TAG)
+            .assertIsDisplayed()
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.LiveRegion,
+                    LiveRegionMode.Polite
+                )
+            )
+    }
+
 
     @Composable
     private fun androidx.compose.foundation.layout.RowScope.crowdedLeadingActions() {
