@@ -100,8 +100,7 @@ class ServerSetupConnectionInstrumentationTest {
             ).use { server ->
                 ActivityScenario.launch<MainActivity>(launcherIntent(context)).use {
                     waitForServerSetup()
-                    composeRule.onAllNodes(hasSetTextAction())
-                        .onFirst()
+                    composeRule.onAllNodes(hasSetTextAction())[0]
                         .performTextInput(server.baseUrl)
                     composeRule.onNodeWithContentDescription("Test connection and select model")
                         .performClick()
