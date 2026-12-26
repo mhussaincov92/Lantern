@@ -5,7 +5,7 @@
 - **Author:** Majid Hussain
 - **Latest release:** [GitHub Releases](https://github.com/mhussaincov92/Lantern/releases/latest)
 - **Android:** `minSdk 26`, `compileSdk 36`
-- **Application ID:** `com.localchat.app`
+- **Release application ID:** `com.localchat.app` (`Lantern`)\n- **Debug application ID:** `com.localchat.app.dev` (`Lantern Dev`; installs alongside the release app)
 - **License:** MIT
 
 Lantern can be selected as Android's Digital Assistant. It does not require a Lantern account.

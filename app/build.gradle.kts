@@ -5,7 +5,7 @@ plugins {
  id("com.android.application"); id("org.jetbrains.kotlin.android"); id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// Signing properties can live outside the checkout. Relative storeFile paths
+// Release signing properties can live outside the checkout. Relative storeFile paths
 // are resolved beside the selected properties file, not inside the repository.
 val signingPropertiesPath =
     providers.gradleProperty("lanternSigningProperties").orNull
@@ -24,6 +24,26 @@ val releaseKeystoreFile = File(configuredKeystorePath).let { configured ->
     if (configured.isAbsolute) configured else File(signingPropertiesFile.absoluteFile.parentFile, configured.path)
 }
 
+// Debug builds are a separate installable app (Lantern Dev). CI supplies a
+// persistent keystore through LANTERN_DEV_SIGNING_PROPERTIES. Local developer
+// builds may use Gradle's normal local debug keystore when it is not configured.
+val devSigningPropertiesPath =
+    providers.gradleProperty("lanternDevSigningProperties").orNull
+        ?: System.getenv("LANTERN_DEV_SIGNING_PROPERTIES")
+val devSigningPropertiesFile = devSigningPropertiesPath
+    ?.takeIf { it.isNotBlank() }
+    ?.let { rootProject.file(it) }
+    ?: rootProject.file("lantern-dev-signing.properties")
+val devSigningProperties = Properties().apply {
+    if (devSigningPropertiesFile.isFile) {
+        devSigningPropertiesFile.inputStream().use { load(it) }
+    }
+}
+val configuredDevKeystorePath = devSigningProperties.getProperty("storeFile", "lantern-dev-signing.keystore")
+val devKeystoreFile = File(configuredDevKeystorePath).let { configured ->
+    if (configured.isAbsolute) configured else File(devSigningPropertiesFile.absoluteFile.parentFile, configured.path)
+}
+
 android {
  namespace="com.localchat.app"; compileSdk=36
  defaultConfig {
@@ -33,7 +53,7 @@ android {
   versionCode = 6
   versionName = "1.4.0"
   testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-}
+ }
  signingConfigs {
   create("release") {
    storeFile = releaseKeystoreFile
@@ -41,13 +61,34 @@ android {
    keyAlias = signingProperties.getProperty("keyAlias", "localchatrelease")
    keyPassword = signingProperties.getProperty("keyPassword")
   }
+  create("lanternDev") {
+   storeFile = devKeystoreFile
+   storePassword = devSigningProperties.getProperty("storePassword", "")
+   keyAlias = devSigningProperties.getProperty("keyAlias", "lantern-dev")
+   keyPassword = devSigningProperties.getProperty("keyPassword", "")
+  }
  }
- buildTypes { getByName("release") { isMinifyEnabled = true; isShrinkResources = true; signingConfig = signingConfigs.getByName("release"); proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") } }
+ buildTypes {
+  getByName("debug") {
+   applicationIdSuffix = ".dev"
+   versionNameSuffix = "-dev"
+   if (devSigningPropertiesFile.isFile) {
+    signingConfig = signingConfigs.getByName("lanternDev")
+   }
+  }
+  getByName("release") {
+   isMinifyEnabled = true
+   isShrinkResources = true
+   signingConfig = signingConfigs.getByName("release")
+   proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+  }
+ }
  buildFeatures { compose=true; buildConfig=true }
  compileOptions { sourceCompatibility=JavaVersion.VERSION_17; targetCompatibility=JavaVersion.VERSION_17 }
  kotlinOptions { jvmTarget="17" }
  testOptions { unitTests.isIncludeAndroidResources = true }
 }
+
 tasks.register("verifyReleaseSigningMaterial") {
  doLast {
   check(signingPropertiesFile.isFile) {
@@ -62,6 +103,23 @@ tasks.register("verifyReleaseSigningMaterial") {
    "Release keystore file was not found at ${releaseKeystoreFile.absolutePath}."
   }
   logger.lifecycle("Release signing properties and keystore file are present. Alias: ${signingProperties.getProperty("keyAlias")}.")
+ }
+}
+
+tasks.register("verifyDevSigningMaterial") {
+ doLast {
+  check(devSigningPropertiesFile.isFile) {
+   "Persistent Lantern Dev signing properties were not found. Run scripts/setup-lantern-dev-signing.ps1 and configure the GitHub Actions secrets."
+  }
+  val requiredKeys = listOf("storePassword", "keyAlias", "keyPassword")
+  val missingKeys = requiredKeys.filter { devSigningProperties.getProperty(it).isNullOrBlank() }
+  check(missingKeys.isEmpty()) {
+   "Lantern Dev signing properties are missing: ${missingKeys.joinToString(", ")}."
+  }
+  check(devKeystoreFile.isFile) {
+   "Lantern Dev keystore was not found at ${devKeystoreFile.absolutePath}."
+  }
+  logger.lifecycle("Persistent Lantern Dev signing material is present. Alias: ${devSigningProperties.getProperty("keyAlias")}.")
  }
 }
 

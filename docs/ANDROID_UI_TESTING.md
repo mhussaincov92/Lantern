@@ -8,18 +8,42 @@ use Jetpack Compose's instrumentation test APIs.
 
 The GitHub Actions Android workflow runs independent jobs:
 
-- `build-and-unit`: release-build/signing-fixture verification, `testDebugUnitTest`, `assembleDebug`, JVM report upload and debug APK upload.
+- `build-and-unit`: release-build/signing-fixture verification, `testDebugUnitTest`, `assembleDebug`, JVM report upload and (when the persistent signing secrets exist) Lantern Dev APK upload.
 - `compose-ui-emulator`: `connectedDebugAndroidTest` on an Android API 35 x86_64 virtual device, followed by instrumentation report upload.
 
 The test branch relies on the pull-request trigger rather than running a duplicate push-triggered workflow for every PR update.
 
-The CI virtual device currently uses the Pixel 6 hardware profile, with a
-1080 × 2400 display resolution that is closer to the Moto G55's reported
-1080 × 2400 resolution. This is a screen-resolution approximation only; it
-does not reproduce Motorola firmware, density calibration or audio hardware. It is not intended to impersonate Motorola
-firmware or audio hardware. UI components can additionally be tested at
-explicit dp widths to exercise narrow layouts independently of the emulator's
-native panel resolution.
+## Install identities
+
+The release build remains **Lantern**, with application ID `com.localchat.app`.
+The debug build is **Lantern Dev**, with application ID
+`com.localchat.app.dev`. Both can be installed side by side; installing or
+updating Lantern Dev does not replace the user's existing Lantern data.
+
+Debug builds use the persistent CI keystore when configured. GitHub-hosted
+runners otherwise generate a new default debug key for each clean runner, which
+makes later APKs fail Android's update-signature check. Therefore CI deliberately
+does not upload a debug APK until all four repository Actions secrets are
+configured:
+
+- `LANTERN_DEV_KEYSTORE_BASE64`
+- `LANTERN_DEV_STORE_PASSWORD`
+- `LANTERN_DEV_KEY_ALIAS`
+- `LANTERN_DEV_KEY_PASSWORD`
+
+Run `scripts/setup-lantern-dev-signing.ps1` once from Windows PowerShell. It
+creates the development keystore under `%USERPROFILE%\.lantern-dev-signing`
+and either sets the four secrets with an authenticated GitHub CLI installation
+or writes their values to `github-actions-secrets.txt` for manual entry at
+[Lantern repository Actions secrets](https://github.com/mhussaincov92/Lantern/settings/secrets/actions).
+Keep both local files private. Never commit the keystore or secrets file. The
+same keystore must be preserved for every future Lantern Dev update; replacing
+it would recreate the signature mismatch.
+
+The CI job verifies the generated APK's package name, app label, signing
+certificate SHA-256, and APK SHA-256 before uploading the artifact named
+`lantern-dev-debug-apk`. Forked pull requests without repository secrets can
+still run tests, but do not receive an installable APK artifact.
 
 ## Voice composer regression
 
@@ -38,10 +62,16 @@ submission remain outside the component.
 - Active voice state keeps the message field and both stop actions displayed
   at a constrained 320 dp width with three leading controls.
 - Existing dictated text remains present in the message field during active voice input.
+- Live interim transcript revisions update the message field without losing
+  the original text shared into Lantern.
 - The listening status is exposed as a polite live region.
 - Both stop actions retain click semantics and invoke their respective
   callbacks.
 - The active voice status is placed below the horizontal composer row.
+
+`LanternDevInstallIdentityTest` verifies that the emulator's debug target uses
+the separate `com.localchat.app.dev` package, announces itself to Android as
+`Lantern Dev`, and retains a launcher entry.
 
 The tests do not start a real microphone or invoke an installed speech
 recognizer. That keeps layout and semantics checks deterministic. Speech
