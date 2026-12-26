@@ -9,7 +9,6 @@ on:
       - fix/assistant-security-hardening
       - fix/voice-input-and-discovery
       - perf/android-ram-saver
-      - test/compose-ui-emulator
   pull_request:
     branches:
       - main
