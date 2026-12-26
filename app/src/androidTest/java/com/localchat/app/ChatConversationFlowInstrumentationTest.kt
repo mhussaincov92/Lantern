@@ -3,10 +3,7 @@ package com.localchat.app
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.onAllNodes
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -80,12 +77,9 @@ class ChatConversationFlowInstrumentationTest {
 
                 ActivityScenario.launch<MainActivity>(launcherIntent(context)).use {
                     composeRule.waitUntil(timeoutMillis = 30_000) {
-                        composeRule.onAllNodes(
-                            SemanticsMatcher.keyIsDefined(SemanticsProperties.ContentDescription)
-                        ).fetchSemanticsNodes().any { node ->
-                            node.config.getOrNull(SemanticsProperties.ContentDescription)
-                                ?.any { description -> description.contains("Model $modelId") } == true
-                        }
+                        composeRule.onAllNodesWithText(modelId, substring = true)
+                            .fetchSemanticsNodes()
+                            .isNotEmpty()
                     }
 
                     composeRule.onNodeWithContentDescription("Message input")
