@@ -4,9 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.fetchSemanticsNodes
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.onAllNodes
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -51,8 +49,7 @@ class ServerSetupConnectionInstrumentationTest {
             ).use { server ->
                 ActivityScenario.launch<MainActivity>(launcherIntent(context)).use {
                     waitForServerSetup()
-                    composeRule.onAllNodes(hasSetTextAction())
-                        .onFirst()
+                    composeRule.onAllNodes(hasSetTextAction())[0]
                         .performTextInput(server.baseUrl)
                     composeRule.onNodeWithContentDescription("Test connection and select model")
                         .performClick()
