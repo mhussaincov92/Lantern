@@ -64,6 +64,7 @@ class ChatConversationFlowInstrumentationTest {
 
         try {
             LoopbackChatServer().use { server ->
+                repository.setAppState("active_conversation_id", null)
                 check(
                     preferences.edit()
                         .clear()
