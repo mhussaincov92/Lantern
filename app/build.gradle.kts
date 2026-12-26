@@ -26,7 +26,14 @@ val releaseKeystoreFile = File(configuredKeystorePath).let { configured ->
 
 android {
  namespace="com.localchat.app"; compileSdk=36
- defaultConfig { applicationId="com.localchat.app"; minSdk=26; targetSdk=35; versionCode=6; versionName="1.4.0" }
+ defaultConfig {
+  applicationId = "com.localchat.app"
+  minSdk = 26
+  targetSdk = 35
+  versionCode = 6
+  versionName = "1.4.0"
+  testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+}
  signingConfigs {
   create("release") {
    storeFile = releaseKeystoreFile
@@ -72,4 +79,8 @@ dependencies {
  implementation("androidx.camera:camera-view:1.4.1")
  testImplementation("junit:junit:4.13.2")
  testImplementation("org.robolectric:robolectric:4.14.1")
+ androidTestImplementation("androidx.test.ext:junit:1.2.1")
+ androidTestImplementation("androidx.test:runner:1.6.2")
+ androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+ debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
