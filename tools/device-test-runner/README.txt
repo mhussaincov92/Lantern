@@ -105,6 +105,23 @@ It does not edit settings, send a chat message, start network discovery, install
 APK, or clear app data. It is intended as the first controlled interaction test.
 Review the scenario and ensure the phone is on Lantern's Chat screen before use.
 
+VOICE INPUT ACCESSIBILITY REGRESSION SCENARIO
+--------------------------------------------
+A focused voice-composer check is included:
+
+  .\\Lantern-Device-Test.ps1 -ScenarioPath .\\scenarios\\voice-input-controls.json -LaunchWaitSeconds 15
+
+Preconditions:
+- Lantern is on the Chat screen.
+- Microphone permission has already been granted.
+- Android has a usable speech-recognition provider selected.
+
+The scenario starts voice input, confirms that the message field and both
+voice-stop actions remain in the UI accessibility hierarchy, then stops voice
+input and confirms the start action returns. It does not submit a message or
+change settings. It does briefly activate the microphone, so run it in a quiet,
+private environment and review the result ZIP before sharing it.
+
 Gesture safety:
 - a scenario containing a swipe first reads the live UIAutomator root bounds;
 - swipe geometry uses that logical viewport, which follows the current rotation;
