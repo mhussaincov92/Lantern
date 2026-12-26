@@ -45,7 +45,7 @@ class ServerSetupConnectionInstrumentationTest {
         withIsolatedSettings { context, preferences ->
             LoopbackModelServer(
                 responseStatus = 200,
-                responseBody = """{"data":[{"id":"lantern-dev-test-model","loaded":true}]}"""
+                responseBody = """{"data":[{"id":"lantern-dev-default-model","loaded":true},{"id":"lantern-dev-selected-model","loaded":true}]}"""
             ).use { server ->
                 ActivityScenario.launch<MainActivity>(launcherIntent(context)).use {
                     waitForServerSetup()
@@ -60,7 +60,7 @@ class ServerSetupConnectionInstrumentationTest {
                             .isNotEmpty()
                     }
                     composeRule.onNodeWithContentDescription(
-                        "lantern-dev-test-model, Downloaded / Ready"
+                        "lantern-dev-selected-model, Downloaded / Ready"
                     ).assertIsDisplayed().performClick()
 
                     composeRule.waitUntil(timeoutMillis = 20_000) {
@@ -76,7 +76,7 @@ class ServerSetupConnectionInstrumentationTest {
                     )
                     assertEquals(server.baseUrl, preferences.getString("url", ""))
                     assertEquals(
-                        "lantern-dev-test-model",
+                        "lantern-dev-selected-model",
                         preferences.getString("model", "")
                     )
                     assertTrue(
