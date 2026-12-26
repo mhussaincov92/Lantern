@@ -129,7 +129,7 @@ class MainActivity:ComponentActivity(){
  val currentTtsVoiceName:String?
   get() = if(::tts.isInitialized)runCatching{tts.voice?.name}.getOrNull() else null
  var onTtsCatalogChanged:(()->Unit)?=null
- private var pendingVoice:((String)->Unit)?=null;private var pendingVoicePreview:((String)->Unit)?=null;private var voiceRecognitionActive=false;private var voiceStopRequested=false;private var voiceCuePlayed=false;private var voiceUseCustomAudio=false;private val voiceTranscript=VoiceTranscriptAccumulator();private var voicePartialText:String?=null;private var voiceManagedMicrophoneFallbackAttempted=false;private var speechRecognizer:SpeechRecognizer?=null;private var voiceAudioSource:VoiceAudioSource?=null;private var voiceAudioJob:Job?=null;private var voiceFinishJob:Job?=null;private var pendingAudioRecord=false;private var pendingCameraPrompt:String?=null;private var pendingCameraQuick=false;private var pendingCameraMaxPhotos=4;private var pendingGalleryMaxPhotos=4;private var pendingScan:(()->Unit)?=null;var voiceInputSettingsRequired=false;private set;var ttsInitializationError=false
+ private var pendingVoice:((String)->Unit)?=null;private var pendingVoicePreview:((String)->Unit)?=null;private var voiceRecognitionActive=false;private var voiceStopRequested=false;private var voiceCuePlayed=false;private var voiceUseCustomAudio=false;private val voiceTranscript=VoiceTranscriptAccumulator();private val voiceSessionGuard=VoiceRecognitionSessionGuard();private var voiceSessionId:Long?=null;private var voicePartialText:String?=null;private var voiceManagedMicrophoneFallbackAttempted=false;private var speechRecognizer:SpeechRecognizer?=null;private var voiceAudioSource:VoiceAudioSource?=null;private var voiceAudioJob:Job?=null;private var voiceFinishJob:Job?=null;private var pendingAudioRecord=false;private var pendingCameraPrompt:String?=null;private var pendingCameraQuick=false;private var pendingCameraMaxPhotos=4;private var pendingGalleryMaxPhotos=4;private var pendingScan:(()->Unit)?=null;var voiceInputSettingsRequired=false;private set;var ttsInitializationError=false
  var handsFreeJob:Job?=null
  private var voiceRestartJob:Job?=null
  private var audioRecordJob:Job?=null
@@ -275,6 +275,8 @@ class MainActivity:ComponentActivity(){
   }else{
    pendingAudioRecord=false
    pendingVoice=null
+   voiceSessionId?.let{voiceSessionGuard.release(it)}
+   voiceSessionId=null
    voiceRecognitionActive=false
    onVoiceInputState?.invoke(false)
    voiceRestartJob?.cancel()
@@ -562,6 +564,7 @@ class MainActivity:ComponentActivity(){
   voiceManagedMicrophoneFallbackAttempted=false
   voiceStopRequested=false
   voiceCuePlayed=false
+  voiceSessionId=voiceSessionGuard.begin()
   voiceUseCustomAudio=Build.VERSION.SDK_INT>=33
   pendingVoice=cb
   pendingVoicePreview=onPartial
@@ -581,7 +584,8 @@ class MainActivity:ComponentActivity(){
  }
 
  private fun launchVoice(){
-  if(pendingVoice==null||!voiceRecognitionActive)return
+  val sessionId=voiceSessionId?:return
+  if(!voiceSessionGuard.isCurrent(sessionId)||pendingVoice==null||!voiceRecognitionActive)return
   val selectedRecognitionService=android.provider.Settings.Secure.getString(
    contentResolver,
    VOICE_RECOGNITION_SERVICE_SETTING
@@ -609,7 +613,10 @@ class MainActivity:ComponentActivity(){
   try{
    speechRecognizer=SpeechRecognizer.createSpeechRecognizer(this).also{recognizer->
     recognizer.setRecognitionListener(object:RecognitionListener{
+     private fun isCurrentSession():Boolean =
+      isCurrentVoiceRecognitionSession(sessionId,recognizer)
      override fun onReadyForSpeech(params:Bundle?){
+      if(!isCurrentSession())return
       if(!voiceCuePlayed){
        voiceCuePlayed=true
        playCue("start")
@@ -621,6 +628,7 @@ class MainActivity:ComponentActivity(){
      override fun onBufferReceived(buffer:ByteArray?)=Unit
      override fun onEndOfSpeech()=Unit
      override fun onPartialResults(partialResults:Bundle?){
+      if(!isCurrentSession())return
       voicePartialText=SpeechRecognitionResult.firstUsableTranscript(
        partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
       )
@@ -628,6 +636,7 @@ class MainActivity:ComponentActivity(){
      }
      override fun onEvent(eventType:Int,params:Bundle?)=Unit
      override fun onSegmentResults(segmentResults:Bundle){
+      if(!isCurrentSession())return
       val segment=SpeechRecognitionResult.firstUsableTranscript(
        segmentResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
       )
@@ -636,9 +645,10 @@ class MainActivity:ComponentActivity(){
       publishVoicePreview()
      }
      override fun onEndOfSegmentedSession(){
-      handleVoiceRecognitionEnd()
+      if(isCurrentSession())handleVoiceRecognitionEnd()
      }
      override fun onResults(results:Bundle?){
+      if(!isCurrentSession())return
       val finalText=SpeechRecognitionResult.firstUsableTranscript(
        results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
       )
@@ -648,6 +658,7 @@ class MainActivity:ComponentActivity(){
       handleVoiceRecognitionEnd()
      }
      override fun onError(error:Int){
+      if(!isCurrentSession())return
       val errorName=SpeechRecognitionRecoveryPolicy.errorName(error)
       Log.w("LanternVoice","recognition segment ended error=$errorName($error) audioMode=${if(voiceUseCustomAudio)"custom" else "system"} fallbackAttempted=$voiceManagedMicrophoneFallbackAttempted accumulatedChars=${voiceTranscript.value.length}")
       if(SpeechRecognitionRecoveryPolicy.shouldFallbackToManagedMicrophone(
@@ -689,9 +700,14 @@ class MainActivity:ComponentActivity(){
   }
  }
 
+ private fun isCurrentVoiceRecognitionSession(sessionId:Long,recognizer:SpeechRecognizer):Boolean =
+  voiceSessionId==sessionId&&voiceSessionGuard.isCurrent(sessionId)&&
+   speechRecognizer===recognizer&&voiceRecognitionActive
+
  private fun startVoiceRecognitionSegment(){
+  val sessionId=voiceSessionId?:return
+  if(!voiceSessionGuard.isCurrent(sessionId)||!voiceRecognitionActive||voiceStopRequested||pendingVoice==null)return
   val recognizer=speechRecognizer?:return
-  if(!voiceRecognitionActive||voiceStopRequested||pendingVoice==null)return
   val intent=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
    .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true)
@@ -718,7 +734,7 @@ class MainActivity:ComponentActivity(){
      // recognizer ends or when the session is stopped.
      voiceAudioJob=source.pump(lifecycleScope){error->
       runOnUiThread{
-       if(voiceRecognitionActive&&!voiceStopRequested){
+       if(isCurrentVoiceRecognitionSession(sessionId,recognizer)&&!voiceStopRequested){
         Log.e("LanternVoice","microphone pipeline stopped: ${error.message}",error)
         finishVoiceInput("The microphone input stopped unexpectedly. Any recognised words have been kept.")
        }
@@ -752,7 +768,8 @@ class MainActivity:ComponentActivity(){
  }
 
  private fun restartVoiceRecognitionSegment(){
-  if(!voiceRecognitionActive||voiceStopRequested||pendingVoice==null)return
+  val sessionId=voiceSessionId?:return
+  if(!voiceSessionGuard.isCurrent(sessionId)||!voiceRecognitionActive||voiceStopRequested||pendingVoice==null)return
   voiceAudioSource?.stopCapture()
   voiceAudioSource?.closeRecognitionDescriptor()
   voiceAudioSource=null
@@ -761,7 +778,7 @@ class MainActivity:ComponentActivity(){
   voiceRestartJob?.cancel()
   voiceRestartJob=lifecycleScope.launch{
    delay(200)
-   if(voiceRecognitionActive&&!voiceStopRequested){
+   if(voiceSessionId==sessionId&&voiceSessionGuard.isCurrent(sessionId)&&voiceRecognitionActive&&!voiceStopRequested){
     runCatching{startVoiceRecognitionSegment()}.onFailure{
      finishVoiceInput("Voice recognition could not continue: ${it.message?:it.javaClass.simpleName}")
     }
@@ -789,6 +806,8 @@ class MainActivity:ComponentActivity(){
  private fun finishVoiceInput(message:String?=null){
   if(!voiceRecognitionActive&&pendingVoice==null)return
   voiceStopRequested=true
+  voiceSessionId?.let{voiceSessionGuard.release(it)}
+  voiceSessionId=null
   voiceFinishJob?.cancel()
   voiceFinishJob=null
   voiceRestartJob?.cancel()
@@ -1150,6 +1169,9 @@ class MainActivity:ComponentActivity(){
  fun openAppSettings(){startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName")))}
   override fun onDestroy(){
    handsFreeJob?.cancel()
+   voiceSessionId?.let{voiceSessionGuard.release(it)}
+   voiceSessionId=null
+   voiceSessionGuard.invalidate()
    voiceRestartJob?.cancel()
    voiceFinishJob?.cancel()
    voiceAudioJob?.cancel()

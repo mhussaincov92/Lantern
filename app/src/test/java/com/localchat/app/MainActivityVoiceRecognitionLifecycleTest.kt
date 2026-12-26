@@ -130,4 +130,49 @@ class MainActivityVoiceRecognitionLifecycleTest {
             VoiceTranscriptDraft.append("Text shared from Google Keep", "  ")
         )
     }
+
+    @Test
+    fun callbacksFromAnEarlierRequestAreRejectedAfterANewRequestStarts() {
+        val sessions = VoiceRecognitionSessionGuard()
+        val first = sessions.begin()
+        assertEquals(true, sessions.isCurrent(first))
+
+        val second = sessions.begin()
+
+        assertEquals(false, sessions.isCurrent(first))
+        assertEquals(true, sessions.isCurrent(second))
+    }
+
+    @Test
+    fun releasingAnOldRequestCannotInvalidateTheCurrentRequest() {
+        val sessions = VoiceRecognitionSessionGuard()
+        val first = sessions.begin()
+        val second = sessions.begin()
+
+        assertEquals(false, sessions.release(first))
+        assertEquals(true, sessions.isCurrent(second))
+        assertEquals(true, sessions.release(second))
+        assertEquals(false, sessions.isCurrent(second))
+    }
+
+    @Test
+    fun callbacksAfterStopOrFinishAreRejectedEvenBeforeAnotherRequestStarts() {
+        val sessions = VoiceRecognitionSessionGuard()
+        val request = sessions.begin()
+
+        assertEquals(true, sessions.release(request))
+        assertEquals(false, sessions.isCurrent(request))
+        assertEquals(false, sessions.release(request))
+    }
+
+    @Test
+    fun destroyingTheActivityInvalidatesAnyQueuedRecognitionCallback() {
+        val sessions = VoiceRecognitionSessionGuard()
+        val request = sessions.begin()
+
+        sessions.invalidate()
+
+        assertEquals(false, sessions.isCurrent(request))
+    }
+
 }
