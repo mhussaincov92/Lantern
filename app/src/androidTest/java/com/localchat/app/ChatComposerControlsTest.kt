@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assert
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -91,6 +93,85 @@ class ChatComposerControlsTest {
             changedValues.lastOrNull() == "typed message"
         )
     }
+    @Test
+    fun messageFieldSendImeActionSubmitsThroughTheOwningScreenCallback() {
+        var submitCalls = 0
+
+        composeRule.setContent {
+            MaterialTheme {
+                Box(Modifier.width(320.dp)) {
+                    ChatComposerControls(
+                        input = "send this with the keyboard",
+                        onInputChange = {},
+                        voiceInputActive = false,
+                        onVoiceButtonClick = {},
+                        onSubmitClick = { submitCalls++ },
+                        busy = false,
+                        recordingAudio = false,
+                        imageBatchCount = 0
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Message input")
+            .performImeAction()
+
+        assertTrue(
+            "The Send IME action must call the owning screen submit callback.",
+            submitCalls == 1
+        )
+    }
+
+    @Test
+    fun submitActionDescriptionReflectsBusyRecordingAndPhotoPreparationState() {
+        val busy = mutableStateOf(false)
+        val recordingAudio = mutableStateOf(false)
+        val imageBatchCount = mutableStateOf(0)
+
+        composeRule.setContent {
+            MaterialTheme {
+                Box(Modifier.width(320.dp)) {
+                    ChatComposerControls(
+                        input = "",
+                        onInputChange = {},
+                        voiceInputActive = false,
+                        onVoiceButtonClick = {},
+                        onSubmitClick = {},
+                        busy = busy.value,
+                        recordingAudio = recordingAudio.value,
+                        imageBatchCount = imageBatchCount.value
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Send message")
+            .assertIsDisplayed()
+            .assertHasClickAction()
+
+        composeRule.runOnIdle { busy.value = true }
+        composeRule.onNodeWithContentDescription("Stop generation")
+            .assertIsDisplayed()
+            .assertHasClickAction()
+
+        composeRule.runOnIdle {
+            busy.value = false
+            recordingAudio.value = true
+        }
+        composeRule.onNodeWithContentDescription("Stop recording")
+            .assertIsDisplayed()
+            .assertHasClickAction()
+
+        composeRule.runOnIdle {
+            recordingAudio.value = false
+            imageBatchCount.value = 2
+        }
+        composeRule.onNodeWithContentDescription("Preparing photos")
+            .assertIsDisplayed()
+            .assertHasClickAction()
+    }
+
     @Test
     fun activeVoiceInputKeepsComposerAndBothStopActionsVisibleOnNarrowWidth() {
         var stopVoiceCalls = 0
