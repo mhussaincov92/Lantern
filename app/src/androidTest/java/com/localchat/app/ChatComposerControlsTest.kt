@@ -240,6 +240,50 @@ class ChatComposerControlsTest {
         assertTrue("Stop and send callback should be invoked.", stopAndSendCalls == 1)
     }
 
+
+    @Test
+    fun livePartialTranscriptUpdatesMessageFieldAndPreservesSharedDraft() {
+        val originalDraft = "Text shared from Google Keep"
+        val input = mutableStateOf(originalDraft)
+
+        composeRule.setContent {
+            MaterialTheme {
+                ChatComposerControls(
+                    input = input.value,
+                    onInputChange = { input.value = it },
+                    voiceInputActive = true,
+                    onVoiceButtonClick = {},
+                    onSubmitClick = {},
+                    busy = false,
+                    recordingAudio = false,
+                    imageBatchCount = 0
+                )
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Message input")
+            .assertIsDisplayed()
+            .assertTextEquals(originalDraft)
+
+        composeRule.runOnIdle {
+            input.value = VoiceTranscriptDraft.append(
+                originalDraft,
+                "the first recognised words"
+            )
+        }
+        composeRule.onNodeWithContentDescription("Message input")
+            .assertTextEquals("$originalDraft the first recognised words")
+
+        composeRule.runOnIdle {
+            input.value = VoiceTranscriptDraft.append(
+                originalDraft,
+                "the corrected interim words"
+            )
+        }
+        composeRule.onNodeWithContentDescription("Message input")
+            .assertTextEquals("$originalDraft the corrected interim words")
+    }
+
     @Composable
     private fun androidx.compose.foundation.layout.RowScope.crowdedLeadingActions() {
         repeat(3) {
