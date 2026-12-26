@@ -76,4 +76,58 @@ class MainActivityVoiceRecognitionLifecycleTest {
 
         assertEquals("Second request", transcript.value)
     }
+
+    @Test
+    fun partialPreviewIncludesCommittedSegmentsAndCanBeRevisedWithoutCommitting() {
+        val transcript = VoiceTranscriptAccumulator()
+        transcript.appendSegment("I checked the settings")
+
+        assertEquals(
+            "I checked the settings and the microphone is ready",
+            transcript.preview("and the microphone is ready")
+        )
+        assertEquals(
+            "I checked the settings and the microphone is working",
+            transcript.preview("and the microphone is working")
+        )
+        assertEquals(
+            "I checked the settings",
+            transcript.value
+        )
+    }
+
+    @Test
+    fun finalResultReplacesTheVisiblePartialHypothesisWithoutDuplicatingIt() {
+        val transcript = VoiceTranscriptAccumulator()
+        transcript.appendSegment("The first part")
+        assertEquals(
+            "The first part was nearly correct",
+            transcript.preview("was nearly correct")
+        )
+
+        transcript.appendFinal("The first part was corrected")
+        assertEquals("The first part was corrected", transcript.value)
+    }
+
+    @Test
+    fun liveTranscriptPreviewPreservesOriginalSharedDraftAndReplacesEarlierPreview() {
+        val originalDraft = "Text shared from Google Keep"
+
+        assertEquals(
+            "Text shared from Google Keep I am speaking now",
+            VoiceTranscriptDraft.append(originalDraft, "I am speaking now")
+        )
+        assertEquals(
+            "Text shared from Google Keep I am speaking clearly now",
+            VoiceTranscriptDraft.append(originalDraft, "I am speaking clearly now")
+        )
+    }
+
+    @Test
+    fun emptyLiveTranscriptLeavesOriginalDraftUntouched() {
+        assertEquals(
+            "Text shared from Google Keep",
+            VoiceTranscriptDraft.append("Text shared from Google Keep", "  ")
+        )
+    }
 }
