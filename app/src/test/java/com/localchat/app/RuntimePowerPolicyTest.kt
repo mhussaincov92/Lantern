@@ -65,5 +65,19 @@ class RuntimePowerPolicyTest {
         assertFalse(RuntimePowerPolicy.shouldAttemptAutomaticReconnect(
             true, false, false, false, false, false, true, ""
         ))
+        assertFalse(
+            "Automatic reconnect must pause while Low Power Standby restricts the app.",
+            RuntimePowerPolicy.shouldAttemptAutomaticReconnect(
+                disconnected = true,
+                busy = false,
+                finalizingTurn = false,
+                testing = false,
+                requiresUserAction = false,
+                deviceIdle = false,
+                networkAvailable = true,
+                serverUrl = "http://192.168.1.20:11434",
+                lowPowerStandbyRestricted = true
+            )
+        )
     }
 }
