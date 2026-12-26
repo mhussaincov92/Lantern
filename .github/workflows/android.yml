@@ -8,12 +8,14 @@ on:
       - work/android-backend-interop
       - fix/assistant-security-hardening
       - fix/voice-input-and-discovery
+      - perf/android-ram-saver
       - test/compose-ui-emulator
   pull_request:
     branches:
       - main
       - fix/assistant-security-hardening
       - fix/voice-input-and-discovery
+      - perf/android-ram-saver
   workflow_dispatch:
 
 permissions:
@@ -24,8 +26,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test-and-build:
-    name: Unit tests and debug APK
+  build-and-unit:
+    name: JVM tests and debug APK
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
@@ -51,7 +53,7 @@ jobs:
             -alias "lantern-ci-fixture" \
             -keyalg RSA -keysize 2048 -validity 1 \
             -dname "CN=Lantern CI Fixture"
-          printf '%s\n' \
+          printf '%s\\n' \
             'storeFile=release.keystore' \
             'storePassword=ci-fixture-password' \
             'keyAlias=lantern-ci-fixture' \
@@ -63,6 +65,39 @@ jobs:
 
       - name: Run JVM tests and assemble debug APK
         run: bash ./gradlew --no-daemon testDebugUnitTest assembleDebug
+
+      - name: Upload JVM test reports
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: lantern-jvm-test-reports
+          path: app/build/test-results/testDebugUnitTest/*.xml
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload debug APK
+        if: success()
+        uses: actions/upload-artifact@v5
+        with:
+          name: lantern-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  compose-ui-emulator:
+    name: Compose UI tests on Android emulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
 
       - name: Enable KVM for Android Emulator
         run: |
@@ -92,20 +127,3 @@ jobs:
             app/build/outputs/androidTest-results/connected/**
           if-no-files-found: warn
           retention-days: 7
-
-      - name: Upload JVM test reports
-        if: always()
-        uses: actions/upload-artifact@v5
-        with:
-          name: lantern-jvm-test-reports
-          path: app/build/test-results/testDebugUnitTest/*.xml
-          if-no-files-found: warn
-          retention-days: 7
-
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v5
-        with:
-          name: lantern-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14
