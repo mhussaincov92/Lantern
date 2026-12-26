@@ -6,11 +6,12 @@ Lantern keeps its application logic tests in Kotlin/JUnit under `app/src/test`.
 Android UI and accessibility semantics tests live in `app/src/androidTest` and
 use Jetpack Compose's instrumentation test APIs.
 
-The GitHub Actions Android workflow runs:
+The GitHub Actions Android workflow runs independent jobs:
 
-- `testDebugUnitTest` for JVM unit tests.
-- `assembleDebug` for the debug APK.
-- `connectedDebugAndroidTest` on an Android API 35 x86_64 virtual device.
+- `build-and-unit`: release-build/signing-fixture verification, `testDebugUnitTest`, `assembleDebug`, JVM report upload and debug APK upload.
+- `compose-ui-emulator`: `connectedDebugAndroidTest` on an Android API 35 x86_64 virtual device, followed by instrumentation report upload.
+
+The test branch relies on the pull-request trigger rather than running a duplicate push-triggered workflow for every PR update.
 
 The CI virtual device currently uses the Pixel 6 hardware profile, with a
 1080 × 2400 display resolution that is closer to the Moto G55's reported
@@ -32,6 +33,8 @@ submission remain outside the component.
 
 - Idle state exposes the message field, Start voice input and Send message.
 - Idle-state text entry is forwarded through the production component's input callback.
+- The message field's Send IME action invokes the owning screen's submit callback.
+- The submit action's accessible description reflects generation stop, audio-recording stop and photo-preparation states.
 - Active voice state keeps the message field and both stop actions displayed
   at a constrained 320 dp width with three leading controls.
 - Existing dictated text remains present in the message field during active voice input.
