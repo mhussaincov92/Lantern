@@ -9,11 +9,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -55,6 +60,37 @@ class ChatComposerControlsTest {
     }
 
     @Test
+    fun idleComposerForwardsTypedTextChanges() {
+        val changedValues = mutableListOf<String>()
+
+        composeRule.setContent {
+            MaterialTheme {
+                Box(Modifier.width(320.dp)) {
+                    ChatComposerControls(
+                        input = "",
+                        onInputChange = { changedValues += it },
+                        voiceInputActive = false,
+                        onVoiceButtonClick = {},
+                        onSubmitClick = {},
+                        busy = false,
+                        recordingAudio = false,
+                        imageBatchCount = 0,
+                        leadingActions = { crowdedLeadingActions() }
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Message input")
+            .assertIsDisplayed()
+            .performTextInput("typed message")
+
+        assertTrue(
+            "Typed text must reach the owning screen callback.",
+            changedValues.lastOrNull() == "typed message"
+        )
+    }
+    @Test
     fun activeVoiceInputKeepsComposerAndBothStopActionsVisibleOnNarrowWidth() {
         var stopVoiceCalls = 0
         var stopAndSendCalls = 0
@@ -63,7 +99,7 @@ class ChatComposerControlsTest {
             MaterialTheme {
                 Box(Modifier.width(320.dp)) {
                     ChatComposerControls(
-                        input = "",
+                        input = "The dictated words are still here",
                         onInputChange = {},
                         voiceInputActive = true,
                         onVoiceButtonClick = { stopVoiceCalls++ },
@@ -77,14 +113,23 @@ class ChatComposerControlsTest {
             }
         }
 
-        composeRule.onNodeWithContentDescription("Message input").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Message input")
+            .assertIsDisplayed()
+            .assertTextEquals("The dictated words are still here")
         composeRule.onNodeWithContentDescription("Stop voice input and keep captured speech")
             .assertIsDisplayed()
             .assertHasClickAction()
         composeRule.onNodeWithContentDescription("Stop voice input and send captured speech")
             .assertIsDisplayed()
             .assertHasClickAction()
-        composeRule.onNodeWithTag(VOICE_INPUT_STATUS_TEST_TAG).assertIsDisplayed()
+        composeRule.onNodeWithTag(VOICE_INPUT_STATUS_TEST_TAG)
+            .assertIsDisplayed()
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.LiveRegion,
+                    LiveRegionMode.Polite
+                )
+            )
 
         val composerBounds = composeRule
             .onNodeWithTag(CHAT_COMPOSER_ROW_TEST_TAG)
