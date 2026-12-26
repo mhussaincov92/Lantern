@@ -12,8 +12,10 @@ The GitHub Actions Android workflow runs:
 - `assembleDebug` for the debug APK.
 - `connectedDebugAndroidTest` on an Android API 35 x86_64 virtual device.
 
-The CI virtual device currently uses the Pixel 7 Pro hardware profile as a
-repeatable phone-sized emulator. It is not intended to impersonate Motorola
+The CI virtual device currently uses the Pixel 6 hardware profile, with a
+1080 × 2400 display resolution that is closer to the Moto G55's reported
+1080 × 2400 resolution. This is a screen-resolution approximation only; it
+does not reproduce Motorola firmware, density calibration or audio hardware. It is not intended to impersonate Motorola
 firmware or audio hardware. UI components can additionally be tested at
 explicit dp widths to exercise narrow layouts independently of the emulator's
 native panel resolution.
@@ -29,8 +31,11 @@ submission remain outside the component.
 `ChatComposerControlsTest` verifies:
 
 - Idle state exposes the message field, Start voice input and Send message.
+- Idle-state text entry is forwarded through the production component's input callback.
 - Active voice state keeps the message field and both stop actions displayed
   at a constrained 320 dp width with three leading controls.
+- Existing dictated text remains present in the message field during active voice input.
+- The listening status is exposed as a polite live region.
 - Both stop actions retain click semantics and invoke their respective
   callbacks.
 - The active voice status is placed below the horizontal composer row.
