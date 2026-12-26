@@ -2,7 +2,6 @@ package com.localchat.app
 
 import android.content.Context
 import android.content.Intent
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -13,6 +12,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,8 +47,12 @@ class MainActivityStartupNavigationTest {
                 composeRule.onNodeWithText("Server Setup").assertIsDisplayed()
                 composeRule.onNodeWithContentDescription("Scan local Wi-Fi network")
                     .assertIsDisplayed()
-                composeRule.onNodeWithContentDescription("Message input")
-                    .assertDoesNotExist()
+                assertTrue(
+                    "Chat composer should not be present on the Server Setup screen.",
+                    composeRule.onAllNodesWithContentDescription("Message input")
+                        .fetchSemanticsNodes()
+                        .isEmpty()
+                )
             }
         }
     }
