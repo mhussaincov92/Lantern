@@ -13,7 +13,6 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
@@ -98,17 +97,22 @@ class ChatConversationFlowInstrumentationTest {
                     messageInput.assertIsDisplayed()
                     messageInput.performTextInput(userPrompt)
                     messageInput.assertTextEquals(userPrompt)
-                    messageInput.performImeAction()
+                    // The isolated composer test covers the keyboard Send action. For this
+                    // full-Activity journey, use the actual accessible send control so the
+                    // test exercises the screen's normal user-facing submission path.
+                    composeRule.onNodeWithContentDescription("Send message")
+                        .assertIsDisplayed()
+                        .performClick()
 
+                    assertTrue(
+                        "The Activity did not submit to the fake model server. " +
+                            "Received HTTP paths: ${server.requestPaths}",
+                        server.awaitFirstStreamEvent()
+                    )
                     composeRule.waitUntil(timeoutMillis = 10_000) {
                         composeRule.onAllNodesWithContentDescription("Stop generation")
                             .fetchSemanticsNodes().isNotEmpty()
                     }
-                    assertTrue(
-                        "The fake model server did not send the first stream event. " +
-                            "Received HTTP paths: ${server.requestPaths}",
-                        server.awaitFirstStreamEvent()
-                    )
                     composeRule.waitUntil(timeoutMillis = 20_000) {
                         composeRule.onAllNodesWithText("Hello", substring = true)
                             .fetchSemanticsNodes().isNotEmpty()
