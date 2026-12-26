@@ -6,7 +6,6 @@ import android.content.pm.PackageManager
 import android.content.Intent
 import android.content.SharedPreferences
 import android.os.Build
-import android.os.ParcelFileDescriptor
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -195,11 +194,18 @@ class ChatConversationFlowInstrumentationTest {
 
     private fun setNotificationPermission(context: Context, granted: Boolean) {
         if (Build.VERSION.SDK_INT < 33) return
-        val action = if (granted) "grant" else "revoke"
-        val command = "pm $action ${context.packageName} ${Manifest.permission.POST_NOTIFICATIONS}"
-        val descriptor = InstrumentationRegistry.getInstrumentation()
-            .uiAutomation.executeShellCommand(command)
-        ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { it.readBytes() }
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        if (granted) {
+            automation.grantRuntimePermission(
+                context.packageName,
+                Manifest.permission.POST_NOTIFICATIONS
+            )
+        } else {
+            automation.revokeRuntimePermission(
+                context.packageName,
+                Manifest.permission.POST_NOTIFICATIONS
+            )
+        }
         val expected = if (granted) PackageManager.PERMISSION_GRANTED
             else PackageManager.PERMISSION_DENIED
         check(context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == expected) {
