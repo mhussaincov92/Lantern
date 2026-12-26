@@ -531,7 +531,15 @@ class MainActivity:ComponentActivity(){
   else{announce("Lantern needs camera permission to take a photo.");cameraPermission.launch(Manifest.permission.CAMERA)}
  }
  private fun launchCamera(){quickPrompt=pendingCameraPrompt;pendingCameraPrompt=null;cameraScreen.launch(Intent(this,CameraActivity::class.java).putExtra("max_photos",if(pendingCameraQuick)1 else pendingCameraMaxPhotos))}
- fun requestVoice(onPartial:((String)->Unit)?=null,cb:(String)->Unit){
+ fun requestVoice(cb:(String)->Unit){
+  requestVoiceInternal(onPartial=null,cb=cb)
+ }
+
+ fun requestVoice(onPartial:(String)->Unit,cb:(String)->Unit){
+  requestVoiceInternal(onPartial=onPartial,cb=cb)
+ }
+
+ private fun requestVoiceInternal(onPartial:((String)->Unit)?,cb:(String)->Unit){
   if(isRecordingAudioFlag){
    announce("Stop the current audio recording before starting voice input.")
    return
