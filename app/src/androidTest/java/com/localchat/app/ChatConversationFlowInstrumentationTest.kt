@@ -171,18 +171,24 @@ class ChatConversationFlowInstrumentationTest {
                 }
             }
         } finally {
-            val candidateId = createdConversationId
-                ?: repository.getAppState("active_conversation_id")
-            if (!candidateId.isNullOrBlank() && candidateId != originalActiveConversationId) {
-                val candidate = runCatching { repository.loadConversation(candidateId) }.getOrNull()
-                if (candidate?.turns?.any { it.user == userPrompt } == true) {
-                    repository.deleteConversation(candidateId)
+            try {
+                val candidateId = createdConversationId
+                    ?: repository.getAppState("active_conversation_id")
+                if (!candidateId.isNullOrBlank() && candidateId != originalActiveConversationId) {
+                    val candidate = runCatching { repository.loadConversation(candidateId) }.getOrNull()
+                    if (candidate?.turns?.any { it.user == userPrompt } == true) {
+                        repository.deleteConversation(candidateId)
+                    }
                 }
-            }
-            repository.setAppState("active_conversation_id", originalActiveConversationId)
-            restorePreferences(preferences, originalPreferences)
-            if (grantedNotificationPermissionForTest) {
-                setNotificationPermission(context, granted = false)
+            } finally {
+                try {
+                    repository.setAppState("active_conversation_id", originalActiveConversationId)
+                    restorePreferences(preferences, originalPreferences)
+                } finally {
+                    if (grantedNotificationPermissionForTest) {
+                        setNotificationPermission(context, granted = false)
+                    }
+                }
             }
         }
     }
