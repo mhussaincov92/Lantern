@@ -84,11 +84,11 @@ class ChatConversationFlowInstrumentationTest {
                             .isNotEmpty()
                     }
 
-                    composeRule.onNodeWithContentDescription("Message input")
-                        .assertIsDisplayed()
-                        .performTextInput(userPrompt)
-                        .assertTextEquals(userPrompt)
-                        .performImeAction()
+                    val messageInput = composeRule.onNodeWithContentDescription("Message input")
+                    messageInput.assertIsDisplayed()
+                    messageInput.performTextInput(userPrompt)
+                    messageInput.assertTextEquals(userPrompt)
+                    messageInput.performImeAction()
 
                     composeRule.waitUntil(timeoutMillis = 10_000) {
                         composeRule.onAllNodesWithContentDescription("Stop generation")
