@@ -109,7 +109,7 @@ VOICE INPUT ACCESSIBILITY REGRESSION SCENARIO
 --------------------------------------------
 A focused voice-composer check is included:
 
-  .\\Lantern-Device-Test.ps1 -ScenarioPath .\\scenarios\\voice-input-controls.json -LaunchWaitSeconds 15
+  .\Lantern-Device-Test.ps1 -ScenarioPath .\scenarios\voice-input-controls.json -LaunchWaitSeconds 15
 
 Preconditions:
 - Lantern is on the Chat screen.
