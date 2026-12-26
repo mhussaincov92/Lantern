@@ -4,10 +4,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
@@ -85,12 +87,16 @@ class ChatConversationFlowInstrumentationTest {
                     composeRule.onNodeWithContentDescription("Message input")
                         .assertIsDisplayed()
                         .performTextInput(userPrompt)
-                    composeRule.onNodeWithContentDescription("Send message")
-                        .assertIsDisplayed()
-                        .performClick()
+                        .assertTextEquals(userPrompt)
+                        .performImeAction()
 
+                    composeRule.waitUntil(timeoutMillis = 10_000) {
+                        composeRule.onAllNodesWithContentDescription("Stop generation")
+                            .fetchSemanticsNodes().isNotEmpty()
+                    }
                     assertTrue(
-                        "The fake model server did not send the first stream event.",
+                        "The fake model server did not send the first stream event. " +
+                            "Received HTTP paths: ${server.requestPaths}",
                         server.awaitFirstStreamEvent()
                     )
                     composeRule.waitUntil(timeoutMillis = 20_000) {
