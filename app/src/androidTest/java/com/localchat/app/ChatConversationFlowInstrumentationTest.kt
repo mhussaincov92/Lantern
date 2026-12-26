@@ -189,6 +189,124 @@ class ChatConversationFlowInstrumentationTest {
         }
     }
 
+    @Test
+    fun stoppingGenerationSavesAndRestoresThePartialAssistantReply() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        val application = context.applicationContext as LanternApplication
+        val repository = application.conversationRepository
+        val originalPreferences = preferences.all.toMap()
+        val originalActiveConversationId = repository.getAppState("active_conversation_id")
+        val userPrompt = "Lantern stopped stream " + UUID.randomUUID()
+        val modelId = "lantern-chat-flow-model"
+        var createdConversationId: String? = null
+
+        try {
+            if (Build.VERSION.SDK_INT >= 33 &&
+                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                    PackageManager.PERMISSION_GRANTED
+            ) {
+                grantNotificationPermissionForTest(context)
+            }
+            LoopbackChatServer().use { server ->
+                repository.setAppState("active_conversation_id", null)
+                check(
+                    preferences.edit()
+                        .clear()
+                        .putString("url", server.baseUrl)
+                        .putBoolean("server_url_explicitly_configured", true)
+                        .putString("model", modelId)
+                        .putString("key", "")
+                        .putString("saved_servers", "[]")
+                        .commit()
+                ) {
+                    "Could not isolate Lantern settings for the stopped-stream test."
+                }
+
+                ActivityScenario.launch<MainActivity>(launcherIntent(context)).use {
+                    composeRule.waitUntil(timeoutMillis = 30_000) {
+                        composeRule.onAllNodesWithText(modelId, substring = true)
+                            .fetchSemanticsNodes().isNotEmpty()
+                    }
+
+                    val messageInput = composeRule.onNodeWithContentDescription("Message input")
+                    messageInput.assertIsDisplayed()
+                    messageInput.performTextInput(userPrompt)
+                    messageInput.assertTextEquals(userPrompt)
+                    composeRule.onNodeWithContentDescription("Send message")
+                        .assertIsDisplayed()
+                        .performClick()
+
+                    assertTrue(
+                        "The Activity did not begin the fake streaming response. " +
+                            "Received HTTP paths: " + server.requestPaths,
+                        server.awaitFirstStreamEvent()
+                    )
+                    composeRule.waitUntil(timeoutMillis = 20_000) {
+                        composeRule.onAllNodesWithText("Hello", substring = true)
+                            .fetchSemanticsNodes().isNotEmpty() &&
+                            composeRule.onAllNodesWithContentDescription("Stop generation")
+                                .fetchSemanticsNodes().isNotEmpty()
+                    }
+
+                    // Stop while the fake server is deliberately holding back the
+                    // rest of the response. Only the already-rendered token is valid.
+                    composeRule.onNodeWithContentDescription("Stop generation")
+                        .assertIsDisplayed()
+                        .performClick()
+                    server.releaseRemainingStream()
+
+                    composeRule.waitUntil(timeoutMillis = 20_000) {
+                        composeRule.onAllNodesWithContentDescription("Send message")
+                            .fetchSemanticsNodes().isNotEmpty()
+                    }
+                }
+
+                createdConversationId = repository.getAppState("active_conversation_id")
+                assertNotNull(
+                    "The stopped turn must retain its SQLite conversation.",
+                    createdConversationId
+                )
+                val saved = repository.loadConversation(createdConversationId!!)
+                assertNotNull("The stopped conversation must remain in SQLite.", saved)
+                assertEquals(userPrompt, saved!!.turns.single().user)
+                assertEquals(
+                    "Hello",
+                    saved.turns.single().answer
+                )
+
+                // Reopening must recover the partial answer from SQLite, not rely
+                // on an in-memory stream or the legacy SharedPreferences transcript.
+                check(preferences.edit().remove("current_chat").commit()) {
+                    "Could not isolate the SQLite-only partial-reply restore assertion."
+                }
+                ActivityScenario.launch<MainActivity>(launcherIntent(context)).use {
+                    composeRule.waitUntil(timeoutMillis = 30_000) {
+                        composeRule.onAllNodesWithText(userPrompt)
+                            .fetchSemanticsNodes().isNotEmpty() &&
+                            composeRule.onAllNodesWithText("Hello", substring = true)
+                                .fetchSemanticsNodes().isNotEmpty()
+                    }
+                    composeRule.onNodeWithContentDescription("Message input").assertIsDisplayed()
+                }
+            }
+        } finally {
+            try {
+                val candidateId = createdConversationId
+                    ?: repository.getAppState("active_conversation_id")
+                if (!candidateId.isNullOrBlank() && candidateId != originalActiveConversationId) {
+                    val candidate = runCatching { repository.loadConversation(candidateId) }.getOrNull()
+                    if (candidate?.turns?.any { it.user == userPrompt } == true) {
+                        repository.deleteConversation(candidateId)
+                    }
+                }
+            } finally {
+                repository.setAppState("active_conversation_id", originalActiveConversationId)
+                restorePreferences(preferences, originalPreferences)
+            }
+        }
+    }
+
     private fun grantNotificationPermissionForTest(context: Context) {
         // The emulator runner installs this dedicated Lantern Dev package only
         // for the instrumentation job and uninstalls it after the suite. Grant
