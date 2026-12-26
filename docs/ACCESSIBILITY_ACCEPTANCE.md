@@ -56,7 +56,7 @@ Do not require Shizuku, root, an accessibility-service permission or a privilege
 
 ### 4. Voice input, recording and Assistant entry surface
 
-1. Start voice input, then cancel the system recognizer. Confirm Lantern says that voice input was cancelled and offers the typed composer as the alternative.
+1. Start voice input. Confirm the message field, Stop voice input action, and Stop/Send action remain separately reachable in TalkBack and SandFly while listening; the live status announcement must not displace or hide these controls. Then cancel the system recognizer and confirm Lantern says voice input was cancelled and offers the typed composer as the alternative.
 2. Return an empty/no-match recognition result. Confirm it is not treated as a successful blank message.
 3. Deny microphone permission. Confirm the pending callback is cleared and the user receives a route to app settings.
 4. Try starting an audio recording while the recognizer is open, and vice versa. The second operation must be refused with a clear explanation.

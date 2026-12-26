@@ -106,7 +106,7 @@ data class TtsVoiceOption(
 )
 private const val MAX_PROMPT_IMPORT_BYTES = 1L * 1024L * 1024L
 private const val MAX_SETTINGS_IMPORT_BYTES = 10L * 1024L * 1024L
-private val settingsBackupKeys=setOf("url","model","key","saved_servers","server_url_explicitly_configured","auto_start","auto_read","speech_rate","system_prompt","trim_context","omit_images","ultra_low_ram","show_speed","speak_speed","show_ocr","keep_awake","audio_cues","camera_countdown","camera_haptics","volume_shutter","single_image_openai","selected_prompt","system_prompts","tts_engine","tts_voice","guided_focus_cues","focus_lock_haptic","focus_lock_speech","auto_torch_low_light","handsfree_loop","quick_chat","volume_down_voice","ollama_num_ctx","ollama_keep_alive","strip_think_tts","no_think_mode","stream_tts")
+private val settingsBackupKeys=setOf("url","model","key","saved_servers","server_url_explicitly_configured","auto_start","auto_read","speech_rate","system_prompt","trim_context","context_turn_limit","omit_images","ultra_low_ram","image_max_dimension","image_jpeg_quality","max_images_per_turn","show_image_previews","show_speed","speak_speed","show_ocr","keep_awake","audio_cues","camera_countdown","camera_haptics","volume_shutter","single_image_openai","selected_prompt","system_prompts","tts_engine","tts_voice","guided_focus_cues","focus_lock_haptic","focus_lock_speech","auto_torch_low_light","handsfree_loop","quick_chat","volume_down_voice","ollama_num_ctx","ollama_keep_alive","strip_think_tts","no_think_mode","stream_tts")
 
 class MainActivity:ComponentActivity(){
   var assistantLaunchVersion by mutableIntStateOf(0)
@@ -129,15 +129,15 @@ class MainActivity:ComponentActivity(){
  val currentTtsVoiceName:String?
   get() = if(::tts.isInitialized)runCatching{tts.voice?.name}.getOrNull() else null
  var onTtsCatalogChanged:(()->Unit)?=null
- private var pendingVoice:((String)->Unit)?=null;private var voiceRecognitionActive=false;private var voiceStopRequested=false;private var voiceCuePlayed=false;private var voiceUseCustomAudio=false;private val voiceTranscript=VoiceTranscriptAccumulator();private var voicePartialText:String?=null;private var speechRecognizer:SpeechRecognizer?=null;private var voiceAudioSource:VoiceAudioSource?=null;private var voiceAudioJob:Job?=null;private var voiceFinishJob:Job?=null;private var pendingAudioRecord=false;private var pendingCameraPrompt:String?=null;private var pendingCameraQuick=false;private var pendingCameraMaxPhotos=4;private var pendingScan:(()->Unit)?=null;var ttsInitializationError=false
+ private var pendingVoice:((String)->Unit)?=null;private var voiceRecognitionActive=false;private var voiceStopRequested=false;private var voiceCuePlayed=false;private var voiceUseCustomAudio=false;private val voiceTranscript=VoiceTranscriptAccumulator();private var voicePartialText:String?=null;private var voiceManagedMicrophoneFallbackAttempted=false;private var speechRecognizer:SpeechRecognizer?=null;private var voiceAudioSource:VoiceAudioSource?=null;private var voiceAudioJob:Job?=null;private var voiceFinishJob:Job?=null;private var pendingAudioRecord=false;private var pendingCameraPrompt:String?=null;private var pendingCameraQuick=false;private var pendingCameraMaxPhotos=4;private var pendingGalleryMaxPhotos=4;private var pendingScan:(()->Unit)?=null;var voiceInputSettingsRequired=false;private set;var ttsInitializationError=false
  var handsFreeJob:Job?=null
  private var voiceRestartJob:Job?=null
  private var audioRecordJob:Job?=null
  @Volatile private var isRecordingAudioFlag=false
  private var notificationPermissionPrompted=false
- val gallery=registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)){uris->if(uris.isNotEmpty())processBatch(uris.take(4))}
+ val gallery=registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)){uris->if(uris.isNotEmpty())processBatch(uris,maxPhotos=pendingGalleryMaxPhotos)}
  val textFile=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)lifecycleScope.launch(Dispatchers.IO){val result=runCatching{contentResolver.openInputStream(uri)?.use{stream->val out=ByteArrayOutputStream();val buffer=ByteArray(8192);var total=0;while(true){val n=stream.read(buffer);if(n<0)break;total+=n;require(total<=1_048_576){"File exceeds 1 MiB"};out.write(buffer,0,n)};out.toString(Charsets.UTF_8.name())}?:error("File could not be opened")};withContext(Dispatchers.Main){result.onSuccess{if(it.isBlank())announce("The selected file is empty")else onTextFile?.invoke(it)}.onFailure{announce("Could not attach text file: ${it.message}")}}}}
- private val cameraScreen=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){r->if(r.resultCode==RESULT_OK){val paths=r.data?.getStringArrayListExtra("photo_paths")?:r.data?.getStringExtra("photo_path")?.let{arrayListOf(it)};Log.i("LanternPhotoFlow","camera_result count=${paths?.size?:0} quick=$pendingCameraQuick exists=${paths?.count{File(it).isFile}?:0}");if(paths!=null){if(pendingCameraQuick&&paths.size==1)process(Uri.fromFile(File(paths.single())),true,false)else processBatch(paths.map{Uri.fromFile(File(it))},false)};pendingCameraQuick=false}else{Log.i("LanternPhotoFlow","camera_result cancelled code=${r.resultCode}");pendingCameraQuick=false}}
+ private val cameraScreen=registerForActivityResult(ActivityResultContracts.StartActivityForResult()){r->if(r.resultCode==RESULT_OK){val paths=r.data?.getStringArrayListExtra("photo_paths")?:r.data?.getStringExtra("photo_path")?.let{arrayListOf(it)};Log.i("LanternPhotoFlow","camera_result count=${paths?.size?:0} quick=$pendingCameraQuick exists=${paths?.count{File(it).isFile}?:0}");if(paths!=null){if(pendingCameraQuick&&paths.size==1)process(Uri.fromFile(File(paths.single())),true,false)else processBatch(paths.map{Uri.fromFile(File(it))},false,pendingCameraMaxPhotos)};pendingCameraQuick=false}else{Log.i("LanternPhotoFlow","camera_result cancelled code=${r.resultCode}");pendingCameraQuick=false}}
   val export=registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")){uri->if(uri!=null)runCatching{contentResolver.openOutputStream(uri)?.use{it.write(exportText.toByteArray())}}.onFailure{onPermissionIssue?.invoke("Export failed: ${it.message}")}}
   var transferText:String=""
   val exportPrompt=registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")){uri->if(uri!=null)runCatching{contentResolver.openOutputStream(uri)?.bufferedWriter()?.use{it.write(transferText)}}.onFailure{onPermissionIssue?.invoke("Prompt export failed: ${it.message}")}}
@@ -221,6 +221,14 @@ class MainActivity:ComponentActivity(){
           (0 until value.length()).map { value.getString(it) }.toSet()
          )
         }
+       }
+       // Older JSON backups predate the granular RAM Saver values. Translate
+       // their two legacy switches only when the newer values are absent.
+       if(safeImport.has("trim_context")&&!safeImport.has("context_turn_limit")){
+        editor.putInt("context_turn_limit",if(safeImport.optBoolean("trim_context",true))RamSaverPolicy.DEFAULT_CONTEXT_TURNS else 0)
+       }
+       if(safeImport.has("ultra_low_ram")&&!safeImport.has("image_max_dimension")){
+        editor.putInt("image_max_dimension",if(safeImport.optBoolean("ultra_low_ram",false))512 else RamSaverPolicy.DEFAULT_IMAGE_MAX_DIMENSION)
        }
 
       // SQLite is the canonical conversation store. Restoring only the legacy
@@ -515,7 +523,13 @@ class MainActivity:ComponentActivity(){
  }
  fun selectTtsVoice(name:String){activeVoiceName=name.takeIf{it.isNotBlank()};val prefs=getSharedPreferences("settings",0);val edit=prefs.edit();if(name.isBlank())edit.remove("tts_voice")else edit.putString("tts_voice",name);edit.apply();if(name.isBlank())initializeTts(prefs.getString("tts_engine",null))else if(isTtsReady)availableTtsVoices.firstOrNull{it.name==name}?.let{v->runCatching{tts.voice=tts.voices.first{it.name==v.name}}}}
  fun vibratePhoto(){if(!getSharedPreferences("settings",0).getBoolean("camera_haptics",true))return;runCatching{val vibrator=if(android.os.Build.VERSION.SDK_INT>=31)getSystemService(android.os.VibratorManager::class.java).defaultVibrator else @Suppress("DEPRECATION") getSystemService(Context.VIBRATOR_SERVICE) as android.os.Vibrator;if(android.os.Build.VERSION.SDK_INT>=26)vibrator.vibrate(android.os.VibrationEffect.createOneShot(45,android.os.VibrationEffect.DEFAULT_AMPLITUDE))else @Suppress("DEPRECATION") vibrator.vibrate(45)}}
- fun requestCamera(prompt:String?=null,quick:Boolean=prompt!=null,maxPhotos:Int=4){pendingCameraPrompt=prompt;pendingCameraQuick=quick;pendingCameraMaxPhotos=maxPhotos.coerceIn(1,4);if(ContextCompat.checkSelfPermission(this,Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)launchCamera()else{announce("Lantern needs camera permission to take a photo.");cameraPermission.launch(Manifest.permission.CAMERA)}}
+ fun requestCamera(prompt:String?=null,quick:Boolean=prompt!=null,maxPhotos:Int=4){
+  val remaining=maxPhotos.coerceIn(0,RamSaverPolicy.DEFAULT_MAX_IMAGES)
+  if(remaining==0){announce("The photo limit for this message has already been reached.");return}
+  pendingCameraPrompt=prompt;pendingCameraQuick=quick;pendingCameraMaxPhotos=remaining
+  if(ContextCompat.checkSelfPermission(this,Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)launchCamera()
+  else{announce("Lantern needs camera permission to take a photo.");cameraPermission.launch(Manifest.permission.CAMERA)}
+ }
  private fun launchCamera(){quickPrompt=pendingCameraPrompt;pendingCameraPrompt=null;cameraScreen.launch(Intent(this,CameraActivity::class.java).putExtra("max_photos",if(pendingCameraQuick)1 else pendingCameraMaxPhotos))}
  fun requestVoice(cb:(String)->Unit){
   if(isRecordingAudioFlag){
@@ -537,6 +551,7 @@ class MainActivity:ComponentActivity(){
   voiceFinishJob=null
   voiceTranscript.clear()
   voicePartialText=null
+  voiceManagedMicrophoneFallbackAttempted=false
   voiceStopRequested=false
   voiceCuePlayed=false
   voiceUseCustomAudio=Build.VERSION.SDK_INT>=33
@@ -553,6 +568,26 @@ class MainActivity:ComponentActivity(){
 
  private fun launchVoice(){
   if(pendingVoice==null||!voiceRecognitionActive)return
+  val selectedRecognitionService=android.provider.Settings.Secure.getString(
+   contentResolver,
+   VOICE_RECOGNITION_SERVICE_SETTING
+  )
+  val installedRecognitionServices=packageManager.queryIntentServices(
+   Intent(android.speech.RecognitionService.SERVICE_INTERFACE),0
+  ).mapNotNull{resolveInfo->
+   resolveInfo.serviceInfo?.let{info->ComponentName(info.packageName,info.name).flattenToString()}
+  }.toSet()
+  if(!SpeechRecognitionRecoveryPolicy.hasUsableSelectedProvider(
+    selectedRecognitionService,
+    packageName,
+    installedRecognitionServices
+  )){
+   Log.w("LanternVoice","no usable external default voice recognition provider is selected")
+   voiceInputSettingsRequired=true
+   finishVoiceInput("No usable speech recognition provider is selected. Choose an installed provider in Android Voice Input settings, then try again.")
+   onPermissionIssue?.invoke("Android has no usable external speech recognition provider selected. Choose an installed provider in Voice Input settings. If none is listed, install a speech recognition provider.")
+   return
+  }
   if(!SpeechRecognizer.isRecognitionAvailable(this)){
    finishVoiceInput("No speech recognition service is available on this device.")
    return
@@ -595,12 +630,34 @@ class MainActivity:ComponentActivity(){
       handleVoiceRecognitionEnd()
      }
      override fun onError(error:Int){
-      Log.w("LanternVoice","recognition segment ended error=$error accumulatedChars=${voiceTranscript.value.length}")
-      if(!voiceStopRequested&&error in listOf(SpeechRecognizer.ERROR_NO_MATCH,SpeechRecognizer.ERROR_SPEECH_TIMEOUT)){
+      val errorName=SpeechRecognitionRecoveryPolicy.errorName(error)
+      Log.w("LanternVoice","recognition segment ended error=$errorName($error) audioMode=${if(voiceUseCustomAudio)"custom" else "system"} fallbackAttempted=$voiceManagedMicrophoneFallbackAttempted accumulatedChars=${voiceTranscript.value.length}")
+      if(SpeechRecognitionRecoveryPolicy.shouldFallbackToManagedMicrophone(
+        error=error,
+        customAudioInUse=voiceUseCustomAudio,
+        fallbackAlreadyAttempted=voiceManagedMicrophoneFallbackAttempted,
+        stopRequested=voiceStopRequested
+      )){
+       // Some recognizers accept the custom ParcelFileDescriptor request but
+       // reject it asynchronously. Preserve partial words, then retry once
+       // with Android's normal microphone-managed recognition path.
+       voiceTranscript.appendFinal(voicePartialText)
+       voicePartialText=null
+       voiceManagedMicrophoneFallbackAttempted=true
+       voiceUseCustomAudio=false
+       Log.w("LanternVoice","custom audio returned ERROR_CLIENT; retrying once with Android-managed microphone")
+       restartVoiceRecognitionSegment()
+      }else if(!voiceStopRequested&&error in listOf(SpeechRecognizer.ERROR_NO_MATCH,SpeechRecognizer.ERROR_SPEECH_TIMEOUT)){
+       // Android may end a recognition segment with a usable partial phrase.
+       // Commit it before restarting so a long pause does not discard speech.
+       voiceTranscript.appendFinal(voicePartialText)
+       voicePartialText=null
        restartVoiceRecognitionSegment()
       }else{
-       val message=if(voiceTranscript.value.isNotBlank())null else
-        "Voice recognition stopped with error $error. You can try again or type your message."
+       // A partial result can still be waiting outside the accumulator.
+       // Preserve it, and avoid replacing a useful transcript with an error alert.
+       val hasCapturedSpeech=voiceTranscript.value.isNotBlank()||!voicePartialText.isNullOrBlank()
+       val message=if(hasCapturedSpeech)null else SpeechRecognitionErrorMessage.forError(error)
        finishVoiceInput(message)
       }
      }
@@ -634,7 +691,11 @@ class MainActivity:ComponentActivity(){
      .putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION,RecognizerIntent.EXTRA_AUDIO_SOURCE)
     try{
      recognizer.startListening(intent)
-     source.closeRecognitionDescriptor()
+     // Keep the read end alive until the recognition session is finished.
+     // SpeechRecognizer queues this request before dispatching it to the
+     // service, so startListening returning does not mean the Binder hand-off
+     // has consumed the descriptor. Segment cleanup closes it after the
+     // recognizer ends or when the session is stopped.
      voiceAudioJob=source.pump(lifecycleScope){error->
       runOnUiThread{
        if(voiceRecognitionActive&&!voiceStopRequested){
@@ -859,6 +920,13 @@ class MainActivity:ComponentActivity(){
  fun openCamera(prompt:String?=null)=requestCamera(prompt)
  fun playCue(kind:String){if(!getSharedPreferences("settings",0).getBoolean("audio_cues",true))return;runCatching{toneGenerator.startTone(when(kind){"photo"->ToneGenerator.TONE_PROP_BEEP;"start"->ToneGenerator.TONE_PROP_PROMPT;else->ToneGenerator.TONE_PROP_ACK},110)}}
  fun clearPhotoCache(){File(cacheDir,"images").deleteRecursively();cacheDir.listFiles()?.filter{it.name.startsWith("quick_photo_")}?.forEach{it.delete()}}
+ fun maxPhotosPerTurn():Int = RamSaverPolicy.normalizeMaxImages(getSharedPreferences("settings",0).getInt("max_images_per_turn",RamSaverPolicy.DEFAULT_MAX_IMAGES))
+ fun launchGallery(maxPhotos:Int){
+  val remaining=maxPhotos.coerceIn(0,RamSaverPolicy.DEFAULT_MAX_IMAGES)
+  if(remaining==0){announce("The photo limit for this message has already been reached.");return}
+  pendingGalleryMaxPhotos=remaining
+  gallery.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+ }
   private fun deleteCameraTempPhoto(uri:Uri){
    if(uri.scheme!="file")return
    val path=uri.path?:return
@@ -869,22 +937,37 @@ class MainActivity:ComponentActivity(){
   }
 
   fun process(uri:Uri,quick:Boolean=false,vibrateAttachment:Boolean=true){
-   lifecycleScope.launch(Dispatchers.IO){
-    val result=try{
-     runCatching{imageDecodePermit.withPermit{encodeImage(uri)}}
+   lifecycleScope.launch{
+    onImageBatchState?.invoke(true,1)
+    try{
+     val result=withContext(Dispatchers.IO){
+      try{runCatching{imageDecodePermit.withPermit{encodeImage(uri)}}}
+      finally{deleteCameraTempPhoto(uri)}
+     }
+     result.onSuccess{encoded->
+      Log.i("LanternPhotoFlow","image_encoded chars=${encoded.length} quick=$quick")
+      if(vibrateAttachment){playCue("photo");vibratePhoto()}
+      if(quick)onQuickImage?.invoke(encoded)else onImage?.invoke(encoded)
+     }.onFailure{error->
+      Log.e("LanternPhotoFlow","image_decode_failed type=${error.javaClass.simpleName} message=${error.message}")
+      announce("Could not load image: ${error.message}")
+     }
     }finally{
-     deleteCameraTempPhoto(uri)
+     onImageBatchState?.invoke(false,1)
     }
-    result.onSuccess{encoded->withContext(Dispatchers.Main){Log.i("LanternPhotoFlow","image_encoded chars=${encoded.length} quick=$quick");
-     if(vibrateAttachment){playCue("photo");vibratePhoto()}
-     if(quick)onQuickImage?.invoke(encoded)else onImage?.invoke(encoded)
-    }}.onFailure{error->withContext(Dispatchers.Main){Log.e("LanternPhotoFlow","image_decode_failed type=${error.javaClass.simpleName} message=${error.message}");announce("Could not load image: ${error.message}")}}
    }
   }
 
-  fun processBatch(uris:List<Uri>,vibrateAttachment:Boolean=true){
-   val selected=uris.take(4)
-   if(selected.isEmpty())return
+  fun processBatch(uris:List<Uri>,vibrateAttachment:Boolean=true,maxPhotos:Int=maxPhotosPerTurn()){
+   // Apply both the configured cap and the remaining slots before decoding.
+   // Discarded camera temp files are cleaned up too, so they cannot accumulate.
+   val allowed=minOf(maxPhotosPerTurn(),maxPhotos.coerceIn(0,RamSaverPolicy.DEFAULT_MAX_IMAGES))
+   val selected=uris.take(allowed)
+   if(selected.isEmpty()){
+    lifecycleScope.launch(Dispatchers.IO){uris.forEach(::deleteCameraTempPhoto)}
+    if(uris.isNotEmpty())announce("The photo limit for this message has already been reached.")
+    return
+   }
    lifecycleScope.launch{
     onImageBatchState?.invoke(true,selected.size)
     try {
@@ -892,7 +975,7 @@ class MainActivity:ComponentActivity(){
       try{
        selected.map{uri->runCatching{imageDecodePermit.withPermit{encodeImage(uri)}}}
       }finally{
-       selected.forEach(::deleteCameraTempPhoto)
+       uris.forEach(::deleteCameraTempPhoto)
       }
      }
      val encoded=results.mapNotNull{it.getOrNull()}
@@ -901,19 +984,41 @@ class MainActivity:ComponentActivity(){
       if(vibrateAttachment){playCue("photo");vibratePhoto()}
       onImages?.invoke(encoded)
      }
-    } finally { onImageBatchState?.invoke(false,0) }
+     if(uris.size>selected.size)announce("Only the first ${selected.size} selected photos were prepared to stay within this message's photo limit.")
+    } finally { onImageBatchState?.invoke(false,selected.size) }
    }
   }
 
-  fun processSharedImages(uris:List<Uri>){lifecycleScope.launch(Dispatchers.IO){val result=runCatching{uris.take(4).map{uri->imageDecodePermit.withPermit{encodeImage(uri)}}};withContext(Dispatchers.Main){result.onSuccess{encoded->
-   // ACTION_SEND is an exported entry point. Treat supplied images as
-   // attachments only; never forward them to a configured inference server
-   // until the user explicitly activates Send in the chat composer.
-   playCue("photo");vibratePhoto();onImages?.invoke(encoded)
-  }.onFailure{announce("Could not load shared photos: ${it.message}")}}}}
+  fun processSharedImages(uris:List<Uri>){
+   val maximum=maxPhotosPerTurn()
+   val selected=uris.take(maximum)
+   if(selected.isEmpty())return
+   lifecycleScope.launch{
+    onImageBatchState?.invoke(true,selected.size)
+    try{
+     val results=withContext(Dispatchers.IO){
+      selected.map{uri->runCatching{imageDecodePermit.withPermit{encodeImage(uri)}}}
+     }
+     val encoded=results.mapNotNull{it.getOrNull()}
+     results.filter{it.isFailure}.forEach{error->announce("Could not load a shared photo: ${error.exceptionOrNull()?.message?:"image unavailable"}")}
+     if(encoded.isNotEmpty()){
+      // ACTION_SEND is an exported entry point. Treat supplied images as
+      // attachments only; never forward them to a configured inference server
+      // until the user explicitly activates Send in the chat composer.
+      playCue("photo");vibratePhoto();onImages?.invoke(encoded)
+     }
+     if(uris.size>selected.size)announce("Only the first ${selected.size} shared photos were prepared to stay within this message's photo limit.")
+    }finally{
+     onImageBatchState?.invoke(false,selected.size)
+    }
+   }
+  }
 
   private fun encodeImage(uri:Uri):String{
-   val target=if(getSharedPreferences("settings",0).getBoolean("ultra_low_ram",false))512 else 1024
+   val preferences=getSharedPreferences("settings",0)
+   val legacyDimension=if(preferences.getBoolean("ultra_low_ram",false))512 else RamSaverPolicy.DEFAULT_IMAGE_MAX_DIMENSION
+   val target=RamSaverPolicy.normalizeImageDimension(preferences.getInt("image_max_dimension",legacyDimension))
+   val jpegQuality=RamSaverPolicy.normalizeJpegQuality(preferences.getInt("image_jpeg_quality",RamSaverPolicy.DEFAULT_JPEG_QUALITY))
    val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
    val boundsInput=openImageInput(uri)?:error("Unable to open image")
    boundsInput.use{BitmapFactory.decodeStream(it,null,bounds)}
@@ -924,12 +1029,12 @@ class MainActivity:ComponentActivity(){
    try{
     val scale=minOf(1f,target.toFloat()/maxOf(decoded.width,decoded.height))
     val width=(decoded.width*scale).toInt().coerceAtLeast(1);val height=(decoded.height*scale).toInt().coerceAtLeast(1)
-    val outputBitmap=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888)
+    val outputBitmap=Bitmap.createBitmap(width,height,Bitmap.Config.RGB_565)
     try{
      val canvas=android.graphics.Canvas(outputBitmap);canvas.drawColor(android.graphics.Color.WHITE)
      canvas.drawBitmap(decoded,null,android.graphics.Rect(0,0,width,height),android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
      val output=ByteArrayOutputStream()
-     val compressed=outputBitmap.compress(Bitmap.CompressFormat.JPEG,80,output)
+     val compressed=outputBitmap.compress(Bitmap.CompressFormat.JPEG,jpegQuality,output)
      val jpegBytes=requireEncodedJpeg(compressed,output.toByteArray())
      return Base64.encodeToString(jpegBytes,Base64.NO_WRAP)
     }finally{outputBitmap.recycle()}
@@ -1013,6 +1118,12 @@ class MainActivity:ComponentActivity(){
  fun speechRate(rate:Float){speechRateValue=rate;if(isTtsReady)tts.setSpeechRate(rate)}
   fun cancelHandsFreePending(){handsFreeJob?.cancel();handsFreeJob=null}
  fun announce(message:String){window.decorView.announceForAccessibility(message)}
+ fun clearVoiceInputSettingsRequired(){voiceInputSettingsRequired=false}
+ fun openVoiceInputSettings(){
+  voiceInputSettingsRequired=false
+  runCatching{startActivity(Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS))}
+   .onFailure{onPermissionIssue?.invoke("Android could not open Voice Input settings. Open system Settings and search for Voice Input.")}
+ }
   override fun onKeyDown(keyCode:Int,event:android.view.KeyEvent):Boolean{if(keyCode==android.view.KeyEvent.KEYCODE_VOLUME_DOWN&&event.repeatCount==0&&::tts.isInitialized&&tts.isSpeaking&&getSharedPreferences("settings",0).getBoolean("volume_down_voice",true)){stopSpeak();onHandsFreeVoice?.let{callback->requestVoice(callback)};return true};return super.onKeyDown(keyCode,event)}
  fun openAppSettings(){startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName")))}
   override fun onDestroy(){
@@ -1117,7 +1228,7 @@ private fun validateSettingsBackup(json:JSONObject,allowedKeys:Set<String>){
  }
 
  val stringKeys=setOf("url","model","key","saved_servers","system_prompt","selected_prompt","system_prompts","tts_engine","tts_voice","ollama_num_ctx","ollama_keep_alive")
- val booleanKeys=setOf("server_url_explicitly_configured","auto_start","auto_read","trim_context","omit_images","ultra_low_ram","show_speed","speak_speed","show_ocr","keep_awake","audio_cues","camera_haptics","volume_shutter","single_image_openai","guided_focus_cues","focus_lock_haptic","focus_lock_speech","auto_torch_low_light","handsfree_loop","quick_chat","volume_down_voice","strip_think_tts","no_think_mode","stream_tts","combine_tts_screens")
+ val booleanKeys=setOf("server_url_explicitly_configured","auto_start","auto_read","trim_context","omit_images","ultra_low_ram","show_image_previews","show_speed","speak_speed","show_ocr","keep_awake","audio_cues","camera_haptics","volume_shutter","single_image_openai","guided_focus_cues","focus_lock_haptic","focus_lock_speech","auto_torch_low_light","handsfree_loop","quick_chat","volume_down_voice","strip_think_tts","no_think_mode","stream_tts","combine_tts_screens")
  recognized.filter{it!="history"&&it!="history_times"}.forEach{key->
   val value=json.get(key)
   val valid=when{
@@ -1125,11 +1236,17 @@ private fun validateSettingsBackup(json:JSONObject,allowedKeys:Set<String>){
    key.startsWith("server_settings_")->value is String
    key in stringKeys->value is String
    key in booleanKeys->value is Boolean
-   key=="camera_countdown"->value is Int
+   key in setOf("camera_countdown","context_turn_limit","image_max_dimension","image_jpeg_quality","max_images_per_turn")->value is Int
    key=="speech_rate"->value is Number
    else->false
   }
   require(valid){"Backup setting '$key' has the wrong data type."}
+  when(key){
+   "context_turn_limit"->require(value is Int && RamSaverPolicy.isSupportedContextTurnLimit(value)){"Backup context turn limit is not supported."}
+   "image_max_dimension"->require(value is Int && RamSaverPolicy.isSupportedImageDimension(value)){"Backup image dimension is not supported."}
+   "image_jpeg_quality"->require(value is Int && RamSaverPolicy.isSupportedJpegQuality(value)){"Backup JPEG quality is not supported."}
+   "max_images_per_turn"->require(value is Int && value in 1..RamSaverPolicy.DEFAULT_MAX_IMAGES){"Backup photo limit is outside the supported range."}
+  }
  }
 }
 
@@ -1344,11 +1461,11 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
  var autoStart by remember{mutableStateOf(prefs.getBoolean("auto_start",false))};var autoRead by remember{mutableStateOf(prefs.getBoolean("auto_read",false))};var speechRate by remember{mutableFloatStateOf(prefs.getFloat("speech_rate",1f))};var systemPrompt by remember{mutableStateOf(prefs.getString("system_prompt","Answer clearly and concisely in natural spoken language. Avoid heavy markdown and symbols.")!!)}
  var cameraCountdown by remember{mutableIntStateOf(prefs.getInt("camera_countdown",0))};var cameraHaptics by remember{mutableStateOf(prefs.getBoolean("camera_haptics",true))};var volumeShutter by remember{mutableStateOf(prefs.getBoolean("volume_shutter",true))};var focusCues by remember{mutableStateOf(prefs.getBoolean("guided_focus_cues",true))};var focusHaptic by remember{mutableStateOf(prefs.getBoolean("focus_lock_haptic",true))};var focusSpeech by remember{mutableStateOf(prefs.getBoolean("focus_lock_speech",true))};var autoTorch by remember{mutableStateOf(prefs.getBoolean("auto_torch_low_light",false))};var handsfreeLoop by remember{mutableStateOf(prefs.getBoolean("handsfree_loop",false))};var quickChat by remember{mutableStateOf(prefs.getBoolean("quick_chat",false))};var volumeDownVoice by remember{mutableStateOf(prefs.getBoolean("volume_down_voice",true))};var ollamaContext by remember{mutableStateOf(prefs.getString("ollama_num_ctx","Auto")?:"Auto")};var ollamaKeepAlive by remember{mutableStateOf(prefs.getString("ollama_keep_alive","2h")?:"2h")};var koboldVersion by remember{mutableStateOf("")};var koboldDiagnostics by remember{mutableStateOf("")};var koboldDiagnosticsBusy by remember{mutableStateOf(false)};var lmStudioContext by remember{mutableStateOf("")};var lmStudioStatus by remember{mutableStateOf("")};var lmStudioBusy by remember{mutableStateOf(false)};var ramInfo by remember{mutableStateOf("")};var ramBusy by remember{mutableStateOf(false)}
  var prompts by remember{mutableStateOf(loadPromptPresets(prefs))};var promptTitle by remember{mutableStateOf("")};var promptDraft by remember{mutableStateOf("")};var promptImported by remember{mutableStateOf(false)};var editingPromptId by remember{mutableStateOf<String?>(null)};var selectedPrompt by remember{mutableStateOf(loadSelectedPromptId(prefs,prompts))};var ttsRefresh by remember{mutableIntStateOf(0)};var ttsReturnScreen by remember{mutableStateOf(LanternScreen.VOICE_SETTINGS)}
- var trimContext by remember{mutableStateOf(prefs.getBoolean("trim_context",true))};var omitImages by remember{mutableStateOf(prefs.getBoolean("omit_images",true))};var ultraLowRam by remember{mutableStateOf(prefs.getBoolean("ultra_low_ram",false))};var showSpeed by remember{mutableStateOf(prefs.getBoolean("show_speed",true))};var speakSpeed by remember{mutableStateOf(prefs.getBoolean("speak_speed",false))};var showOcr by remember{mutableStateOf(prefs.getBoolean("show_ocr",true))};var keepAwake by remember{mutableStateOf(prefs.getBoolean("keep_awake",true))};var audioCues by remember{mutableStateOf(prefs.getBoolean("audio_cues",true))};var singleImageOpenAi by remember{mutableStateOf(prefs.getBoolean("single_image_openai",false))}
+ var contextTurnLimit by remember{mutableIntStateOf(RamSaverPolicy.normalizeContextTurnLimit(prefs.getInt("context_turn_limit",if(prefs.getBoolean("trim_context",true))RamSaverPolicy.DEFAULT_CONTEXT_TURNS else 0)))};var imageMaxDimension by remember{mutableIntStateOf(RamSaverPolicy.normalizeImageDimension(prefs.getInt("image_max_dimension",if(prefs.getBoolean("ultra_low_ram",false))512 else RamSaverPolicy.DEFAULT_IMAGE_MAX_DIMENSION)))};var imageJpegQuality by remember{mutableIntStateOf(RamSaverPolicy.normalizeJpegQuality(prefs.getInt("image_jpeg_quality",RamSaverPolicy.DEFAULT_JPEG_QUALITY)))};var maxImagesPerTurn by remember{mutableIntStateOf(RamSaverPolicy.normalizeMaxImages(prefs.getInt("max_images_per_turn",RamSaverPolicy.DEFAULT_MAX_IMAGES)))};var showImagePreviews by remember{mutableStateOf(prefs.getBoolean("show_image_previews",true))};var omitImages by remember{mutableStateOf(prefs.getBoolean("omit_images",true))};var showSpeed by remember{mutableStateOf(prefs.getBoolean("show_speed",true))};var speakSpeed by remember{mutableStateOf(prefs.getBoolean("speak_speed",false))};var showOcr by remember{mutableStateOf(prefs.getBoolean("show_ocr",true))};var keepAwake by remember{mutableStateOf(prefs.getBoolean("keep_awake",true))};var audioCues by remember{mutableStateOf(prefs.getBoolean("audio_cues",true))};var singleImageOpenAi by remember{mutableStateOf(prefs.getBoolean("single_image_openai",false))}
  var stripThinkFromTts by remember{mutableStateOf(prefs.getBoolean("strip_think_tts",true))};var noThinkMode by remember{mutableStateOf(prefs.getBoolean("no_think_mode",false))};var streamTts by remember{mutableStateOf(prefs.getBoolean("stream_tts",true))};var includeChatHistoryBackup by remember{mutableStateOf(false)}
   var turns by remember{mutableStateOf(if(a.isIncomingShare)emptyList()else loadCurrentTurns(prefs))};var activeConversationId by remember{mutableStateOf<String?>(null)};var activeConversationSelection by remember{mutableIntStateOf(0)};var storedHistory by remember{mutableStateOf(emptyList<StoredConversationSummary>())};var imageBatchCount by remember{mutableIntStateOf(0)};var shareAutoRead by remember{mutableStateOf(a.initialImage!=null||a.initialImages.isNotEmpty())};var input by remember{mutableStateOf("")};var images by remember{mutableStateOf(emptyList<String>())};var attachedAudio by remember{mutableStateOf<String?>(null)};var attachedAudioSecs by remember{mutableIntStateOf(0)};var recordingAudio by remember{mutableStateOf(false)};var voiceInputActive by remember{mutableStateOf(false)};var servers by remember{mutableStateOf(listOf<Server>())};var savedServers by remember{mutableStateOf(initialSavedServers)};var models by remember{mutableStateOf(emptyList<ModelOption>())};var modelReturnScreen by remember{mutableStateOf(LanternScreen.SERVER_SETUP)};var scanning by remember{mutableStateOf(false)};var scanProgress by remember{mutableStateOf("")};var scanJob by remember{mutableStateOf<Job?>(null)};var testing by remember{mutableStateOf(false)};var serverStatus by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)};var speaking by remember{mutableStateOf(false)};var liveStatus by remember{mutableStateOf("")};var liveSpeed by remember{mutableStateOf("")};var requestError by remember{mutableStateOf<String?>(null)};var permissionIssue by remember{mutableStateOf<String?>(null)};var conn by remember{mutableStateOf<Call?>(null)};var work by remember{mutableStateOf<Job?>(null)};var activePointerUpdate by remember{mutableStateOf<Job?>(null)};var livenessJob by remember{mutableStateOf<Job?>(null)};var reconnectJob by remember{mutableStateOf<Job?>(null)};var disconnected by remember{mutableStateOf(false)};var finalizingTurn by remember{mutableStateOf(false)};var reconnectRequiresUserAction by remember{mutableStateOf(false)};var deviceIdleMode by remember{mutableStateOf(isDeviceIdleMode(ctx))};var lowPowerStandbyRestricted by remember{mutableStateOf(isLowPowerStandbyRestrictingApp(ctx))};var connectionBanner by remember{mutableStateOf("")};var networkAvailable by remember{mutableStateOf(isDefaultNetworkAvailable(ctx))};var reconnectTrigger by remember{mutableIntStateOf(0)};var lastReconnectFailureMessage by remember{mutableStateOf("")};var connectionAttemptId by remember{mutableIntStateOf(0)};val activeRequestCancellation=remember{java.util.concurrent.atomic.AtomicReference<java.util.concurrent.atomic.AtomicBoolean?>(null)};var menuIndex by remember{mutableIntStateOf(-1)}
  fun announce(text:String){a.announce(text)}
-  fun saveSettings(){prefs.edit().putString("url",base).putBoolean("server_url_explicitly_configured",serverUrlExplicitlyConfigured).putString("model",model).putString("key",CredentialVault.encrypt(key)).putBoolean("auto_start",autoStart).putBoolean("auto_read",autoRead).putFloat("speech_rate",speechRate).putString("system_prompt",systemPrompt).putBoolean("trim_context",trimContext).putBoolean("omit_images",omitImages).putBoolean("ultra_low_ram",ultraLowRam).putBoolean("show_speed",showSpeed).putBoolean("speak_speed",speakSpeed).putBoolean("show_ocr",showOcr).putBoolean("keep_awake",keepAwake).putBoolean("audio_cues",audioCues).putInt("camera_countdown",cameraCountdown).putBoolean("camera_haptics",cameraHaptics).putBoolean("volume_shutter",volumeShutter).putBoolean("single_image_openai",singleImageOpenAi).putBoolean("guided_focus_cues",focusCues).putBoolean("focus_lock_haptic",focusHaptic).putBoolean("focus_lock_speech",focusSpeech).putBoolean("auto_torch_low_light",autoTorch).putBoolean("handsfree_loop",handsfreeLoop).putBoolean("quick_chat",quickChat).putBoolean("volume_down_voice",volumeDownVoice).putString("selected_prompt",selectedPrompt).putBoolean("strip_think_tts",stripThinkFromTts).putBoolean("no_think_mode",noThinkMode).putBoolean("stream_tts",streamTts).apply()}
+  fun saveSettings(){prefs.edit().putString("url",base).putBoolean("server_url_explicitly_configured",serverUrlExplicitlyConfigured).putString("model",model).putString("key",CredentialVault.encrypt(key)).putBoolean("auto_start",autoStart).putBoolean("auto_read",autoRead).putFloat("speech_rate",speechRate).putString("system_prompt",systemPrompt).putBoolean("trim_context",contextTurnLimit>0).putInt("context_turn_limit",contextTurnLimit).putBoolean("omit_images",omitImages).putBoolean("ultra_low_ram",imageMaxDimension<=512).putInt("image_max_dimension",imageMaxDimension).putInt("image_jpeg_quality",imageJpegQuality).putInt("max_images_per_turn",maxImagesPerTurn).putBoolean("show_image_previews",showImagePreviews).putBoolean("show_speed",showSpeed).putBoolean("speak_speed",speakSpeed).putBoolean("show_ocr",showOcr).putBoolean("keep_awake",keepAwake).putBoolean("audio_cues",audioCues).putInt("camera_countdown",cameraCountdown).putBoolean("camera_haptics",cameraHaptics).putBoolean("volume_shutter",volumeShutter).putBoolean("single_image_openai",singleImageOpenAi).putBoolean("guided_focus_cues",focusCues).putBoolean("focus_lock_haptic",focusHaptic).putBoolean("focus_lock_speech",focusSpeech).putBoolean("auto_torch_low_light",autoTorch).putBoolean("handsfree_loop",handsfreeLoop).putBoolean("quick_chat",quickChat).putBoolean("volume_down_voice",volumeDownVoice).putString("selected_prompt",selectedPrompt).putBoolean("strip_think_tts",stripThinkFromTts).putBoolean("no_think_mode",noThinkMode).putBoolean("stream_tts",streamTts).apply()}
   fun saveHistory(){if(turns.isEmpty())return;val title=turns.first().user.lineSequence().first().take(48).ifBlank{"New chat"};val arr=JSONArray();turns.forEach{t->val attached=t.images.ifEmpty{t.image?.let(::listOf).orEmpty()};val hasImages=attached.isNotEmpty()||t.imageReferences.isNotEmpty();val userLabel=buildString{append(t.user);if(omitImages&&hasImages)append(" [Photo attached]");if(t.audio!=null||t.audioReference!=null)append(" [Audio attached]")};val item=JSONObject().put("user",userLabel).put("answer",t.answer).put("tokens",t.tokenCount).put("speed",t.speedTps);if(!omitImages&&attached.isNotEmpty())item.put("images",JSONArray(attached));arr.put(item)};val history=runCatching{JSONObject(prefs.getString("history","{}"))}.getOrDefault(JSONObject());val times=runCatching{JSONObject(prefs.getString("history_times","{}"))}.getOrDefault(JSONObject());history.put(title,arr);times.put(title,System.currentTimeMillis());prefs.edit().putString("history",history.toString()).putString("history_times",times.toString()).putString("current_chat",arr.toString()).apply()}
  fun activeApiProtocol():String=savedServers.firstOrNull{serverDedupeKey(it.base)==serverDedupeKey(base)}?.apiProtocol.orEmpty()
  fun activeServerType():String=savedServers.firstOrNull{serverDedupeKey(it.base)==serverDedupeKey(base)}?.serverType.orEmpty()
@@ -1699,7 +1816,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    val requestServerType=activeServerType()
    val requestSystemPrompt=systemPrompt
    val requestPromptPresetId=selectedPrompt
-   val requestTrimContext=trimContext
+   val requestContextTurnLimit=contextTurnLimit
    val requestNoThinkMode=noThinkMode
    val requestSingleImageOpenAi=singleImageOpenAi
    val requestOllamaContext=ollamaContext
@@ -1736,6 +1853,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    work=a.lifecycleScope.launch(Dispatchers.IO){
     var succeeded=false
     var ioDisconnected=false
+    var durableConversationId:String?=null
     try{
      // Make the user's turn durable before allowing cancellation to finish.
      // History switching/New Chat can cancel this job while it is waiting for a
@@ -1780,6 +1898,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
       )
       id
      }
+     durableConversationId=conversationId
      val lastStreamActivity = java.util.concurrent.atomic.AtomicLong(started)
      withContext(Dispatchers.Main){
       activeConversationId=conversationId
@@ -1846,7 +1965,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
 
      }
 
-     chat(requestBase,requestModel,requestKey,requestApiProtocol,requestTurns,requestSystemPrompt,requestTrimContext,requestNoThinkMode,requestSingleImageOpenAi,requestOllamaContext,requestOllamaKeepAlive,{reference->a.readAttachmentBase64(reference)},{call->conn=call;a.activeStreamingCall=call;if(userCancelledRequest.get())call.cancel()},{lastStreamActivity.set(System.currentTimeMillis())},{piece->
+     chat(requestBase,requestModel,requestKey,requestApiProtocol,requestTurns,requestSystemPrompt,requestContextTurnLimit,requestNoThinkMode,requestSingleImageOpenAi,requestOllamaContext,requestOllamaKeepAlive,{reference->a.readAttachmentBase64(reference)},{call->conn=call;a.activeStreamingCall=call;if(userCancelledRequest.get())call.cancel()},{lastStreamActivity.set(System.currentTimeMillis())},{piece->
       val checkpoint=withContext(Dispatchers.Main){
        if(firstToken==0L)firstToken=System.currentTimeMillis()
        val last=turns.lastOrNull()?.takeIf{it.id==newTurn.id}?:newTurn.copy(answer=latestAssistantText,tokenCount=latestTokenCount)
@@ -1903,8 +2022,14 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     if(finalCheckpoint.isFailure){
      Log.e("LanternStorage","Final assistant checkpoint failed for message ${newTurn.id}",finalCheckpoint.exceptionOrNull())
     }
+    val compactedTurns=if(finalCheckpoint.isSuccess)runCatching{
+     durableConversationId?.let{id->a.conversationRepository.loadConversation(id)?.turns}
+    }.onFailure{Log.w("LanternStorage","Could not reload file-backed turns after saving; keeping the current in-memory turns",it)}.getOrNull()else null
 
     withContext(Dispatchers.Main){
+     if(compactedTurns!=null&&activeConversationId==durableConversationId&&turns.lastOrNull()?.id==newTurn.id&&turns.size==compactedTurns.size){
+      turns=compactedTurns.map{stored->Turn(stored.user,stored.answer,stored.images.firstOrNull(),stored.tokenCount,stored.speedTps,stored.images,stored.audio,stored.id,stored.createdAt,stored.imageReferences,stored.audioReference)}
+     }
      // Clear the process-owned call only when it is still this turn's call.
      // Android's dataSync timeout may already have cleared it in Application.
      if(a.activeStreamingCall===conn)a.activeStreamingCall=null
@@ -2031,7 +2156,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     }
    }
   }
-  LaunchedEffect(Unit){a.onPermissionIssue={permissionIssue=it};a.onAudioRecordingState={recordingAudio=it};a.onVoiceInputState={voiceInputActive=it};a.onAudioClip={b64,secs->attachedAudio=b64;attachedAudioSecs=secs;announce("Audio clip attached, $secs ${if(secs==1)"second" else "seconds"}")};a.onPromptImported={text->val item=PromptPreset(UUID.randomUUID().toString(),"Imported prompt",text,isImported=true);prompts=prompts+item;editingPromptId=item.id;promptTitle=item.title;promptDraft=item.text;promptImported=true;systemPrompt=text;selectedPrompt=item.id;savePromptPresets(prefs,prompts);saveSettings();screen=LanternScreen.PROMPTS;announce("Imported prompt, read-only")};a.onTtsCatalogChanged={ttsRefresh++};a.onTtsError={a.cancelHandsFreePending();permissionIssue="System text-to-speech could not start. Check that a TTS engine is installed and enabled."};if(a.ttsInitializationError)permissionIssue="System text-to-speech could not start. Check that a TTS engine is installed and enabled.";a.onTextFile={text->a.cancelHandsFreePending();input=if(input.isBlank())text else "$input\n\n$text";announce("Text file attached")};a.onSpeakingState={speaking=it};a.onHandsFreeVoice={text->a.cancelHandsFreePending();input=text;a.lifecycleScope.launch{delay(80);send()}};a.onTtsFinished={if(handsfreeLoop&&!busy){a.cancelHandsFreePending();a.handsFreeJob=a.lifecycleScope.launch{delay(1000);if(handsfreeLoop&&!busy)a.requestVoice{heard->a.handsFreeJob=null;if(heard.isBlank())announce("No speech recognized. Hands-free listening stopped.")else{input=heard;send()}}}}};a.speechRate(speechRate);a.onImageBatchState={loading,count->imageBatchCount=if(loading)count else 0};a.onImages={encoded->val accepted=encoded.take((4-images.size).coerceAtLeast(0));images=images+accepted;if(accepted.isNotEmpty())announce("${images.size} ${if(images.size==1)"photo" else "photos"} attached");if(accepted.size<encoded.size)announce("Lantern supports up to four photos per message")};a.onImage={if(images.size<4){images=images+it;announce("${images.size} ${if(images.size==1)"photo" else "photos"} attached")}else announce("Lantern supports up to four photos per message")};a.onQuickImage={photo->Log.i("LanternPhotoFlow","quick_callback chars=${photo.length} promptPresent=${!a.quickPrompt.isNullOrBlank()}");a.cancelHandsFreePending();images=listOf(photo);input=a.quickPrompt?:"Describe what is shown in this image clearly and concisely, including any visible text, labels, or important details.";a.quickPrompt=null;a.lifecycleScope.launch{delay(50);send()}};a.onQuickImages={photos->a.cancelHandsFreePending();images=photos.take(4);input="Describe what is shown in these images clearly and concisely, including visible text, labels, and important details.";a.lifecycleScope.launch{delay(50);send()}};a.initialText?.let{input=it;a.initialText=null};a.initialImage?.let{a.process(it,false);a.initialImage=null};if(a.initialImages.isNotEmpty())a.processSharedImages(a.initialImages.take(4));a.initialImages=emptyList()
+  LaunchedEffect(Unit){a.onPermissionIssue={permissionIssue=it};a.onAudioRecordingState={recordingAudio=it};a.onVoiceInputState={voiceInputActive=it};a.onAudioClip={b64,secs->attachedAudio=b64;attachedAudioSecs=secs;announce("Audio clip attached, $secs ${if(secs==1)"second" else "seconds"}")};a.onPromptImported={text->val item=PromptPreset(UUID.randomUUID().toString(),"Imported prompt",text,isImported=true);prompts=prompts+item;editingPromptId=item.id;promptTitle=item.title;promptDraft=item.text;promptImported=true;systemPrompt=text;selectedPrompt=item.id;savePromptPresets(prefs,prompts);saveSettings();screen=LanternScreen.PROMPTS;announce("Imported prompt, read-only")};a.onTtsCatalogChanged={ttsRefresh++};a.onTtsError={a.cancelHandsFreePending();permissionIssue="System text-to-speech could not start. Check that a TTS engine is installed and enabled."};if(a.ttsInitializationError)permissionIssue="System text-to-speech could not start. Check that a TTS engine is installed and enabled.";a.onTextFile={text->a.cancelHandsFreePending();input=if(input.isBlank())text else "$input\n\n$text";announce("Text file attached")};a.onSpeakingState={speaking=it};a.onHandsFreeVoice={text->a.cancelHandsFreePending();input=text;a.lifecycleScope.launch{delay(80);send()}};a.onTtsFinished={if(handsfreeLoop&&!busy){a.cancelHandsFreePending();a.handsFreeJob=a.lifecycleScope.launch{delay(1000);if(handsfreeLoop&&!busy)a.requestVoice{heard->a.handsFreeJob=null;if(heard.isBlank())announce("No speech recognized. Hands-free listening stopped.")else{input=heard;send()}}}}};a.speechRate(speechRate);a.onImageBatchState={loading,count->imageBatchCount=(imageBatchCount+(if(loading)count else -count)).coerceAtLeast(0)};a.onImages={encoded->val maximum=a.maxPhotosPerTurn();val accepted=encoded.take((maximum-images.size).coerceAtLeast(0));images=images+accepted;if(accepted.isNotEmpty())announce("${images.size} ${if(images.size==1)"photo" else "photos"} attached");if(accepted.size<encoded.size)announce("RAM Saver allows up to $maximum photos per message")};a.onImage={val maximum=a.maxPhotosPerTurn();if(images.size<maximum){images=images+it;announce("${images.size} ${if(images.size==1)"photo" else "photos"} attached")}else announce("RAM Saver allows up to $maximum photos per message")};a.onQuickImage={photo->Log.i("LanternPhotoFlow","quick_callback chars=${photo.length} promptPresent=${!a.quickPrompt.isNullOrBlank()}");a.cancelHandsFreePending();images=listOf(photo);input=a.quickPrompt?:"Describe what is shown in this image clearly and concisely, including any visible text, labels, or important details.";a.quickPrompt=null;a.lifecycleScope.launch{delay(50);send()}};a.onQuickImages={photos->a.cancelHandsFreePending();images=photos.take(a.maxPhotosPerTurn());input="Describe what is shown in these images clearly and concisely, including visible text, labels, and important details.";a.lifecycleScope.launch{delay(50);send()}};a.initialText?.let{input=it;a.initialText=null};a.initialImage?.let{a.process(it,false);a.initialImage=null};if(a.initialImages.isNotEmpty())a.processSharedImages(a.initialImages);a.initialImages=emptyList()
     if(ServerStartupPolicy.shouldClearPersistedUrl(storedServerUrl,storedServerUrlExplicit,initialSavedServers.map{it.base})){
      prefs.edit().remove("url").putBoolean("server_url_explicitly_configured",false).apply()
      Log.i("LanternNetwork","startup migration removed an unconfigured legacy or invalid server URL")
@@ -2341,7 +2466,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
   announce("New chat started")
 },modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="New chat"}){Icon(Icons.Default.Add,"New chat")};IconButton(onClick={screen=LanternScreen.HISTORY},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Chat history"}){Icon(Icons.Default.History,"History")};IconButton(onClick={screen=LanternScreen.SERVER_SETUP},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Server setup"}){Icon(Icons.Default.Dns,"Server setup")};IconButton(onClick={screen=LanternScreen.SETTINGS},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Settings"}){Icon(Icons.Default.Settings,"Settings")};IconButton(onClick={a.exportText=turns.joinToString("\n\n"){"You: ${it.user}\n\nLantern: ${it.answer}"};a.export.launch("lantern-chat.txt")},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Export chat"}){Icon(Icons.Default.FileDownload,"Export")}}})}){padding->
   when(screen){
-   LanternScreen.CHAT->ChatScreenContent(turns,input,{input=it},images,imageBatchCount,{images=it},attachedAudio,attachedAudioSecs,{attachedAudio=null;attachedAudioSecs=0},recordingAudio,voiceInputActive,connectionBanner,::reconnectNow,reconnectRequiresUserAction,busy,liveStatus,liveSpeed,showSpeed,showOcr,speakSpeed,stripThinkFromTts,quickChat,requestError,speaking,activeServerDisplayName(),model,{if(models.isNotEmpty()){modelReturnScreen=LanternScreen.CHAT;screen=LanternScreen.SELECT_MODEL}else{connectAndLoadModels(base,key,navigateOnSuccess=true,fromScreen=LanternScreen.CHAT)}},a,::send,{index->val selected=turns.getOrNull(index)?:return@ChatScreenContent;a.lifecycleScope.launch(Dispatchers.IO){val restored=runCatching{val restoredImages=selected.images.ifEmpty{selected.image?.let(::listOf).orEmpty()}+selected.imageReferences.map{a.readAttachmentBase64(it)};val restoredAudio=selected.audio?:selected.audioReference?.let{a.readAttachmentBase64(it)};restoredImages to restoredAudio};withContext(Dispatchers.Main){restored.onSuccess{(restoredImages,restoredAudio)->turns=turns.take(index);input=selected.user;images=restoredImages;attachedAudio=restoredAudio;requestError=null;send()}.onFailure{announce("Could not restore the selected attachments: ${it.message}")}}}},{index,instruction->val selected=turns.getOrNull(index)?:return@ChatScreenContent;turns=turns.take(index+1);images=emptyList();attachedAudio=null;input=instruction;requestError=null;send()},padding)
+   LanternScreen.CHAT->ChatScreenContent(turns,input,{input=it},images,imageBatchCount,{images=it},attachedAudio,attachedAudioSecs,{attachedAudio=null;attachedAudioSecs=0},recordingAudio,voiceInputActive,connectionBanner,::reconnectNow,reconnectRequiresUserAction,busy,liveStatus,liveSpeed,showSpeed,showOcr,showImagePreviews,speakSpeed,stripThinkFromTts,quickChat,requestError,speaking,activeServerDisplayName(),model,{if(models.isNotEmpty()){modelReturnScreen=LanternScreen.CHAT;screen=LanternScreen.SELECT_MODEL}else{connectAndLoadModels(base,key,navigateOnSuccess=true,fromScreen=LanternScreen.CHAT)}},a,::send,{index->val selected=turns.getOrNull(index)?:return@ChatScreenContent;a.lifecycleScope.launch(Dispatchers.IO){val restored=runCatching{val restoredImages=selected.images.ifEmpty{selected.image?.let(::listOf).orEmpty()}+selected.imageReferences.map{a.readAttachmentBase64(it)};val restoredAudio=selected.audio?:selected.audioReference?.let{a.readAttachmentBase64(it)};restoredImages to restoredAudio};withContext(Dispatchers.Main){restored.onSuccess{(restoredImages,restoredAudio)->turns=turns.take(index);input=selected.user;images=restoredImages;attachedAudio=restoredAudio;requestError=null;send()}.onFailure{announce("Could not restore the selected attachments: ${it.message}")}}}},{index,instruction->val selected=turns.getOrNull(index)?:return@ChatScreenContent;turns=turns.take(index+1);images=emptyList();attachedAudio=null;input=instruction;requestError=null;send()},padding)
     LanternScreen.HISTORY -> {
      LazyColumn(
       modifier = Modifier.fillMaxSize().padding(padding),
@@ -2743,13 +2868,22 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
     )
     LanternScreen.RAM_SAVER->{Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
      SettingsHeading("RAM Saver & performance")
-     SettingSwitch("Ultra-Low-RAM image mode","Limit image dimensions to 512 px instead of 1024 px",ultraLowRam,{ultraLowRam=it;saveSettings()})
-     SettingSwitch("Omit images from saved history","Keep a [Photo attached] placeholder to reduce storage",omitImages,{omitImages=it;saveSettings()})
-     SettingSwitch("Trim context to last 10 messages","Send only the recent conversation context",trimContext,{trimContext=it;saveSettings()})
+     Text("Photo processing. Smaller values reduce image memory and upload size, but can remove fine detail.")
+     Text("Maximum photo edge")
+     RamSaverPolicy.IMAGE_MAX_DIMENSIONS.forEach{edge->RadioButtonRow("$edge pixels",imageMaxDimension==edge){imageMaxDimension=edge;saveSettings()}}
+     Text("JPEG quality. Lower values make smaller uploads; 80 is the existing default.")
+     RamSaverPolicy.JPEG_QUALITY_OPTIONS.forEach{quality->RadioButtonRow("$quality percent",imageJpegQuality==quality){imageJpegQuality=quality;saveSettings()}}
+     Text("Maximum photos in one message")
+     RamSaverPolicy.MAX_IMAGES_OPTIONS.forEach{count->RadioButtonRow("$count ${if(count==1)"photo" else "photos"}",maxImagesPerTurn==count){maxImagesPerTurn=count;saveSettings()}}
+     SettingSwitch("Show photo previews","Turn off to avoid decoding and retaining preview bitmaps in the chat. Photos can still be sent to the model.",showImagePreviews,{showImagePreviews=it;saveSettings()})
+     SettingsHeading("Conversation memory")
+     Text("Limit the number of recent turns sent with each request. One turn is one user message and its reply. This reduces request size and model context use; it does not delete chat history.")
+     RamSaverPolicy.CONTEXT_TURN_OPTIONS.forEach{count->RadioButtonRow(if(count==0)"All turns" else "$count recent turns",contextTurnLimit==count){contextTurnLimit=count;saveSettings()}}
+     SettingSwitch("Omit images from saved history","Keep a [Photo attached] placeholder in the legacy history mirror to reduce preferences storage. SQLite keeps the original attachments.",omitImages,{omitImages=it;saveSettings()})
      SettingSwitch("Show generation speed","Display estimated tokens per second",showSpeed,{showSpeed=it;saveSettings()})
      SettingSwitch("Show Read Text camera button","Add an OCR-focused camera action to chat",showOcr,{showOcr=it;saveSettings()})
      SettingSwitch("Keep screen awake during responses","Keep the display on while chat is visible. Android Doze can still suspend background network access; this does not guarantee a connection after the screen is off.",keepAwake,{keepAwake=it;saveSettings()})
-     Button(onClick={a.clearPhotoCache();announce("Temporary photo cache cleared")},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Clear temporary photo cache"}){Text("Clear Temporary Photo Cache")}
+     Button(onClick={a.clearPhotoCache();announce("Temporary photo cache cleared")},enabled=imageBatchCount==0,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Clear temporary photo cache"}){Text("Clear Temporary Photo Cache")}
     }}
    LanternScreen.CAMERA_SETTINGS->{Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){SettingsHeading("Capture Countdown Timer");Text("A countdown before a camera capture. Each remaining second is announced and signaled with a subtle tick.");listOf(0 to "Off",3 to "3 seconds",5 to "5 seconds",10 to "10 seconds").forEach{(value,label)->RadioButtonRow(label,cameraCountdown==value){cameraCountdown=value;saveSettings()}};SettingSwitch("Vibrate on photo capture and attachment","Use a short haptic pulse when a photo is taken or attached",cameraHaptics,{cameraHaptics=it;saveSettings()});SettingSwitch("Volume button shutter","Use Volume Up or Volume Down to capture while the camera is open",volumeShutter,{volumeShutter=it;saveSettings()});SettingSwitch("Single-image mode for OpenAI servers","Send only one photo per turn to OpenAI-compatible servers that limit images",singleImageOpenAi,{singleImageOpenAi=it;saveSettings()})}}
    LanternScreen.FOCUS_ASSIST->{Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){Text("Tap an area in the camera preview to focus there. Lantern also uses the camera focus state and image analysis to guide capture.");SettingSwitch("Guided Focus Cues","Announce when focus is searching or locked",focusCues,{focusCues=it;saveSettings()});SettingSwitch("Focus Lock Haptic","Use a gentle vibration when camera focus locks",focusHaptic,{focusHaptic=it;saveSettings()});SettingSwitch("Focus Lock Speech","Speak brief focus status updates",focusSpeech,{focusSpeech=it;saveSettings()});SettingSwitch("Auto Torch in Low Light","Turn on the camera flashlight when the preview is dark",autoTorch,{autoTorch=it;saveSettings()})}}
@@ -2825,7 +2959,11 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
        tokens.all{hay.contains(it)}
       }
       LaunchedEffect(voiceQuery,filteredVoices.size){
-       if(voiceQuery.isNotBlank())announce("${filteredVoices.size} ${if(filteredVoices.size==1)"voice" else "voices"} found")
+       if(voiceQuery.isNotBlank()){
+        // Avoid interrupting TalkBack on every keystroke; announce the settled result count.
+        delay(450)
+        announce("${filteredVoices.size} ${if(filteredVoices.size==1)"voice" else "voices"} found")
+       }
       }
       Column(
        Modifier.fillMaxSize().padding(padding).padding(16.dp),
@@ -2899,7 +3037,7 @@ private fun upsertSavedServer(list:List<SavedServer>,base:String,key:String,back
    LanternScreen.BACKUP->{Column(Modifier.fillMaxSize().padding(padding).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){Text("Export server, speech, camera, accessibility, prompt presets, RAM Saver, and assistant preferences to a portable JSON file. API keys and server credentials are deliberately excluded. Existing keys on this device are retained for matching saved-server addresses when importing.");SettingSwitch("Include Chat History (text only)","Include saved conversations as text; image and audio payloads are omitted",includeChatHistoryBackup,{includeChatHistoryBackup=it;a.includeHistoryInBackup=it});Button(onClick={a.includeHistoryInBackup=includeChatHistoryBackup;a.exportBackup.launch("lantern-settings.json")},modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Export credential-free Lantern settings as JSON"}){Text("Export Settings (No Credentials)")};OutlinedButton(onClick={a.importBackup.launch(arrayOf("application/json","text/json"))},enabled=!busy,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).semantics{contentDescription="Import credential-free settings from JSON; server keys are not imported"}){Text("Import / Restore Settings")}}}
  }
 }
-if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null},title={Text(if(a.ttsInitializationError)"Speech engine needs attention" else "Permission or service needed")},text={Text(permissionIssue!!)},confirmButton={if(a.ttsInitializationError)TextButton(onClick={permissionIssue=null;screen=LanternScreen.TTS}){Text("Open Speech Settings")}else TextButton(onClick={permissionIssue=null;a.openAppSettings()}){Text("Open App Settings")}},dismissButton={TextButton(onClick={permissionIssue=null}){Text("Close")}})
+if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null;a.clearVoiceInputSettingsRequired()},title={Text(if(a.ttsInitializationError)"Speech engine needs attention" else "Permission or service needed")},text={Text(permissionIssue!!)},confirmButton={when{a.voiceInputSettingsRequired->TextButton(onClick={permissionIssue=null;a.openVoiceInputSettings()}){Text("Open Voice Input Settings")};a.ttsInitializationError->TextButton(onClick={permissionIssue=null;a.clearVoiceInputSettingsRequired();screen=LanternScreen.TTS}){Text("Open Speech Settings")};else->TextButton(onClick={permissionIssue=null;a.openAppSettings()}){Text("Open App Settings")}}},dismissButton={TextButton(onClick={permissionIssue=null;a.clearVoiceInputSettingsRequired()}){Text("Close")}})
 }
 
 @Composable private fun KoboldCppSettingsScreen(
@@ -3022,13 +3160,30 @@ if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null},tit
   Text(label)
  }
 }
+private fun decodePhotoPreview(bytes:ByteArray):Bitmap?{
+ val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+ BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
+ if(bounds.outWidth<=0||bounds.outHeight<=0)return null
+ var sample=1
+ while(maxOf(bounds.outWidth,bounds.outHeight)/sample>RamSaverPolicy.PREVIEW_MAX_DIMENSION)sample*=2
+ return BitmapFactory.decodeByteArray(bytes,0,bytes.size,BitmapFactory.Options().apply{inSampleSize=sample;inPreferredConfig=Bitmap.Config.RGB_565})
+}
+private fun decodeBase64PhotoPreview(photo:String):Bitmap? = runCatching{decodePhotoPreview(Base64.decode(photo,Base64.DEFAULT))}.getOrNull()
+
+@Composable private fun InlineImagePreview(photo:String,description:String,modifier:Modifier){
+ val bitmap by produceState<Bitmap?>(initialValue=null,photo){
+  value=withContext(Dispatchers.IO){decodeBase64PhotoPreview(photo)}
+ }
+ bitmap?.let{Image(it.asImageBitmap(),description,modifier)}
+}
+
 @Composable private fun StoredImagePreview(reference:StoredAttachmentReference,index:Int,a:MainActivity,modifier:Modifier){
  val bitmap by produceState<Bitmap?>(initialValue=null,reference){
-  value=withContext(Dispatchers.IO){runCatching{val bytes=a.readAttachmentBytes(reference);BitmapFactory.decodeByteArray(bytes,0,bytes.size)}.getOrNull()}
+  value=withContext(Dispatchers.IO){runCatching{decodePhotoPreview(a.readAttachmentBytes(reference))}.getOrNull()}
  }
  bitmap?.let{Image(it.asImageBitmap(),"Attached photo $index",modifier)}
 }
-@Composable private fun ChatScreenContent(turns:List<Turn>,input:String,onInput:(String)->Unit,images:List<String>,imageBatchCount:Int,onImages:(List<String>)->Unit,attachedAudio:String?,attachedAudioSecs:Int,onRemoveAudio:()->Unit,recordingAudio:Boolean,voiceInputActive:Boolean,connectionBanner:String,onReconnectNow:()->Unit,reconnectRequiresUserAction:Boolean,busy:Boolean,status:String,liveSpeed:String,showSpeed:Boolean,showOcr:Boolean,speakStatsEnabled:Boolean,stripThinkFromTts:Boolean,quickChat:Boolean,error:String?,speaking:Boolean,serverName:String,selectedModel:String,onChangeModel:()->Unit,a:MainActivity,onSend:()->Unit,onRegenerate:(Int)->Unit,onModify:(Int,String)->Unit,padding:PaddingValues){
+@Composable private fun ChatScreenContent(turns:List<Turn>,input:String,onInput:(String)->Unit,images:List<String>,imageBatchCount:Int,onImages:(List<String>)->Unit,attachedAudio:String?,attachedAudioSecs:Int,onRemoveAudio:()->Unit,recordingAudio:Boolean,voiceInputActive:Boolean,connectionBanner:String,onReconnectNow:()->Unit,reconnectRequiresUserAction:Boolean,busy:Boolean,status:String,liveSpeed:String,showSpeed:Boolean,showOcr:Boolean,showImagePreviews:Boolean,speakStatsEnabled:Boolean,stripThinkFromTts:Boolean,quickChat:Boolean,error:String?,speaking:Boolean,serverName:String,selectedModel:String,onChangeModel:()->Unit,a:MainActivity,onSend:()->Unit,onRegenerate:(Int)->Unit,onModify:(Int,String)->Unit,padding:PaddingValues){
  val ctx=LocalContext.current;var attachMenu by remember{mutableStateOf(false)};var modifyIndex by remember{mutableIntStateOf(-1)};var sendAfterVoiceStop by remember{mutableStateOf(false)}
  fun submitComposer(){if(voiceInputActive){sendAfterVoiceStop=true;a.stopVoiceInput()}else onSend()}
  val modelLabel=selectedModel.ifBlank{"No model selected"}
@@ -3054,7 +3209,7 @@ if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null},tit
     }
    }
   }
- },bottomBar={Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal=10.dp,vertical=6.dp)){if(imageBatchCount>0)Text("Preparing $imageBatchCount photos…",Modifier.fillMaxWidth().semantics{contentDescription="Preparing $imageBatchCount photos";liveRegion=LiveRegionMode.Polite}.padding(8.dp));if(recordingAudio)Button(onClick={a.stopWavRecording()},colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.error),modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).padding(bottom=6.dp).semantics{contentDescription="Stop audio recording"}){Text("Stop Recording")};if(attachedAudio!=null)Row(Modifier.fillMaxWidth().padding(bottom=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Text("Audio clip (${attachedAudioSecs}s WAV)",Modifier.semantics{contentDescription="Audio clip attached, $attachedAudioSecs seconds"},style=MaterialTheme.typography.bodyMedium);TextButton(onClick=onRemoveAudio,modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Remove attached audio clip"}){Text("Remove audio")}};if(images.isNotEmpty())Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){Text("${images.size} attached",Modifier.semantics{contentDescription="${images.size} photos attached"});images.forEachIndexed{index,photo->val preview=remember(photo){runCatching{Base64.decode(photo,Base64.DEFAULT)}.getOrNull()?.let{bytes->BitmapFactory.decodeByteArray(bytes,0,bytes.size)}};if(preview!=null)Image(preview.asImageBitmap(),"Attached photo ${index+1}",Modifier.size(64.dp).padding(4.dp).clip(RoundedCornerShape(8.dp)))};TextButton(onClick={onImages(emptyList());a.quickPrompt=null},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Remove all attached photos"}){Text("Remove all")}};Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)),verticalAlignment=Alignment.CenterVertically){Box{IconButton(onClick={attachMenu=true},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Add attachment"}){Icon(Icons.Default.Add,"Add attachment")};DropdownMenu(attachMenu,{attachMenu=false}){DropdownMenuItem(text={Text("Take Photo")},onClick={attachMenu=false;a.requestCamera(quick=false,maxPhotos=(4-images.size).coerceAtLeast(1))});DropdownMenuItem(text={Text("Choose from Gallery")},onClick={attachMenu=false;a.gallery.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))});DropdownMenuItem(text={Text("Attach Text or Markdown")},onClick={attachMenu=false;a.textFile.launch(arrayOf("text/plain","text/markdown","text/x-markdown","application/octet-stream"))});DropdownMenuItem(text={Text(if(recordingAudio)"Stop Recording" else "Record Audio")},onClick={attachMenu=false;a.requestAudioRecording()})}};IconButton(onClick={a.requestCamera("Describe what is shown in this image clearly and concisely, including any visible text, labels, or important details.",true)},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Describe photo"}){Icon(Icons.Default.CameraAlt,"Describe photo")};if(showOcr)IconButton(onClick={a.requestCamera("Read all visible text in this image verbatim, in logical reading order, without extra commentary.",true)},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Read Text OCR: capture visible text"}){Icon(Icons.Default.TextFields,"Read Text")};BasicTextField(
+ },bottomBar={Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal=10.dp,vertical=6.dp)){if(imageBatchCount>0)Text("Preparing $imageBatchCount photos…",Modifier.fillMaxWidth().semantics{contentDescription="Preparing $imageBatchCount photos";liveRegion=LiveRegionMode.Polite}.padding(8.dp));if(recordingAudio)Button(onClick={a.stopWavRecording()},colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.error),modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).padding(bottom=6.dp).semantics{contentDescription="Stop audio recording"}){Text("Stop Recording")};if(attachedAudio!=null)Row(Modifier.fillMaxWidth().padding(bottom=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Text("Audio clip (${attachedAudioSecs}s WAV)",Modifier.semantics{contentDescription="Audio clip attached, $attachedAudioSecs seconds"},style=MaterialTheme.typography.bodyMedium);TextButton(onClick=onRemoveAudio,modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Remove attached audio clip"}){Text("Remove audio")}};if(images.isNotEmpty())Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){Text("${images.size} attached",Modifier.semantics{contentDescription="${images.size} photos attached"});if(showImagePreviews)images.forEachIndexed{index,photo->InlineImagePreview(photo,"Attached photo ${index+1}",Modifier.size(64.dp).padding(4.dp).clip(RoundedCornerShape(8.dp)))};TextButton(onClick={onImages(emptyList());a.quickPrompt=null},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Remove all attached photos"}){Text("Remove all")}};Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)),verticalAlignment=Alignment.CenterVertically){Box{IconButton(onClick={attachMenu=true},enabled=imageBatchCount==0,modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Add attachment"}){Icon(Icons.Default.Add,"Add attachment")};DropdownMenu(attachMenu,{attachMenu=false}){DropdownMenuItem(text={Text("Take Photo")},onClick={attachMenu=false;a.requestCamera(quick=false,maxPhotos=a.maxPhotosPerTurn()-images.size)});DropdownMenuItem(text={Text("Choose from Gallery")},onClick={attachMenu=false;a.launchGallery((a.maxPhotosPerTurn()-images.size).coerceAtLeast(0))});DropdownMenuItem(text={Text("Attach Text or Markdown")},onClick={attachMenu=false;a.textFile.launch(arrayOf("text/plain","text/markdown","text/x-markdown","application/octet-stream"))});DropdownMenuItem(text={Text(if(recordingAudio)"Stop Recording" else "Record Audio")},onClick={attachMenu=false;a.requestAudioRecording()})}};IconButton(onClick={a.requestCamera("Describe what is shown in this image clearly and concisely, including any visible text, labels, or important details.",true)},enabled=imageBatchCount==0,modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Describe photo"}){Icon(Icons.Default.CameraAlt,"Describe photo")};if(showOcr)IconButton(onClick={a.requestCamera("Read all visible text in this image verbatim, in logical reading order, without extra commentary.",true)},enabled=imageBatchCount==0,modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Read Text OCR: capture visible text"}){Icon(Icons.Default.TextFields,"Read Text")};BasicTextField(
  value=input,
  onValueChange={a.cancelHandsFreePending();if(speaking)a.stopSpeak();onInput(it)},
  modifier=Modifier.weight(1f).heightIn(min=48.dp).padding(8.dp).semantics{contentDescription="Message input"},
@@ -3066,7 +3221,11 @@ if(permissionIssue!=null)AlertDialog(onDismissRequest={permissionIssue=null},tit
  ),
  singleLine=false,
  decorationBox={inner->Box(contentAlignment=Alignment.CenterStart){if(input.isEmpty())Text("Message",modifier=Modifier.clearAndSetSemantics{});inner()}}
-);if(voiceInputActive)Text("Voice input is active. Pause whenever you need. Tap the microphone button to keep the words in the message, or Send to stop and submit them.",Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=4.dp).semantics{liveRegion=LiveRegionMode.Polite;contentDescription="Voice input active. You may pause. Microphone stops and keeps the transcript. Send stops and sends the transcript."});IconButton(onClick={if(voiceInputActive){a.stopVoiceInput()}else{a.cancelHandsFreePending();if(speaking)a.stopSpeak();a.requestVoice{heard->val updated=if(input.isBlank())heard else "$input $heard";onInput(updated);if(sendAfterVoiceStop){sendAfterVoiceStop=false;a.lifecycleScope.launch{delay(100);onSend()}}else if(quickChat){a.lifecycleScope.launch{delay(100);onSend()}}}}},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription=if(voiceInputActive)"Stop voice input and keep captured speech" else "Start voice input"}){Icon(if(voiceInputActive)Icons.Default.Stop else Icons.Default.Mic,if(voiceInputActive)"Stop voice input" else "Voice input")};IconButton(onClick={submitComposer()},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription=when{voiceInputActive->"Stop voice input and send captured speech";busy->"Stop generation";recordingAudio->"Stop recording";imageBatchCount>0->"Preparing photos";else->"Send message"}}){Icon(if(busy||recordingAudio||voiceInputActive)Icons.Default.Stop else Icons.Default.Send,if(busy||recordingAudio||voiceInputActive)"Stop" else "Send")}}}},content={contentPadding->LazyColumn(Modifier.fillMaxSize().padding(contentPadding).padding(horizontal=14.dp),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(vertical=14.dp)){if(turns.isEmpty())item{Text("Chat with a local model through Lantern.",Modifier.padding(16.dp))};if(busy)item{Column(Modifier.fillMaxWidth().padding(8.dp)){Text(status,Modifier.semantics{liveRegion=LiveRegionMode.Polite},style=MaterialTheme.typography.titleMedium);if(showSpeed&&liveSpeed.isNotBlank())Text(liveSpeed)}};if(error!=null)item{Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.errorContainer)){Text(error,Modifier.padding(16.dp).semantics{liveRegion=LiveRegionMode.Polite},color=MaterialTheme.colorScheme.onErrorContainer)}};itemsIndexed(turns){index,turn->Column(Modifier.fillMaxWidth()){Surface(color=MaterialTheme.colorScheme.secondaryContainer,shape=RoundedCornerShape(20.dp),modifier=Modifier.align(Alignment.End).widthIn(max=340.dp)){Column(Modifier.padding(14.dp)){turn.images.ifEmpty{turn.image?.let(::listOf).orEmpty()}.forEachIndexed{photoIndex,photo->val bitmap=remember(photo){runCatching{Base64.decode(photo,Base64.DEFAULT)}.getOrNull()?.let{bytes->BitmapFactory.decodeByteArray(bytes,0,bytes.size)}};if(bitmap!=null)Image(bitmap.asImageBitmap(),"Attached photo ${photoIndex+1}",Modifier.sizeIn(maxWidth=220.dp,maxHeight=180.dp).clip(RoundedCornerShape(12.dp)))};turn.imageReferences.forEachIndexed{photoIndex,reference->StoredImagePreview(reference,turn.images.size+photoIndex+1,a,Modifier.sizeIn(maxWidth=220.dp,maxHeight=180.dp).clip(RoundedCornerShape(12.dp)))};Text(turn.user)}};Surface(color=MaterialTheme.colorScheme.surfaceVariant,shape=RoundedCornerShape(18.dp),modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp)){val parsed=parseThink(turn.answer);var thinkExpanded by remember(index,turn.answer.length){mutableStateOf(false)};if(parsed.thinkText.isNotBlank()){TextButton(onClick={thinkExpanded=!thinkExpanded},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription=if(thinkExpanded)"Hide thinking process" else "Show thinking process";stateDescription=if(thinkExpanded)"Expanded" else "Collapsed"}){Text(if(thinkExpanded)"Hide thinking" else "Show thinking")};if(thinkExpanded){Text(parsed.thinkText,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(bottom=8.dp))}};Text(
+);IconButton(onClick={if(voiceInputActive){a.stopVoiceInput()}else{a.cancelHandsFreePending();if(speaking)a.stopSpeak();a.requestVoice{heard->val updated=if(input.isBlank())heard else "$input $heard";onInput(updated);if(sendAfterVoiceStop){sendAfterVoiceStop=false;a.lifecycleScope.launch{delay(100);onSend()}}else if(quickChat){a.lifecycleScope.launch{delay(100);onSend()}}}}},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription=if(voiceInputActive)"Stop voice input and keep captured speech" else "Start voice input"}){Icon(if(voiceInputActive)Icons.Default.Stop else Icons.Default.Mic,if(voiceInputActive)"Stop voice input" else "Voice input")};IconButton(onClick={submitComposer()},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription=when{voiceInputActive->"Stop voice input and send captured speech";busy->"Stop generation";recordingAudio->"Stop recording";imageBatchCount>0->"Preparing photos";else->"Send message"}}){Icon(if(busy||recordingAudio||voiceInputActive)Icons.Default.Stop else Icons.Default.Send,if(busy||recordingAudio||voiceInputActive)"Stop" else "Send")}};if(voiceInputActive)Text("Voice input is active. Pause whenever you need. Use Stop voice input to keep the captured words in the message, or Stop and send to submit them.",Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=4.dp).semantics{liveRegion=LiveRegionMode.Polite;contentDescription="Voice input active. You may pause. Stop voice input keeps the captured speech in the message. Stop voice input and send submits the captured speech."});}},content={contentPadding->LazyColumn(Modifier.fillMaxSize().padding(contentPadding).padding(horizontal=14.dp),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(vertical=14.dp)){if(turns.isEmpty())item{Text("Chat with a local model through Lantern.",Modifier.padding(16.dp))};if(busy)item{Column(Modifier.fillMaxWidth().padding(8.dp)){Text(status,Modifier.semantics{liveRegion=LiveRegionMode.Polite},style=MaterialTheme.typography.titleMedium);if(showSpeed&&liveSpeed.isNotBlank())Text(liveSpeed)}};if(error!=null)item{Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.errorContainer)){Text(error,Modifier.padding(16.dp).semantics{liveRegion=LiveRegionMode.Polite},color=MaterialTheme.colorScheme.onErrorContainer)}};itemsIndexed(turns){index,turn->Column(Modifier.fillMaxWidth()){Surface(color=MaterialTheme.colorScheme.secondaryContainer,shape=RoundedCornerShape(20.dp),modifier=Modifier.align(Alignment.End).widthIn(max=340.dp)){Column(Modifier.padding(14.dp)){
+ Text("You said",style=MaterialTheme.typography.labelMedium,modifier=Modifier.semantics{heading()})
+ if(showImagePreviews){turn.images.ifEmpty{turn.image?.let(::listOf).orEmpty()}.forEachIndexed{photoIndex,photo->InlineImagePreview(photo,"Attached photo ${photoIndex+1}",Modifier.sizeIn(maxWidth=220.dp,maxHeight=180.dp).clip(RoundedCornerShape(12.dp)))};turn.imageReferences.forEachIndexed{photoIndex,reference->StoredImagePreview(reference,turn.images.size+photoIndex+1,a,Modifier.sizeIn(maxWidth=220.dp,maxHeight=180.dp).clip(RoundedCornerShape(12.dp)))}}else if(turn.images.isNotEmpty()||turn.image!=null||turn.imageReferences.isNotEmpty()){Text("Photo attached")};Text(turn.user)}};Surface(color=MaterialTheme.colorScheme.surfaceVariant,shape=RoundedCornerShape(18.dp),modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp)){
+ Text("Lantern response",style=MaterialTheme.typography.labelMedium,modifier=Modifier.semantics{heading()})
+ val parsed=parseThink(turn.answer);var thinkExpanded by remember(index,turn.answer.length){mutableStateOf(false)};if(parsed.thinkText.isNotBlank()){TextButton(onClick={thinkExpanded=!thinkExpanded},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription=if(thinkExpanded)"Hide thinking process" else "Show thinking process";stateDescription=if(thinkExpanded)"Expanded" else "Collapsed"}){Text(if(thinkExpanded)"Hide thinking" else "Show thinking")};if(thinkExpanded){Text(parsed.thinkText,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(bottom=8.dp))}};Text(
  parsed.visibleText.ifBlank{if(busy&&index==turns.lastIndex)status else ""},
  Modifier.semantics{
   // Keep the actual response text in the native Compose semantics tree.
@@ -3707,9 +3866,9 @@ private suspend fun checkOllamaRam(base:String,apiProtocol:String):String=withCo
   lines.joinToString("\n")
  } finally { c.disconnect() }
 }
-private suspend fun chat(base:String,model:String,key:String,apiProtocol:String,history:List<Turn>,systemPrompt:String,trimContext:Boolean,noThinkMode:Boolean,singleImageOpenAi:Boolean,ollamaContext:String,ollamaKeepAlive:String,resolveAttachment:(StoredAttachmentReference)->String,onConnect:(Call)->Unit,onActivity:()->Unit,onToken:suspend(String)->Unit){
+private suspend fun chat(base:String,model:String,key:String,apiProtocol:String,history:List<Turn>,systemPrompt:String,contextTurnLimit:Int,noThinkMode:Boolean,singleImageOpenAi:Boolean,ollamaContext:String,ollamaKeepAlive:String,resolveAttachment:(StoredAttachmentReference)->String,onConnect:(Call)->Unit,onActivity:()->Unit,onToken:suspend(String)->Unit){
  ServerUrlValidator.requireSafeConnectionTransport(base)
- val context=if(trimContext)history.takeLast(10)else history;val ollama=apiProtocol=="ollama";val hasAudio=context.any{!it.audio.isNullOrBlank()||it.audioReference!=null};val useNativeOllama=ollama&&!hasAudio;val effectiveSystem=if(noThinkMode&&systemPrompt.isNotBlank())"$systemPrompt\n/no_think" else systemPrompt;val messages=JSONArray().put(JSONObject().put("role","system").put("content",effectiveSystem))
+ val context=RamSaverPolicy.context(history,contextTurnLimit);val ollama=apiProtocol=="ollama";val hasAudio=context.any{!it.audio.isNullOrBlank()||it.audioReference!=null};val useNativeOllama=ollama&&!hasAudio;val effectiveSystem=if(noThinkMode&&systemPrompt.isNotBlank())"$systemPrompt\n/no_think" else systemPrompt;val messages=JSONArray().put(JSONObject().put("role","system").put("content",effectiveSystem))
  var totalSentImages=0
   var totalAttachmentBase64Chars=0L
   var totalTextChars=systemPrompt.length.toLong()

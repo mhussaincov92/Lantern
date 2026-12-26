@@ -52,6 +52,22 @@ class MainActivityVoiceRecognitionLifecycleTest {
     }
 
     @Test
+    fun partialPhraseIsPreservedAcrossRecognitionTimeoutAndRestart() {
+        val transcript = VoiceTranscriptAccumulator()
+        transcript.appendSegment("The first part was finalised")
+
+        // ERROR_NO_MATCH / ERROR_SPEECH_TIMEOUT may arrive after partial results.
+        // The Activity commits that phrase before it starts another segment.
+        transcript.appendFinal("and this phrase was still partial")
+        transcript.appendSegment("partial but recognition has restarted")
+
+        assertEquals(
+            "The first part was finalised and this phrase was still partial but recognition has restarted",
+            transcript.value
+        )
+    }
+
+    @Test
     fun clearingARequestRemovesOnlyThatRequestsTranscript() {
         val transcript = VoiceTranscriptAccumulator()
         transcript.appendSegment("First request")

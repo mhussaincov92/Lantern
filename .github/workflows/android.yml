@@ -10,8 +10,10 @@ on:
       - fix/voice-input-and-discovery
   pull_request:
     branches:
+      - perf/android-ram-saver
       - main
       - fix/assistant-security-hardening
+      - fix/voice-input-and-discovery
   workflow_dispatch:
 
 permissions:
