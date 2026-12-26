@@ -129,7 +129,7 @@ class MainActivity:ComponentActivity(){
  val currentTtsVoiceName:String?
   get() = if(::tts.isInitialized)runCatching{tts.voice?.name}.getOrNull() else null
  var onTtsCatalogChanged:(()->Unit)?=null
- private var pendingVoice:((String)->Unit)?=null;private var voiceRecognitionActive=false;private var voiceStopRequested=false;private var voiceCuePlayed=false;private var voiceUseCustomAudio=false;private val voiceTranscript=VoiceTranscriptAccumulator();private var voicePartialText:String?=null;private var voiceManagedMicrophoneFallbackAttempted=false;private var speechRecognizer:SpeechRecognizer?=null;private var voiceAudioSource:VoiceAudioSource?=null;private var voiceAudioJob:Job?=null;private var voiceFinishJob:Job?=null;private var pendingAudioRecord=false;private var pendingCameraPrompt:String?=null;private var pendingCameraQuick=false;private var pendingCameraMaxPhotos=4;private var pendingGalleryMaxPhotos=4;private var pendingScan:(()->Unit)?=null;var voiceInputSettingsRequired=false;private set;var ttsInitializationError=false
+ private var pendingVoice:((String)->Unit)?=null;private var pendingVoicePreview:((String)->Unit)?=null;private var voiceRecognitionActive=false;private var voiceStopRequested=false;private var voiceCuePlayed=false;private var voiceUseCustomAudio=false;private val voiceTranscript=VoiceTranscriptAccumulator();private var voicePartialText:String?=null;private var voiceManagedMicrophoneFallbackAttempted=false;private var speechRecognizer:SpeechRecognizer?=null;private var voiceAudioSource:VoiceAudioSource?=null;private var voiceAudioJob:Job?=null;private var voiceFinishJob:Job?=null;private var pendingAudioRecord=false;private var pendingCameraPrompt:String?=null;private var pendingCameraQuick=false;private var pendingCameraMaxPhotos=4;private var pendingGalleryMaxPhotos=4;private var pendingScan:(()->Unit)?=null;var voiceInputSettingsRequired=false;private set;var ttsInitializationError=false
  var handsFreeJob:Job?=null
  private var voiceRestartJob:Job?=null
  private var audioRecordJob:Job?=null
@@ -531,7 +531,7 @@ class MainActivity:ComponentActivity(){
   else{announce("Lantern needs camera permission to take a photo.");cameraPermission.launch(Manifest.permission.CAMERA)}
  }
  private fun launchCamera(){quickPrompt=pendingCameraPrompt;pendingCameraPrompt=null;cameraScreen.launch(Intent(this,CameraActivity::class.java).putExtra("max_photos",if(pendingCameraQuick)1 else pendingCameraMaxPhotos))}
- fun requestVoice(cb:(String)->Unit){
+ fun requestVoice(onPartial:((String)->Unit)?=null,cb:(String)->Unit){
   if(isRecordingAudioFlag){
    announce("Stop the current audio recording before starting voice input.")
    return
@@ -556,6 +556,7 @@ class MainActivity:ComponentActivity(){
   voiceCuePlayed=false
   voiceUseCustomAudio=Build.VERSION.SDK_INT>=33
   pendingVoice=cb
+  pendingVoicePreview=onPartial
   voiceRecognitionActive=true
   onVoiceInputState?.invoke(true)
   if(ContextCompat.checkSelfPermission(this,Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){
@@ -564,6 +565,11 @@ class MainActivity:ComponentActivity(){
    announce("Lantern needs microphone permission for voice input.")
    microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
   }
+ }
+
+ private fun publishVoicePreview(){
+  if(!voiceRecognitionActive||voiceStopRequested)return
+  pendingVoicePreview?.invoke(voiceTranscript.preview(voicePartialText))
  }
 
  private fun launchVoice(){
@@ -610,6 +616,7 @@ class MainActivity:ComponentActivity(){
       voicePartialText=SpeechRecognitionResult.firstUsableTranscript(
        partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
       )
+      publishVoicePreview()
      }
      override fun onEvent(eventType:Int,params:Bundle?)=Unit
      override fun onSegmentResults(segmentResults:Bundle){
@@ -617,6 +624,8 @@ class MainActivity:ComponentActivity(){
        segmentResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
       )
       voiceTranscript.appendSegment(segment)
+      voicePartialText=null
+      publishVoicePreview()
      }
      override fun onEndOfSegmentedSession(){
       handleVoiceRecognitionEnd()
@@ -627,6 +636,7 @@ class MainActivity:ComponentActivity(){
       )
       voiceTranscript.appendFinal(finalText)
       voicePartialText=null
+      publishVoicePreview()
       handleVoiceRecognitionEnd()
      }
      override fun onError(error:Int){
@@ -643,6 +653,7 @@ class MainActivity:ComponentActivity(){
        // with Android's normal microphone-managed recognition path.
        voiceTranscript.appendFinal(voicePartialText)
        voicePartialText=null
+       publishVoicePreview()
        voiceManagedMicrophoneFallbackAttempted=true
        voiceUseCustomAudio=false
        Log.w("LanternVoice","custom audio returned ERROR_CLIENT; retrying once with Android-managed microphone")
@@ -652,6 +663,7 @@ class MainActivity:ComponentActivity(){
        // Commit it before restarting so a long pause does not discard speech.
        voiceTranscript.appendFinal(voicePartialText)
        voicePartialText=null
+       publishVoicePreview()
        restartVoiceRecognitionSegment()
       }else{
        // A partial result can still be waiting outside the accumulator.
@@ -723,6 +735,7 @@ class MainActivity:ComponentActivity(){
   if(!voiceRecognitionActive)return
   voiceTranscript.appendFinal(voicePartialText)
   voicePartialText=null
+  publishVoicePreview()
   if(voiceStopRequested){
    finishVoiceInput()
   }else{
@@ -781,6 +794,7 @@ class MainActivity:ComponentActivity(){
   speechRecognizer=null
   val callback=pendingVoice
   pendingVoice=null
+  pendingVoicePreview=null
   voiceRecognitionActive=false
   onVoiceInputState?.invoke(false)
   voiceTranscript.appendFinal(voicePartialText)
@@ -3213,7 +3227,7 @@ private fun decodeBase64PhotoPreview(photo:String):Bitmap? = runCatching{decodeP
  input = input,
  onInputChange = { a.cancelHandsFreePending(); if(speaking) a.stopSpeak(); onInput(it) },
  voiceInputActive = voiceInputActive,
- onVoiceButtonClick = { if(voiceInputActive){a.stopVoiceInput()}else{a.cancelHandsFreePending();if(speaking)a.stopSpeak();a.requestVoice{heard->val updated=if(input.isBlank())heard else "$input $heard";onInput(updated);if(sendAfterVoiceStop){sendAfterVoiceStop=false;a.lifecycleScope.launch{delay(100);onSend()}}else if(quickChat){a.lifecycleScope.launch{delay(100);onSend()}}}} },
+ onVoiceButtonClick = { if(voiceInputActive){a.stopVoiceInput()}else{a.cancelHandsFreePending();if(speaking)a.stopSpeak();val originalDraft=input;a.requestVoice(onPartial={partial->onInput(VoiceTranscriptDraft.append(originalDraft,partial))}){heard->val updated=VoiceTranscriptDraft.append(originalDraft,heard);onInput(updated);if(sendAfterVoiceStop){sendAfterVoiceStop=false;a.lifecycleScope.launch{delay(100);onSend()}}else if(quickChat){a.lifecycleScope.launch{delay(100);onSend()}}}} },
  onSubmitClick = { submitComposer() },
  busy = busy,
  recordingAudio = recordingAudio,
