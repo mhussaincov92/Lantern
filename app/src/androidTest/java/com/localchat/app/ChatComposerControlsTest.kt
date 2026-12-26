@@ -1,0 +1,115 @@
+package com.localchat.app
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.fetchSemanticsNode
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+class ChatComposerControlsTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun idleComposerExposesMessageInputMicrophoneAndSend() {
+        composeRule.setContent {
+            MaterialTheme {
+                Box(Modifier.width(320.dp)) {
+                    ChatComposerControls(
+                        input = "",
+                        onInputChange = {},
+                        voiceInputActive = false,
+                        onVoiceButtonClick = {},
+                        onSubmitClick = {},
+                        busy = false,
+                        recordingAudio = false,
+                        imageBatchCount = 0,
+                        leadingActions = { crowdedLeadingActions() }
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Message input").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Start voice input")
+            .assertIsDisplayed()
+            .assertHasClickAction()
+        composeRule.onNodeWithContentDescription("Send message")
+            .assertIsDisplayed()
+            .assertHasClickAction()
+    }
+
+    @Test
+    fun activeVoiceInputKeepsComposerAndBothStopActionsVisibleOnNarrowWidth() {
+        var stopVoiceCalls = 0
+        var stopAndSendCalls = 0
+
+        composeRule.setContent {
+            MaterialTheme {
+                Box(Modifier.width(320.dp)) {
+                    ChatComposerControls(
+                        input = "",
+                        onInputChange = {},
+                        voiceInputActive = true,
+                        onVoiceButtonClick = { stopVoiceCalls++ },
+                        onSubmitClick = { stopAndSendCalls++ },
+                        busy = false,
+                        recordingAudio = false,
+                        imageBatchCount = 0,
+                        leadingActions = { crowdedLeadingActions() }
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithContentDescription("Message input").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Stop voice input and keep captured speech")
+            .assertIsDisplayed()
+            .assertHasClickAction()
+        composeRule.onNodeWithContentDescription("Stop voice input and send captured speech")
+            .assertIsDisplayed()
+            .assertHasClickAction()
+        composeRule.onNodeWithTag(VOICE_INPUT_STATUS_TEST_TAG).assertIsDisplayed()
+
+        val composerBounds = composeRule
+            .onNodeWithTag(CHAT_COMPOSER_ROW_TEST_TAG)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        val statusBounds = composeRule
+            .onNodeWithTag(VOICE_INPUT_STATUS_TEST_TAG)
+            .fetchSemanticsNode()
+            .boundsInRoot
+        assertTrue(
+            "Voice status must be laid out below the composer row, not inside it.",
+            statusBounds.top >= composerBounds.bottom
+        )
+
+        composeRule.onNodeWithContentDescription(
+            "Stop voice input and keep captured speech"
+        ).performClick()
+        composeRule.onNodeWithContentDescription(
+            "Stop voice input and send captured speech"
+        ).performClick()
+
+        assertTrue("Stop voice input callback should be invoked.", stopVoiceCalls == 1)
+        assertTrue("Stop and send callback should be invoked.", stopAndSendCalls == 1)
+    }
+
+    private fun androidx.compose.foundation.layout.RowScope.crowdedLeadingActions() {
+        repeat(3) {
+            Spacer(Modifier.size(48.dp))
+        }
+    }
+}
