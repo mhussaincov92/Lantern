@@ -1,0 +1,374 @@
+package com.localchat.app
+
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onAllNodes
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.io.ByteArrayOutputStream
+import java.io.EOFException
+import java.io.InputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketException
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/**
+ * Exercises one complete user-authored OpenAI-compatible chat exchange through
+ * the real MainActivity: model discovery, composer submission, SSE rendering,
+ * SQLite checkpointing and restoration after reopening the Activity.
+ *
+ * The loopback endpoint and generated conversation are removed after the test.
+ * Existing SharedPreferences and the prior active-conversation pointer are
+ * restored; the test never clears app data or uses a user's server credentials.
+ */
+@RunWith(AndroidJUnit4::class)
+class ChatConversationFlowInstrumentationTest {
+    @get:Rule
+    val composeRule = createEmptyComposeRule()
+
+    @Test
+    fun sendsMessageStreamsReplyAndRestoresCompletedConversationFromSqlite() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        val application = context.applicationContext as LanternApplication
+        val repository = application.conversationRepository
+        val originalPreferences = preferences.all.toMap()
+        val originalActiveConversationId = repository.getAppState("active_conversation_id")
+        val userPrompt = "Lantern chat flow ${UUID.randomUUID()}"
+        val modelId = "lantern-chat-flow-model"
+        val assistantReply = "Hello from the loopback model."
+        var createdConversationId: String? = null
+
+        try {
+            LoopbackChatServer().use { server ->
+                check(
+                    preferences.edit()
+                        .clear()
+                        .putString("url", server.baseUrl)
+                        .putBoolean("server_url_explicitly_configured", true)
+                        .putString("model", modelId)
+                        .putString("key", "")
+                        .putString("saved_servers", "[]")
+                        .commit()
+                ) {
+                    "Could not isolate Lantern settings for the chat-flow test."
+                }
+
+                ActivityScenario.launch<MainActivity>(launcherIntent(context)).use {
+                    composeRule.waitUntil(timeoutMillis = 30_000) {
+                        composeRule.onAllNodes(
+                            SemanticsMatcher.keyIsDefined(SemanticsProperties.ContentDescription)
+                        ).fetchSemanticsNodes().any { node ->
+                            node.config.getOrNull(SemanticsProperties.ContentDescription)
+                                ?.any { description -> description.contains("Model $modelId") } == true
+                        }
+                    }
+
+                    composeRule.onNodeWithContentDescription("Message input")
+                        .assertIsDisplayed()
+                        .performTextInput(userPrompt)
+                    composeRule.onNodeWithContentDescription("Send message")
+                        .assertIsDisplayed()
+                        .performClick()
+
+                    assertTrue(
+                        "The fake model server did not send the first stream event.",
+                        server.awaitFirstStreamEvent()
+                    )
+                    composeRule.waitUntil(timeoutMillis = 20_000) {
+                        composeRule.onAllNodesWithText("Hello", substring = true)
+                            .fetchSemanticsNodes().isNotEmpty()
+                    }
+                    composeRule.onNodeWithContentDescription("Stop generation").assertIsDisplayed()
+
+                    // Hold the second event until the first token is visible. This verifies
+                    // that the real Activity renders a response while the HTTP stream is open.
+                    server.releaseRemainingStream()
+                    composeRule.waitUntil(timeoutMillis = 20_000) {
+                        composeRule.onAllNodesWithText(assistantReply, substring = true)
+                            .fetchSemanticsNodes().isNotEmpty() &&
+                            composeRule.onAllNodesWithContentDescription("Send message")
+                                .fetchSemanticsNodes().isNotEmpty()
+                    }
+                }
+
+                val chatRequest = server.chatRequest
+                assertNotNull("The Activity must POST a chat-completion request.", chatRequest)
+                val payload = JSONObject(chatRequest!!.body)
+                assertEquals(modelId, payload.getString("model"))
+                assertEquals(true, payload.getBoolean("stream"))
+                val messages = payload.getJSONArray("messages")
+                assertTrue(
+                    "The user's submitted text must be included in the chat request.",
+                    (0 until messages.length()).any { index ->
+                        val message = messages.getJSONObject(index)
+                        message.optString("role") == "user" &&
+                            message.optString("content") == userPrompt
+                    }
+                )
+                assertTrue(server.requestPaths.contains("/v1/models"))
+                assertTrue(server.requestPaths.contains("/v1/chat/completions"))
+
+                createdConversationId = repository.getAppState("active_conversation_id")
+                assertNotNull(
+                    "A successful chat turn must select a durable SQLite conversation.",
+                    createdConversationId
+                )
+                val saved = repository.loadConversation(createdConversationId!!)
+                assertNotNull("The completed conversation must exist in SQLite.", saved)
+                assertEquals(userPrompt, saved!!.turns.single().user)
+                assertEquals(assistantReply, saved.turns.single().answer)
+
+                // Remove the legacy SharedPreferences transcript before reopening.
+                // The next Activity must recover the conversation from SQLite instead.
+                check(preferences.edit().remove("current_chat").commit()) {
+                    "Could not isolate the SQLite-only restore assertion."
+                }
+                ActivityScenario.launch<MainActivity>(launcherIntent(context)).use {
+                    composeRule.waitUntil(timeoutMillis = 30_000) {
+                        composeRule.onAllNodesWithText(userPrompt)
+                            .fetchSemanticsNodes().isNotEmpty() &&
+                            composeRule.onAllNodesWithText(assistantReply, substring = true)
+                                .fetchSemanticsNodes().isNotEmpty()
+                    }
+                    composeRule.onNodeWithContentDescription("Message input").assertIsDisplayed()
+                }
+            }
+        } finally {
+            val candidateId = createdConversationId
+                ?: repository.getAppState("active_conversation_id")
+            if (!candidateId.isNullOrBlank() && candidateId != originalActiveConversationId) {
+                val candidate = runCatching { repository.loadConversation(candidateId) }.getOrNull()
+                if (candidate?.turns?.any { it.user == userPrompt } == true) {
+                    repository.deleteConversation(candidateId)
+                }
+            }
+            repository.setAppState("active_conversation_id", originalActiveConversationId)
+            restorePreferences(preferences, originalPreferences)
+        }
+    }
+
+    private fun launcherIntent(context: Context) = Intent(context, MainActivity::class.java).apply {
+        action = Intent.ACTION_MAIN
+        addCategory(Intent.CATEGORY_LAUNCHER)
+    }
+
+    private fun restorePreferences(
+        preferences: SharedPreferences,
+        original: Map<String, *>
+    ) {
+        val restore = preferences.edit().clear()
+        original.forEach { (name, value) ->
+            when (value) {
+                is String -> restore.putString(name, value)
+                is Boolean -> restore.putBoolean(name, value)
+                is Int -> restore.putInt(name, value)
+                is Long -> restore.putLong(name, value)
+                is Float -> restore.putFloat(name, value)
+                is Set<*> -> restore.putStringSet(name, value.filterIsInstance<String>().toSet())
+                else -> error("Unexpected SharedPreferences type for '$name': ${value?.javaClass}")
+            }
+        }
+        check(restore.commit()) {
+            "Could not restore the original Lantern settings after the chat-flow test."
+        }
+    }
+
+    private class LoopbackChatServer : AutoCloseable {
+        private val closed = AtomicBoolean(false)
+        private val firstStreamEvent = CountDownLatch(1)
+        private val remainingStream = CountDownLatch(1)
+        private val requests = java.util.concurrent.ConcurrentLinkedQueue<Request>()
+        private val serverSocket = ServerSocket(
+            0,
+            8,
+            InetAddress.getByName("127.0.0.1")
+        )
+        private val worker = Thread(
+            { serveRequests() },
+            "lantern-chat-flow-loopback-server"
+        ).apply {
+            isDaemon = true
+            start()
+        }
+
+        val baseUrl: String = "http://127.0.0.1:${serverSocket.localPort}"
+
+        val requestPaths: List<String>
+            get() = requests.map { it.path }
+
+        val chatRequest: Request?
+            get() = requests.firstOrNull { it.method == "POST" && it.path == "/v1/chat/completions" }
+
+        fun awaitFirstStreamEvent(): Boolean =
+            firstStreamEvent.await(20, TimeUnit.SECONDS)
+
+        fun releaseRemainingStream() {
+            remainingStream.countDown()
+        }
+
+        private fun serveRequests() {
+            while (!closed.get()) {
+                try {
+                    serverSocket.accept().use { socket ->
+                        socket.soTimeout = 20_000
+                        val request = readRequest(socket.getInputStream()) ?: return@use
+                        requests.add(request)
+                        when {
+                            request.method == "GET" && request.path == "/v1/models" -> {
+                                respond(
+                                    socket,
+                                    status = 200,
+                                    contentType = "application/json",
+                                    body = """{"data":[{"id":"lantern-chat-flow-model"}]}"""
+                                )
+                            }
+                            request.method == "POST" && request.path == "/v1/chat/completions" -> {
+                                streamChatReply(socket)
+                            }
+                            else -> respond(
+                                socket,
+                                status = 404,
+                                contentType = "application/json",
+                                body = """{"error":"not found"}"""
+                            )
+                        }
+                    }
+                } catch (error: SocketException) {
+                    if (!closed.get()) break
+                } catch (_: Exception) {
+                    if (!closed.get()) break
+                }
+            }
+        }
+
+        private fun streamChatReply(socket: Socket) {
+            val first = (
+                """data: {"choices":[{"delta":{"content":"Hello"}}]}"""
+                    + "\n\n"
+                ).toByteArray(Charsets.UTF_8)
+            val remainder = (
+                """data: {"choices":[{"delta":{"content":" from the loopback model."}}]}"""
+                    + "\n"
+                    + "data: [DONE]\n\n"
+                ).toByteArray(Charsets.UTF_8)
+            val headers = buildString {
+                append("HTTP/1.1 200 OK\r\n")
+                append("Content-Type: text/event-stream; charset=utf-8\r\n")
+                append("Cache-Control: no-cache\r\n")
+                append("Content-Length: ").append(first.size + remainder.size).append("\r\n")
+                append("Connection: close\r\n\r\n")
+            }.toByteArray(Charsets.US_ASCII)
+
+            val output = socket.getOutputStream()
+            output.write(headers)
+            output.write(first)
+            output.flush()
+            firstStreamEvent.countDown()
+            remainingStream.await(20, TimeUnit.SECONDS)
+            output.write(remainder)
+            output.flush()
+        }
+
+        private fun respond(
+            socket: Socket,
+            status: Int,
+            contentType: String,
+            body: String
+        ) {
+            val bytes = body.toByteArray(Charsets.UTF_8)
+            val reason = if (status == 200) "OK" else "Not Found"
+            val headers = buildString {
+                append("HTTP/1.1 ").append(status).append(' ').append(reason).append("\r\n")
+                append("Content-Type: ").append(contentType).append("\r\n")
+                append("Content-Length: ").append(bytes.size).append("\r\n")
+                append("Connection: close\r\n\r\n")
+            }.toByteArray(Charsets.US_ASCII)
+            socket.getOutputStream().apply {
+                write(headers)
+                write(bytes)
+                flush()
+            }
+        }
+
+        private fun readRequest(input: InputStream): Request? {
+            val requestLine = readLine(input) ?: return null
+            val parts = requestLine.split(' ')
+            if (parts.size < 2) return null
+            val headers = mutableMapOf<String, String>()
+            while (true) {
+                val line = readLine(input) ?: break
+                if (line.isEmpty()) break
+                val separator = line.indexOf(':')
+                if (separator > 0) {
+                    headers[line.substring(0, separator).trim().lowercase()] =
+                        line.substring(separator + 1).trim()
+                }
+            }
+            val length = headers["content-length"]?.toIntOrNull() ?: 0
+            val body = ByteArray(length)
+            var offset = 0
+            while (offset < length) {
+                val count = input.read(body, offset, length - offset)
+                if (count < 0) throw EOFException("Request body ended early.")
+                offset += count
+            }
+            return Request(
+                method = parts[0],
+                path = parts[1],
+                body = String(body, Charsets.UTF_8)
+            )
+        }
+
+        private fun readLine(input: InputStream): String? {
+            val bytes = ByteArrayOutputStream()
+            while (true) {
+                val next = input.read()
+                if (next < 0) {
+                    return if (bytes.size() == 0) null
+                    else String(bytes.toByteArray(), Charsets.US_ASCII)
+                }
+                if (next == 10) break
+                if (next != 13) bytes.write(next)
+            }
+            return String(bytes.toByteArray(), Charsets.US_ASCII)
+        }
+
+        override fun close() {
+            if (closed.compareAndSet(false, true)) {
+                remainingStream.countDown()
+                runCatching { serverSocket.close() }
+                worker.join(2_000)
+            }
+        }
+
+        data class Request(
+            val method: String,
+            val path: String,
+            val body: String
+        )
+    }
+}
