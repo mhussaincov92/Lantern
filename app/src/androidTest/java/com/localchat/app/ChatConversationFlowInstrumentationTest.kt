@@ -1,8 +1,12 @@
 package com.localchat.app
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.Intent
 import android.content.SharedPreferences
+import android.os.Build
+import android.os.ParcelFileDescriptor
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -56,12 +60,20 @@ class ChatConversationFlowInstrumentationTest {
         val repository = application.conversationRepository
         val originalPreferences = preferences.all.toMap()
         val originalActiveConversationId = repository.getAppState("active_conversation_id")
+        val hadNotificationPermission = Build.VERSION.SDK_INT < 33 ||
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+        var grantedNotificationPermissionForTest = false
         val userPrompt = "Lantern chat flow ${UUID.randomUUID()}"
         val modelId = "lantern-chat-flow-model"
         val assistantReply = "Hello from the loopback model."
         var createdConversationId: String? = null
 
         try {
+            if (!hadNotificationPermission) {
+                setNotificationPermission(context, granted = true)
+                grantedNotificationPermissionForTest = true
+            }
             LoopbackChatServer().use { server ->
                 repository.setAppState("active_conversation_id", null)
                 check(
@@ -169,6 +181,23 @@ class ChatConversationFlowInstrumentationTest {
             }
             repository.setAppState("active_conversation_id", originalActiveConversationId)
             restorePreferences(preferences, originalPreferences)
+            if (grantedNotificationPermissionForTest) {
+                setNotificationPermission(context, granted = false)
+            }
+        }
+    }
+
+    private fun setNotificationPermission(context: Context, granted: Boolean) {
+        if (Build.VERSION.SDK_INT < 33) return
+        val action = if (granted) "grant" else "revoke"
+        val command = "pm $action ${context.packageName} ${Manifest.permission.POST_NOTIFICATIONS}"
+        val descriptor = InstrumentationRegistry.getInstrumentation()
+            .uiAutomation.executeShellCommand(command)
+        ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { it.readBytes() }
+        val expected = if (granted) PackageManager.PERMISSION_GRANTED
+            else PackageManager.PERMISSION_DENIED
+        check(context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == expected) {
+            "Could not ${if (granted) "grant" else "restore"} notification permission for the isolated chat test."
         }
     }
 
