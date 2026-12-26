@@ -1,0 +1,63 @@
+{
+  "description": "Voice composer regression test. Starts microphone recognition, verifies the message field and both stop actions remain in the accessibility hierarchy while listening, then stops recognition and verifies the start action returns. Requires microphone permission and a usable Android speech-recognition provider.",
+  "actions": [
+    {
+      "type": "assertVisible",
+      "by": "contentDescription",
+      "value": "Message input",
+      "name": "Message composer is available before listening"
+    },
+    {
+      "type": "assertVisible",
+      "by": "contentDescription",
+      "value": "Start voice input",
+      "name": "Voice input start action is available"
+    },
+    {
+      "type": "tap",
+      "by": "contentDescription",
+      "value": "Start voice input",
+      "name": "Start voice recognition"
+    },
+    {
+      "type": "wait",
+      "seconds": 2,
+      "name": "Allow listening state to appear"
+    },
+    {
+      "type": "assertVisible",
+      "by": "contentDescription",
+      "value": "Message input",
+      "name": "Message composer remains accessible while listening"
+    },
+    {
+      "type": "assertVisible",
+      "by": "contentDescription",
+      "value": "Stop voice input and keep captured speech",
+      "name": "Stop and keep transcript action remains accessible"
+    },
+    {
+      "type": "assertVisible",
+      "by": "contentDescription",
+      "value": "Stop voice input and send captured speech",
+      "name": "Stop and send action remains accessible"
+    },
+    {
+      "type": "tap",
+      "by": "contentDescription",
+      "value": "Stop voice input and keep captured speech",
+      "name": "Stop voice recognition without submitting"
+    },
+    {
+      "type": "wait",
+      "seconds": 1,
+      "name": "Allow voice input state to clear"
+    },
+    {
+      "type": "assertVisible",
+      "by": "contentDescription",
+      "value": "Start voice input",
+      "name": "Voice input start action returns after stopping"
+    }
+  ]
+}
