@@ -175,4 +175,62 @@ class MainActivityVoiceRecognitionLifecycleTest {
         assertEquals(false, sessions.isCurrent(request))
     }
 
+
+    @Test
+    fun permissionGrantAfterStopFinishesWithoutStartingRecognition() {
+        assertEquals(
+            VoicePermissionLaunchDecision.STOPPED,
+            VoicePermissionLaunchPolicy.decide(
+                sessionIsCurrent = true,
+                requestIsPending = true,
+                recognitionIsActive = true,
+                stopRequested = true
+            )
+        )
+    }
+
+    @Test
+    fun permissionGrantForActiveCurrentRequestMayStartRecognition() {
+        assertEquals(
+            VoicePermissionLaunchDecision.START,
+            VoicePermissionLaunchPolicy.decide(
+                sessionIsCurrent = true,
+                requestIsPending = true,
+                recognitionIsActive = true,
+                stopRequested = false
+            )
+        )
+    }
+
+    @Test
+    fun staleOrInactivePermissionRequestCannotStartRecognition() {
+        assertEquals(
+            VoicePermissionLaunchDecision.STALE,
+            VoicePermissionLaunchPolicy.decide(
+                sessionIsCurrent = false,
+                requestIsPending = true,
+                recognitionIsActive = true,
+                stopRequested = false
+            )
+        )
+        assertEquals(
+            VoicePermissionLaunchDecision.STALE,
+            VoicePermissionLaunchPolicy.decide(
+                sessionIsCurrent = true,
+                requestIsPending = false,
+                recognitionIsActive = true,
+                stopRequested = false
+            )
+        )
+        assertEquals(
+            VoicePermissionLaunchDecision.STALE,
+            VoicePermissionLaunchPolicy.decide(
+                sessionIsCurrent = true,
+                requestIsPending = true,
+                recognitionIsActive = false,
+                stopRequested = false
+            )
+        )
+    }
+
 }

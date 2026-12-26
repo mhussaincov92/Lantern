@@ -585,7 +585,19 @@ class MainActivity:ComponentActivity(){
 
  private fun launchVoice(){
   val sessionId=voiceSessionId?:return
-  if(!voiceSessionGuard.isCurrent(sessionId)||pendingVoice==null||!voiceRecognitionActive)return
+  when(VoicePermissionLaunchPolicy.decide(
+    sessionIsCurrent=voiceSessionId==sessionId&&voiceSessionGuard.isCurrent(sessionId),
+    requestIsPending=pendingVoice!=null,
+    recognitionIsActive=voiceRecognitionActive,
+    stopRequested=voiceStopRequested
+  )){
+   VoicePermissionLaunchDecision.START -> Unit
+   VoicePermissionLaunchDecision.STOPPED -> {
+    finishVoiceInput("Voice input was stopped before microphone permission was granted.")
+    return
+   }
+   VoicePermissionLaunchDecision.STALE -> return
+  }
   val selectedRecognitionService=android.provider.Settings.Secure.getString(
    contentResolver,
    VOICE_RECOGNITION_SERVICE_SETTING
