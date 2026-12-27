@@ -423,6 +423,127 @@ class ChatConversationFlowInstrumentationTest {
         }
     }
 
+    @Test
+    fun opensSavedConversationFromHistoryAndPersistsSelection() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        val application = context.applicationContext as LanternApplication
+        val repository = application.conversationRepository
+        val originalPreferences = preferences.all.toMap()
+        val originalActiveConversationId = repository.getAppState("active_conversation_id")
+
+        val activeConversationId = "history-active-" + UUID.randomUUID()
+        val savedConversationId = "history-saved-" + UUID.randomUUID()
+        val modelId = "lantern-chat-flow-model"
+        val now = System.currentTimeMillis()
+        val activeTitle = "Current history " + UUID.randomUUID()
+        val savedTitle = "Older history " + UUID.randomUUID()
+        val activePrompt = "Current conversation prompt " + UUID.randomUUID()
+        val activeReply = "Current conversation reply " + UUID.randomUUID()
+        val savedPrompt = "Previously saved prompt " + UUID.randomUUID()
+        val savedReply = "Previously saved reply " + UUID.randomUUID()
+
+        try {
+            LoopbackChatServer().use { server ->
+                repository.saveConversation(
+                    StoredConversation(
+                        id = activeConversationId,
+                        title = activeTitle,
+                        createdAt = now - 10_000,
+                        updatedAt = now,
+                        turns = listOf(
+                            StoredTurn(
+                                user = activePrompt,
+                                answer = activeReply,
+                                createdAt = now - 10_000
+                            )
+                        )
+                    )
+                )
+                repository.saveConversation(
+                    StoredConversation(
+                        id = savedConversationId,
+                        title = savedTitle,
+                        createdAt = now - 60_000,
+                        updatedAt = now - 60_000,
+                        turns = listOf(
+                            StoredTurn(
+                                user = savedPrompt,
+                                answer = savedReply,
+                                createdAt = now - 60_000
+                            )
+                        )
+                    )
+                )
+                repository.setAppState("active_conversation_id", activeConversationId)
+                check(
+                    preferences.edit()
+                        .clear()
+                        .putString("url", server.baseUrl)
+                        .putBoolean("server_url_explicitly_configured", true)
+                        .putString("model", modelId)
+                        .putString("key", "")
+                        .putString("saved_servers", "[]")
+                        .commit()
+                ) {
+                    "Could not isolate Lantern settings for the chat-history test."
+                }
+
+                ActivityScenario.launch<MainActivity>(launcherIntent(context)).use {
+                    composeRule.waitUntil(timeoutMillis = 30_000) {
+                        composeRule.onAllNodesWithText(modelId, substring = true)
+                            .fetchSemanticsNodes().isNotEmpty() &&
+                            composeRule.onAllNodesWithText(activePrompt)
+                                .fetchSemanticsNodes().isNotEmpty() &&
+                            composeRule.onAllNodesWithText(activeReply)
+                                .fetchSemanticsNodes().isNotEmpty()
+                    }
+
+                    composeRule.onNodeWithContentDescription("Chat history")
+                        .assertIsDisplayed()
+                        .performClick()
+
+                    val savedConversationButton =
+                        composeRule.onNodeWithContentDescription("Open conversation $savedTitle")
+                    savedConversationButton.assertIsDisplayed()
+                    savedConversationButton.performClick()
+
+                    composeRule.waitUntil(timeoutMillis = 20_000) {
+                        composeRule.onAllNodesWithText(savedPrompt)
+                            .fetchSemanticsNodes().isNotEmpty() &&
+                            composeRule.onAllNodesWithText(savedReply)
+                                .fetchSemanticsNodes().isNotEmpty() &&
+                            composeRule.onAllNodesWithContentDescription("Message input")
+                                .fetchSemanticsNodes().isNotEmpty()
+                    }
+                    assertTrue(
+                        "Opening the saved conversation must replace the previously active transcript.",
+                        composeRule.onAllNodesWithText(activePrompt)
+                            .fetchSemanticsNodes().isEmpty()
+                    )
+                }
+
+                assertEquals(
+                    "Opening a history item must persist it as the active SQLite conversation.",
+                    savedConversationId,
+                    repository.getAppState("active_conversation_id")
+                )
+                val reopened = repository.loadConversation(savedConversationId)
+                assertNotNull("The selected history conversation must remain in SQLite.", reopened)
+                assertEquals(savedPrompt, reopened!!.turns.single().user)
+                assertEquals(savedReply, reopened.turns.single().answer)
+            }
+        } finally {
+            try {
+                runCatching { repository.deleteConversation(activeConversationId) }
+                runCatching { repository.deleteConversation(savedConversationId) }
+            } finally {
+                repository.setAppState("active_conversation_id", originalActiveConversationId)
+                restorePreferences(preferences, originalPreferences)
+            }
+        }
+    }
+
     private fun grantNotificationPermissionForTest(context: Context) {
         // The emulator runner installs this dedicated Lantern Dev package only
         // for the instrumentation job and uninstalls it after the suite. Grant
