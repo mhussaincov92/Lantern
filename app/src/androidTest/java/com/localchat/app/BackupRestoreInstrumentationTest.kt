@@ -153,6 +153,12 @@ class BackupRestoreInstrumentationTest {
                 ) {
                     "Could not configure the loopback model endpoint for the restore journey."
                 }
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                        PackageManager.PERMISSION_GRANTED
+                ) {
+                    grantNotificationPermissionForTest(context)
+                }
 
                 ActivityScenario.launch<MainActivity>(launcherIntent(context)).use { scenario ->
                     waitForChat()
