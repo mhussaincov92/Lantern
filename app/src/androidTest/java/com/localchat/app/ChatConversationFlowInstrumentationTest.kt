@@ -854,10 +854,8 @@ class ChatConversationFlowInstrumentationTest {
                         .assertIsDisplayed()
                         .performClick()
                     composeRule.onNodeWithContentDescription("Message input").assertIsDisplayed()
-                    composeRule.onAllNodesWithText(activePrompt)
-                        .onFirst().assertIsDisplayed()
-                    composeRule.onAllNodesWithText(activeReply)
-                        .onFirst().assertIsDisplayed()
+                    composeRule.onAllNodesWithText(activePrompt)[0].assertIsDisplayed()
+                    composeRule.onAllNodesWithText(activeReply)[0].assertIsDisplayed()
                     assertTrue(
                         "Deleting a non-active item must not replace the visible active transcript.",
                         composeRule.onAllNodesWithText(deletedPrompt)
