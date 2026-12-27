@@ -636,12 +636,11 @@ class ChatConversationFlowInstrumentationTest {
                                     it.method == "POST" && it.path == "/v1/chat/completions"
                                 }
                                 if (dropAfterFirstStreamEvent && chatAlreadyStarted) {
-                                    respond(
-                                        socket,
-                                        status = 503,
-                                        contentType = "application/json",
-                                        body = """{"error":"loopback server disconnected"}"""
-                                    )
+                                    // The fixture represents a server that has gone offline,
+                                    // not one that remains reachable and returns an HTTP error.
+                                    // Closing this probe socket keeps automatic reconnect from
+                                    // replacing the original in-flight interruption message.
+                                    return@use
                                 } else {
                                     respond(
                                         socket,
