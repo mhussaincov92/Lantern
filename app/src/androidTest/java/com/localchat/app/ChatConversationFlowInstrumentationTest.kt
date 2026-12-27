@@ -312,6 +312,117 @@ class ChatConversationFlowInstrumentationTest {
         }
     }
 
+    @Test
+    fun interruptedConnectionSavesPartialReplyShowsRecoveryAndDoesNotResend() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        val application = context.applicationContext as LanternApplication
+        val repository = application.conversationRepository
+        val originalPreferences = preferences.all.toMap()
+        val originalActiveConversationId = repository.getAppState("active_conversation_id")
+        val userPrompt = "Lantern interrupted stream " + UUID.randomUUID()
+        val modelId = "lantern-chat-flow-model"
+        var createdConversationId: String? = null
+
+        try {
+            if (Build.VERSION.SDK_INT >= 33 &&
+                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                    PackageManager.PERMISSION_GRANTED
+            ) {
+                grantNotificationPermissionForTest(context)
+            }
+            LoopbackChatServer(dropAfterFirstStreamEvent = true).use { server ->
+                repository.setAppState("active_conversation_id", null)
+                check(
+                    preferences.edit()
+                        .clear()
+                        .putString("url", server.baseUrl)
+                        .putBoolean("server_url_explicitly_configured", true)
+                        .putString("model", modelId)
+                        .putString("key", "")
+                        .putString("saved_servers", "[]")
+                        .commit()
+                ) {
+                    "Could not isolate Lantern settings for the interrupted-stream test."
+                }
+
+                ActivityScenario.launch<MainActivity>(launcherIntent(context)).use {
+                    composeRule.waitUntil(timeoutMillis = 30_000) {
+                        composeRule.onAllNodesWithText(modelId, substring = true)
+                            .fetchSemanticsNodes().isNotEmpty()
+                    }
+
+                    val messageInput = composeRule.onNodeWithContentDescription("Message input")
+                    messageInput.assertIsDisplayed()
+                    messageInput.performTextInput(userPrompt)
+                    messageInput.assertTextEquals(userPrompt)
+                    composeRule.onNodeWithContentDescription("Send message")
+                        .assertIsDisplayed()
+                        .performClick()
+
+                    assertTrue(
+                        "The Activity did not begin the fake streaming response. " +
+                            "Received HTTP paths: " + server.requestPaths,
+                        server.awaitFirstStreamEvent()
+                    )
+                    composeRule.waitUntil(timeoutMillis = 20_000) {
+                        composeRule.onAllNodesWithText("Hello", substring = true)
+                            .fetchSemanticsNodes().isNotEmpty()
+                    }
+
+                    composeRule.waitUntil(timeoutMillis = 30_000) {
+                        composeRule.onAllNodesWithText(
+                            "Connection lost during the response",
+                            substring = true
+                        ).fetchSemanticsNodes().isNotEmpty() &&
+                            composeRule.onAllNodesWithContentDescription("Reconnect now")
+                                .fetchSemanticsNodes().isNotEmpty() &&
+                            composeRule.onAllNodesWithContentDescription("Send message")
+                                .fetchSemanticsNodes().isNotEmpty()
+                    }
+
+                    composeRule.onAllNodesWithText(
+                        "Your question and partial reply were saved",
+                        substring = true
+                    ).fetchSemanticsNodes().let {
+                        assertTrue("The recovery banner must explain that the partial reply was saved.", it.isNotEmpty())
+                    }
+                    composeRule.onNodeWithContentDescription("Reconnect now").assertIsDisplayed()
+                    composeRule.onNodeWithContentDescription("Send message").assertIsDisplayed()
+                }
+
+                assertEquals(
+                    "A dropped stream must not automatically submit the prompt a second time.",
+                    1,
+                    server.requestPaths.count { it == "/v1/chat/completions" }
+                )
+                createdConversationId = repository.getAppState("active_conversation_id")
+                assertNotNull(
+                    "The interrupted turn must retain its SQLite conversation.",
+                    createdConversationId
+                )
+                val saved = repository.loadConversation(createdConversationId!!)
+                assertNotNull("The interrupted conversation must remain in SQLite.", saved)
+                assertEquals(userPrompt, saved!!.turns.single().user)
+                assertEquals("Hello", saved.turns.single().answer)
+            }
+        } finally {
+            try {
+                val candidateId = createdConversationId
+                    ?: repository.getAppState("active_conversation_id")
+                if (!candidateId.isNullOrBlank() && candidateId != originalActiveConversationId) {
+                    val candidate = runCatching { repository.loadConversation(candidateId) }.getOrNull()
+                    if (candidate?.turns?.any { it.user == userPrompt } == true) {
+                        repository.deleteConversation(candidateId)
+                    }
+                }
+            } finally {
+                repository.setAppState("active_conversation_id", originalActiveConversationId)
+                restorePreferences(preferences, originalPreferences)
+            }
+        }
+    }
+
     private fun grantNotificationPermissionForTest(context: Context) {
         // The emulator runner installs this dedicated Lantern Dev package only
         // for the instrumentation job and uninstalls it after the suite. Grant
@@ -356,7 +467,9 @@ class ChatConversationFlowInstrumentationTest {
         }
     }
 
-    private class LoopbackChatServer : AutoCloseable {
+    private class LoopbackChatServer(
+        private val dropAfterFirstStreamEvent: Boolean = false
+    ) : AutoCloseable {
         private val closed = AtomicBoolean(false)
         private val firstStreamEvent = CountDownLatch(1)
         private val remainingStream = CountDownLatch(1)
@@ -398,12 +511,24 @@ class ChatConversationFlowInstrumentationTest {
                         requests.add(request)
                         when {
                             request.method == "GET" && request.path == "/v1/models" -> {
-                                respond(
-                                    socket,
-                                    status = 200,
-                                    contentType = "application/json",
-                                    body = """{"data":[{"id":"lantern-chat-flow-model"}]}"""
-                                )
+                                val chatAlreadyStarted = requests.any {
+                                    it.method == "POST" && it.path == "/v1/chat/completions"
+                                }
+                                if (dropAfterFirstStreamEvent && chatAlreadyStarted) {
+                                    respond(
+                                        socket,
+                                        status = 503,
+                                        contentType = "application/json",
+                                        body = """{"error":"loopback server disconnected"}"""
+                                    )
+                                } else {
+                                    respond(
+                                        socket,
+                                        status = 200,
+                                        contentType = "application/json",
+                                        body = """{"data":[{"id":"lantern-chat-flow-model"}]}"""
+                                    )
+                                }
                             }
                             request.method == "POST" && request.path == "/v1/chat/completions" -> {
                                 streamChatReply(socket)
@@ -447,6 +572,11 @@ class ChatConversationFlowInstrumentationTest {
             output.write(first)
             output.flush()
             firstStreamEvent.countDown()
+            if (dropAfterFirstStreamEvent) {
+                // Return without the advertised remainder. Closing the accepted socket
+                // simulates a genuine mid-stream network interruption for OkHttp.
+                return
+            }
             remainingStream.await(20, TimeUnit.SECONDS)
             output.write(remainder)
             output.flush()
@@ -459,7 +589,11 @@ class ChatConversationFlowInstrumentationTest {
             body: String
         ) {
             val bytes = body.toByteArray(Charsets.UTF_8)
-            val reason = if (status == 200) "OK" else "Not Found"
+            val reason = when (status) {
+                200 -> "OK"
+                503 -> "Service Unavailable"
+                else -> "Not Found"
+            }
             val headers = buildString {
                 append("HTTP/1.1 ").append(status).append(' ').append(reason).append("\r\n")
                 append("Content-Type: ").append(contentType).append("\r\n")
