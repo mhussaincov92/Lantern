@@ -544,6 +544,194 @@ class ChatConversationFlowInstrumentationTest {
         }
     }
 
+    @Test
+    fun deletingActiveConversationFromHistoryClearsChatButPreservesOtherSavedHistory() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        val application = context.applicationContext as LanternApplication
+        val repository = application.conversationRepository
+        val originalPreferences = preferences.all.toMap()
+        val originalActiveConversationId = repository.getAppState("active_conversation_id")
+
+        val activeConversationId = "history-delete-active-" + UUID.randomUUID()
+        val retainedConversationId = "history-delete-retained-" + UUID.randomUUID()
+        val modelId = "lantern-chat-flow-model"
+        val now = System.currentTimeMillis()
+        val activeTitle = "Delete active history " + UUID.randomUUID()
+        val retainedTitle = "Retained history " + UUID.randomUUID()
+        val activePrompt = "Prompt to delete " + UUID.randomUUID()
+        val activeReply = "Reply to delete " + UUID.randomUUID()
+        val retainedPrompt = "Prompt to retain " + UUID.randomUUID()
+        val retainedReply = "Reply to retain " + UUID.randomUUID()
+
+        try {
+            if (Build.VERSION.SDK_INT >= 33 &&
+                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                    PackageManager.PERMISSION_GRANTED
+            ) {
+                grantNotificationPermissionForTest(context)
+            }
+            LoopbackChatServer().use { server ->
+                repository.saveConversation(
+                    StoredConversation(
+                        id = activeConversationId,
+                        title = activeTitle,
+                        createdAt = now - 10_000,
+                        updatedAt = now,
+                        turns = listOf(
+                            StoredTurn(
+                                user = activePrompt,
+                                answer = activeReply,
+                                createdAt = now - 10_000
+                            )
+                        )
+                    )
+                )
+                repository.saveConversation(
+                    StoredConversation(
+                        id = retainedConversationId,
+                        title = retainedTitle,
+                        createdAt = now - 60_000,
+                        updatedAt = now - 60_000,
+                        turns = listOf(
+                            StoredTurn(
+                                user = retainedPrompt,
+                                answer = retainedReply,
+                                createdAt = now - 60_000
+                            )
+                        )
+                    )
+                )
+                repository.setAppState("active_conversation_id", activeConversationId)
+                check(
+                    preferences.edit()
+                        .clear()
+                        .putString("url", server.baseUrl)
+                        .putBoolean("server_url_explicitly_configured", true)
+                        .putString("model", modelId)
+                        .putString("key", "")
+                        .putString("saved_servers", "[]")
+                        .commit()
+                ) {
+                    "Could not isolate Lantern settings for the history-deletion test."
+                }
+
+                ActivityScenario.launch<MainActivity>(launcherIntent(context)).use {
+                    composeRule.waitUntil(timeoutMillis = 30_000) {
+                        composeRule.onAllNodesWithText(modelId, substring = true)
+                            .fetchSemanticsNodes().isNotEmpty() &&
+                            composeRule.onAllNodesWithText(activePrompt)
+                                .fetchSemanticsNodes().isNotEmpty() &&
+                            composeRule.onAllNodesWithText(activeReply)
+                                .fetchSemanticsNodes().isNotEmpty()
+                    }
+
+                    composeRule.onNodeWithContentDescription("Chat history")
+                        .assertIsDisplayed()
+                        .performClick()
+
+                    val activeDeleteButton =
+                        composeRule.onNodeWithContentDescription("Delete conversation $activeTitle")
+                    activeDeleteButton.assertIsDisplayed()
+                    composeRule.onNodeWithContentDescription(
+                        "Open conversation $retainedTitle"
+                    ).assertIsDisplayed()
+
+                    activeDeleteButton.performClick()
+
+                    composeRule.waitUntil(timeoutMillis = 20_000) {
+                        composeRule.onAllNodesWithContentDescription(
+                            "Delete conversation $activeTitle"
+                        ).fetchSemanticsNodes().isEmpty() &&
+                            composeRule.onAllNodesWithContentDescription(
+                                "Open conversation $retainedTitle"
+                            ).fetchSemanticsNodes().isNotEmpty()
+                    }
+
+                    assertEquals(
+                        "Deleting the active history item must clear the persisted active-conversation pointer.",
+                        null,
+                        repository.getAppState("active_conversation_id")
+                    )
+                    assertTrue(
+                        "The deleted conversation must no longer exist in SQLite.",
+                        repository.loadConversation(activeConversationId) == null
+                    )
+                    val remainingIds = repository.listConversations().map { it.id }
+                    assertTrue(
+                        "Deleting one conversation must preserve other saved conversations.",
+                        retainedConversationId in remainingIds
+                    )
+                    assertTrue(
+                        "The deleted conversation must be absent from the saved-conversation index.",
+                        activeConversationId !in remainingIds
+                    )
+                    assertEquals(
+                        "The legacy current-chat mirror must be cleared with the active conversation.",
+                        "[]",
+                        preferences.getString("current_chat", null)
+                    )
+
+                    composeRule.onNodeWithContentDescription("Back")
+                        .assertIsDisplayed()
+                        .performClick()
+                    composeRule.onNodeWithContentDescription("Message input").assertIsDisplayed()
+                    assertTrue(
+                        "The deleted transcript must not remain visible in the current chat.",
+                        composeRule.onAllNodesWithText(activePrompt)
+                            .fetchSemanticsNodes().isEmpty() &&
+                            composeRule.onAllNodesWithText(activeReply)
+                                .fetchSemanticsNodes().isEmpty()
+                    )
+                }
+
+                // A fresh Activity must not restore the deleted transcript, while
+                // the other saved conversation must still be available in History.
+                ActivityScenario.launch<MainActivity>(launcherIntent(context)).use {
+                    composeRule.waitUntil(timeoutMillis = 30_000) {
+                        composeRule.onAllNodesWithContentDescription("Message input")
+                            .fetchSemanticsNodes().isNotEmpty()
+                    }
+                    assertTrue(
+                        "Reopening Lantern must not resurrect a deleted active conversation.",
+                        composeRule.onAllNodesWithText(activePrompt)
+                            .fetchSemanticsNodes().isEmpty() &&
+                            composeRule.onAllNodesWithText(activeReply)
+                                .fetchSemanticsNodes().isEmpty()
+                    )
+                    assertEquals(
+                        "The active-conversation pointer must remain empty after Activity recreation.",
+                        null,
+                        repository.getAppState("active_conversation_id")
+                    )
+
+                    composeRule.onNodeWithContentDescription("Chat history")
+                        .assertIsDisplayed()
+                        .performClick()
+                    composeRule.waitUntil(timeoutMillis = 20_000) {
+                        composeRule.onAllNodesWithContentDescription(
+                            "Open conversation $retainedTitle"
+                        ).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    assertTrue(
+                        "The deleted conversation must stay absent after reopening History.",
+                        composeRule.onAllNodesWithContentDescription(
+                            "Open conversation $activeTitle"
+                        ).fetchSemanticsNodes().isEmpty()
+                    )
+                }
+            }
+        } finally {
+            try {
+                runCatching { repository.deleteConversation(activeConversationId) }
+                runCatching { repository.deleteConversation(retainedConversationId) }
+            } finally {
+                repository.setAppState("active_conversation_id", originalActiveConversationId)
+                restorePreferences(preferences, originalPreferences)
+            }
+        }
+    }
+
     private fun grantNotificationPermissionForTest(context: Context) {
         // The emulator runner installs this dedicated Lantern Dev package only
         // for the instrumentation job and uninstalls it after the suite. Grant
