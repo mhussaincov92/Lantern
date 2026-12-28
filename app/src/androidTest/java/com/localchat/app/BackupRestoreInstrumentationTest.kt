@@ -179,8 +179,7 @@ class BackupRestoreInstrumentationTest {
                         repository.listConversations().any {
                             it.title == backupTitle && it.turnCount == 1
                         } &&
-                            composeRule.onAllNodesWithContentDescription("Message input")
-                                .fetchSemanticsNodes().isNotEmpty()
+                            hasContentDescription("Message input")
                     }
 
                     composeRule.onNodeWithContentDescription("Chat history")
@@ -190,17 +189,12 @@ class BackupRestoreInstrumentationTest {
                     val importedHistoryItem =
                         composeRule.onNodeWithContentDescription("Open conversation $backupTitle")
                     composeRule.waitUntil(timeoutMillis = 20_000) {
-                        composeRule.onAllNodesWithContentDescription(
-                            "Open conversation $backupTitle"
-                        ).fetchSemanticsNodes().isNotEmpty()
+                        hasContentDescription("Open conversation $backupTitle")
                     }
                     importedHistoryItem.assertIsDisplayed().performClick()
 
                     composeRule.waitUntil(timeoutMillis = 20_000) {
-                        composeRule.onAllNodesWithText(userPrompt)
-                            .fetchSemanticsNodes().isNotEmpty() &&
-                            composeRule.onAllNodesWithText(assistantReply)
-                                .fetchSemanticsNodes().isNotEmpty()
+                        hasText(userPrompt) && hasText(assistantReply)
                     }
 
                     val importedSummary = repository.listConversations()
@@ -228,10 +222,7 @@ class BackupRestoreInstrumentationTest {
                     // SQLite, not the previous Compose state, must supply the transcript.
                     scenario.recreate()
                     composeRule.waitUntil(timeoutMillis = 30_000) {
-                        composeRule.onAllNodesWithText(userPrompt)
-                            .fetchSemanticsNodes().isNotEmpty() &&
-                            composeRule.onAllNodesWithText(assistantReply)
-                                .fetchSemanticsNodes().isNotEmpty()
+                        hasText(userPrompt) && hasText(assistantReply)
                     }
                     assertEquals(
                         "Activity recreation must retain the imported conversation selection.",
@@ -388,8 +379,7 @@ class BackupRestoreInstrumentationTest {
 
                     composeRule.waitUntil(timeoutMillis = 30_000) {
                         savedServersContainEndpoint(preferences, savedServerBase) &&
-                            composeRule.onAllNodesWithContentDescription("Message input")
-                                .fetchSemanticsNodes().isNotEmpty()
+                            hasContentDescription("Message input")
                     }
 
                     // A top-level credential from the backup must not replace the
@@ -475,6 +465,23 @@ class BackupRestoreInstrumentationTest {
             ) == expected
         }
     }.getOrDefault(false)
+
+    private fun hasContentDescription(description: String): Boolean =
+        try {
+            composeRule.onAllNodesWithContentDescription(description)
+                .fetchSemanticsNodes().isNotEmpty()
+        } catch (_: IllegalStateException) {
+            // Backup import recreates MainActivity; its old Compose root is briefly detached.
+            false
+        }
+
+    private fun hasText(text: String): Boolean =
+        try {
+            composeRule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        } catch (_: IllegalStateException) {
+            // Treat the short Activity-recreation gap as "not ready yet".
+            false
+        }
 
     private fun waitForChat() {
         composeRule.waitUntil(timeoutMillis = 30_000) {
