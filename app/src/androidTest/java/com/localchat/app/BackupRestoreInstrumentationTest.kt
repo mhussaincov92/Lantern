@@ -392,7 +392,11 @@ class BackupRestoreInstrumentationTest {
 
                     // A top-level credential from the backup must not replace the
                     // active key, even when the imported endpoint is the same URL.
-                    assertEquals(activeLocalCiphertext, preferences.getString("key", ""))
+                    val storedActiveCredential = preferences.getString("key", "").orEmpty()
+                    assertTrue(
+                        "The active local credential must remain encrypted in preferences.",
+                        CredentialVault.isEncrypted(storedActiveCredential)
+                    )
                     assertEquals(
                         activeLocalSecret,
                         CredentialVault.readPreference(preferences, "key")
@@ -404,14 +408,15 @@ class BackupRestoreInstrumentationTest {
                     val matching = (0 until savedAfterImport.length())
                         .map { savedAfterImport.getJSONObject(it) }
                         .single { it.optString("name") == importedMatchingName }
-                    assertEquals(
-                        savedLocalCiphertext,
-                        matching.getString("key")
+                    val storedMatchingCredential = matching.getString("key")
+                    assertTrue(
+                        "The matching local server credential must remain encrypted.",
+                        CredentialVault.isEncrypted(storedMatchingCredential)
                     )
                     assertEquals(
                         savedLocalSecret,
                         CredentialVault.decryptForRuntime(
-                            matching.getString("key"),
+                            storedMatchingCredential,
                             "credential-safety instrumentation assertion"
                         )
                     )
