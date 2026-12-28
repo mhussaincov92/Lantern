@@ -22,29 +22,42 @@ internal class VoiceTranscriptAccumulator {
         append(raw, replaceWithFinal = true)
     }
 
+    /**
+     * Returns the committed transcript plus the current replaceable interim
+     * result, without changing the committed transcript.
+     */
+    fun preview(raw: String?): String =
+        merge(current = value, raw = raw, replaceWithFinal = true)
+
     private fun append(raw: String?, replaceWithFinal: Boolean) {
+        val merged = merge(
+            current = value,
+            raw = raw,
+            replaceWithFinal = replaceWithFinal
+        )
+        text.setLength(0)
+        text.append(merged)
+    }
+
+    private fun merge(
+        current: String,
+        raw: String?,
+        replaceWithFinal: Boolean
+    ): String {
         val next = raw?.trim()?.replace(Regex("\\s+"), " ").orEmpty()
-        if (next.isBlank()) return
-        val current = text.toString().trim()
-        if (current.isBlank()) {
-            text.append(next)
-            return
-        }
+        if (next.isBlank()) return current
+        if (current.isBlank()) return next
 
         if (replaceWithFinal) {
             when {
-                next.startsWith(current, ignoreCase = true) -> {
-                    text.setLength(0)
-                    text.append(next)
-                    return
-                }
-                current.startsWith(next, ignoreCase = true) -> return
+                next.startsWith(current, ignoreCase = true) -> return next
+                current.startsWith(next, ignoreCase = true) -> return current
             }
         }
 
         if (current.equals(next, ignoreCase = true) ||
             current.endsWith(next, ignoreCase = true)
-        ) return
+        ) return current
 
         val currentWords = current.split(' ')
         val nextWords = next.split(' ')
@@ -58,9 +71,24 @@ internal class VoiceTranscriptAccumulator {
         }
 
         val suffix = nextWords.drop(overlap).joinToString(" ")
-        if (suffix.isNotBlank()) {
-            if (text.isNotEmpty()) text.append(' ')
-            text.append(suffix)
-        }
+        return if (suffix.isBlank()) current else "$current $suffix"
+    }
+}
+
+/**
+ * Builds the visible composer value from the draft that existed when voice
+ * capture began and the recognizer's latest cumulative transcript.
+ *
+ * Callers must pass the same original draft for every interim update: Android
+ * recognizers revise partial hypotheses, so appending each update to the
+ * previous preview would duplicate or retain words that were later corrected.
+ */
+internal object VoiceTranscriptDraft {
+    fun append(originalDraft: String, transcript: String): String {
+        val recognised = transcript.trim().replace(Regex("\\s+"), " ")
+        if (recognised.isBlank()) return originalDraft
+        if (originalDraft.isBlank()) return recognised
+        val separator = if (originalDraft.last().isWhitespace()) "" else " "
+        return originalDraft + separator + recognised
     }
 }

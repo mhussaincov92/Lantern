@@ -129,7 +129,7 @@ class MainActivity:ComponentActivity(){
  val currentTtsVoiceName:String?
   get() = if(::tts.isInitialized)runCatching{tts.voice?.name}.getOrNull() else null
  var onTtsCatalogChanged:(()->Unit)?=null
- private var pendingVoice:((String)->Unit)?=null;private var voiceRecognitionActive=false;private var voiceStopRequested=false;private var voiceCuePlayed=false;private var voiceUseCustomAudio=false;private val voiceTranscript=VoiceTranscriptAccumulator();private var voicePartialText:String?=null;private var voiceManagedMicrophoneFallbackAttempted=false;private var speechRecognizer:SpeechRecognizer?=null;private var voiceAudioSource:VoiceAudioSource?=null;private var voiceAudioJob:Job?=null;private var voiceFinishJob:Job?=null;private var pendingAudioRecord=false;private var pendingCameraPrompt:String?=null;private var pendingCameraQuick=false;private var pendingCameraMaxPhotos=4;private var pendingGalleryMaxPhotos=4;private var pendingScan:(()->Unit)?=null;var voiceInputSettingsRequired=false;private set;var ttsInitializationError=false
+ private var pendingVoice:((String)->Unit)?=null;private var pendingVoicePreview:((String)->Unit)?=null;private var voiceRecognitionActive=false;private var voiceStopRequested=false;private var voiceCuePlayed=false;private var voiceUseCustomAudio=false;private val voiceTranscript=VoiceTranscriptAccumulator();private val voiceSessionGuard=VoiceRecognitionSessionGuard();private var voiceSessionId:Long?=null;private var voicePartialText:String?=null;private var voiceManagedMicrophoneFallbackAttempted=false;private var speechRecognizer:SpeechRecognizer?=null;private var voiceAudioSource:VoiceAudioSource?=null;private var voiceAudioJob:Job?=null;private var voiceFinishJob:Job?=null;private var pendingAudioRecord=false;private var pendingCameraPrompt:String?=null;private var pendingCameraQuick=false;private var pendingCameraMaxPhotos=4;private var pendingGalleryMaxPhotos=4;private var pendingScan:(()->Unit)?=null;var voiceInputSettingsRequired=false;private set;var ttsInitializationError=false
  var handsFreeJob:Job?=null
  private var voiceRestartJob:Job?=null
  private var audioRecordJob:Job?=null
@@ -275,6 +275,8 @@ class MainActivity:ComponentActivity(){
   }else{
    pendingAudioRecord=false
    pendingVoice=null
+   voiceSessionId?.let{voiceSessionGuard.release(it)}
+   voiceSessionId=null
    voiceRecognitionActive=false
    onVoiceInputState?.invoke(false)
    voiceRestartJob?.cancel()
@@ -532,6 +534,14 @@ class MainActivity:ComponentActivity(){
  }
  private fun launchCamera(){quickPrompt=pendingCameraPrompt;pendingCameraPrompt=null;cameraScreen.launch(Intent(this,CameraActivity::class.java).putExtra("max_photos",if(pendingCameraQuick)1 else pendingCameraMaxPhotos))}
  fun requestVoice(cb:(String)->Unit){
+  requestVoiceInternal(onPartial=null,cb=cb)
+ }
+
+ fun requestVoice(onPartial:(String)->Unit,cb:(String)->Unit){
+  requestVoiceInternal(onPartial=onPartial,cb=cb)
+ }
+
+ private fun requestVoiceInternal(onPartial:((String)->Unit)?,cb:(String)->Unit){
   if(isRecordingAudioFlag){
    announce("Stop the current audio recording before starting voice input.")
    return
@@ -554,8 +564,10 @@ class MainActivity:ComponentActivity(){
   voiceManagedMicrophoneFallbackAttempted=false
   voiceStopRequested=false
   voiceCuePlayed=false
+  voiceSessionId=voiceSessionGuard.begin()
   voiceUseCustomAudio=Build.VERSION.SDK_INT>=33
   pendingVoice=cb
+  pendingVoicePreview=onPartial
   voiceRecognitionActive=true
   onVoiceInputState?.invoke(true)
   if(ContextCompat.checkSelfPermission(this,Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED){
@@ -566,8 +578,26 @@ class MainActivity:ComponentActivity(){
   }
  }
 
+ private fun publishVoicePreview(){
+  if(!voiceRecognitionActive||voiceStopRequested)return
+  pendingVoicePreview?.invoke(voiceTranscript.preview(voicePartialText))
+ }
+
  private fun launchVoice(){
-  if(pendingVoice==null||!voiceRecognitionActive)return
+  val sessionId=voiceSessionId?:return
+  when(VoicePermissionLaunchPolicy.decide(
+    sessionIsCurrent=voiceSessionId==sessionId&&voiceSessionGuard.isCurrent(sessionId),
+    requestIsPending=pendingVoice!=null,
+    recognitionIsActive=voiceRecognitionActive,
+    stopRequested=voiceStopRequested
+  )){
+   VoicePermissionLaunchDecision.START -> Unit
+   VoicePermissionLaunchDecision.STOPPED -> {
+    finishVoiceInput("Voice input was stopped before microphone permission was granted.")
+    return
+   }
+   VoicePermissionLaunchDecision.STALE -> return
+  }
   val selectedRecognitionService=android.provider.Settings.Secure.getString(
    contentResolver,
    VOICE_RECOGNITION_SERVICE_SETTING
@@ -595,7 +625,10 @@ class MainActivity:ComponentActivity(){
   try{
    speechRecognizer=SpeechRecognizer.createSpeechRecognizer(this).also{recognizer->
     recognizer.setRecognitionListener(object:RecognitionListener{
+     private fun isCurrentSession():Boolean =
+      isCurrentVoiceRecognitionSession(sessionId,recognizer)
      override fun onReadyForSpeech(params:Bundle?){
+      if(!isCurrentSession())return
       if(!voiceCuePlayed){
        voiceCuePlayed=true
        playCue("start")
@@ -607,29 +640,37 @@ class MainActivity:ComponentActivity(){
      override fun onBufferReceived(buffer:ByteArray?)=Unit
      override fun onEndOfSpeech()=Unit
      override fun onPartialResults(partialResults:Bundle?){
+      if(!isCurrentSession())return
       voicePartialText=SpeechRecognitionResult.firstUsableTranscript(
        partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
       )
+      publishVoicePreview()
      }
      override fun onEvent(eventType:Int,params:Bundle?)=Unit
      override fun onSegmentResults(segmentResults:Bundle){
+      if(!isCurrentSession())return
       val segment=SpeechRecognitionResult.firstUsableTranscript(
        segmentResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
       )
       voiceTranscript.appendSegment(segment)
+      voicePartialText=null
+      publishVoicePreview()
      }
      override fun onEndOfSegmentedSession(){
-      handleVoiceRecognitionEnd()
+      if(isCurrentSession())handleVoiceRecognitionEnd()
      }
      override fun onResults(results:Bundle?){
+      if(!isCurrentSession())return
       val finalText=SpeechRecognitionResult.firstUsableTranscript(
        results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
       )
       voiceTranscript.appendFinal(finalText)
       voicePartialText=null
+      publishVoicePreview()
       handleVoiceRecognitionEnd()
      }
      override fun onError(error:Int){
+      if(!isCurrentSession())return
       val errorName=SpeechRecognitionRecoveryPolicy.errorName(error)
       Log.w("LanternVoice","recognition segment ended error=$errorName($error) audioMode=${if(voiceUseCustomAudio)"custom" else "system"} fallbackAttempted=$voiceManagedMicrophoneFallbackAttempted accumulatedChars=${voiceTranscript.value.length}")
       if(SpeechRecognitionRecoveryPolicy.shouldFallbackToManagedMicrophone(
@@ -643,6 +684,7 @@ class MainActivity:ComponentActivity(){
        // with Android's normal microphone-managed recognition path.
        voiceTranscript.appendFinal(voicePartialText)
        voicePartialText=null
+       publishVoicePreview()
        voiceManagedMicrophoneFallbackAttempted=true
        voiceUseCustomAudio=false
        Log.w("LanternVoice","custom audio returned ERROR_CLIENT; retrying once with Android-managed microphone")
@@ -652,6 +694,7 @@ class MainActivity:ComponentActivity(){
        // Commit it before restarting so a long pause does not discard speech.
        voiceTranscript.appendFinal(voicePartialText)
        voicePartialText=null
+       publishVoicePreview()
        restartVoiceRecognitionSegment()
       }else{
        // A partial result can still be waiting outside the accumulator.
@@ -669,9 +712,14 @@ class MainActivity:ComponentActivity(){
   }
  }
 
+ private fun isCurrentVoiceRecognitionSession(sessionId:Long,recognizer:SpeechRecognizer):Boolean =
+  voiceSessionId==sessionId&&voiceSessionGuard.isCurrent(sessionId)&&
+   speechRecognizer===recognizer&&voiceRecognitionActive
+
  private fun startVoiceRecognitionSegment(){
+  val sessionId=voiceSessionId?:return
+  if(!voiceSessionGuard.isCurrent(sessionId)||!voiceRecognitionActive||voiceStopRequested||pendingVoice==null)return
   val recognizer=speechRecognizer?:return
-  if(!voiceRecognitionActive||voiceStopRequested||pendingVoice==null)return
   val intent=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
    .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true)
@@ -698,7 +746,7 @@ class MainActivity:ComponentActivity(){
      // recognizer ends or when the session is stopped.
      voiceAudioJob=source.pump(lifecycleScope){error->
       runOnUiThread{
-       if(voiceRecognitionActive&&!voiceStopRequested){
+       if(isCurrentVoiceRecognitionSession(sessionId,recognizer)&&!voiceStopRequested){
         Log.e("LanternVoice","microphone pipeline stopped: ${error.message}",error)
         finishVoiceInput("The microphone input stopped unexpectedly. Any recognised words have been kept.")
        }
@@ -723,6 +771,7 @@ class MainActivity:ComponentActivity(){
   if(!voiceRecognitionActive)return
   voiceTranscript.appendFinal(voicePartialText)
   voicePartialText=null
+  publishVoicePreview()
   if(voiceStopRequested){
    finishVoiceInput()
   }else{
@@ -731,7 +780,8 @@ class MainActivity:ComponentActivity(){
  }
 
  private fun restartVoiceRecognitionSegment(){
-  if(!voiceRecognitionActive||voiceStopRequested||pendingVoice==null)return
+  val sessionId=voiceSessionId?:return
+  if(!voiceSessionGuard.isCurrent(sessionId)||!voiceRecognitionActive||voiceStopRequested||pendingVoice==null)return
   voiceAudioSource?.stopCapture()
   voiceAudioSource?.closeRecognitionDescriptor()
   voiceAudioSource=null
@@ -740,7 +790,7 @@ class MainActivity:ComponentActivity(){
   voiceRestartJob?.cancel()
   voiceRestartJob=lifecycleScope.launch{
    delay(200)
-   if(voiceRecognitionActive&&!voiceStopRequested){
+   if(voiceSessionId==sessionId&&voiceSessionGuard.isCurrent(sessionId)&&voiceRecognitionActive&&!voiceStopRequested){
     runCatching{startVoiceRecognitionSegment()}.onFailure{
      finishVoiceInput("Voice recognition could not continue: ${it.message?:it.javaClass.simpleName}")
     }
@@ -768,6 +818,8 @@ class MainActivity:ComponentActivity(){
  private fun finishVoiceInput(message:String?=null){
   if(!voiceRecognitionActive&&pendingVoice==null)return
   voiceStopRequested=true
+  voiceSessionId?.let{voiceSessionGuard.release(it)}
+  voiceSessionId=null
   voiceFinishJob?.cancel()
   voiceFinishJob=null
   voiceRestartJob?.cancel()
@@ -781,6 +833,7 @@ class MainActivity:ComponentActivity(){
   speechRecognizer=null
   val callback=pendingVoice
   pendingVoice=null
+  pendingVoicePreview=null
   voiceRecognitionActive=false
   onVoiceInputState?.invoke(false)
   voiceTranscript.appendFinal(voicePartialText)
@@ -1128,6 +1181,9 @@ class MainActivity:ComponentActivity(){
  fun openAppSettings(){startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName")))}
   override fun onDestroy(){
    handsFreeJob?.cancel()
+   voiceSessionId?.let{voiceSessionGuard.release(it)}
+   voiceSessionId=null
+   voiceSessionGuard.invalidate()
    voiceRestartJob?.cancel()
    voiceFinishJob?.cancel()
    voiceAudioJob?.cancel()
@@ -3209,19 +3265,19 @@ private fun decodeBase64PhotoPreview(photo:String):Bitmap? = runCatching{decodeP
     }
    }
   }
- },bottomBar={Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal=10.dp,vertical=6.dp)){if(imageBatchCount>0)Text("Preparing $imageBatchCount photos…",Modifier.fillMaxWidth().semantics{contentDescription="Preparing $imageBatchCount photos";liveRegion=LiveRegionMode.Polite}.padding(8.dp));if(recordingAudio)Button(onClick={a.stopWavRecording()},colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.error),modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).padding(bottom=6.dp).semantics{contentDescription="Stop audio recording"}){Text("Stop Recording")};if(attachedAudio!=null)Row(Modifier.fillMaxWidth().padding(bottom=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Text("Audio clip (${attachedAudioSecs}s WAV)",Modifier.semantics{contentDescription="Audio clip attached, $attachedAudioSecs seconds"},style=MaterialTheme.typography.bodyMedium);TextButton(onClick=onRemoveAudio,modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Remove attached audio clip"}){Text("Remove audio")}};if(images.isNotEmpty())Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){Text("${images.size} attached",Modifier.semantics{contentDescription="${images.size} photos attached"});if(showImagePreviews)images.forEachIndexed{index,photo->InlineImagePreview(photo,"Attached photo ${index+1}",Modifier.size(64.dp).padding(4.dp).clip(RoundedCornerShape(8.dp)))};TextButton(onClick={onImages(emptyList());a.quickPrompt=null},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Remove all attached photos"}){Text("Remove all")}};Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)),verticalAlignment=Alignment.CenterVertically){Box{IconButton(onClick={attachMenu=true},enabled=imageBatchCount==0,modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Add attachment"}){Icon(Icons.Default.Add,"Add attachment")};DropdownMenu(attachMenu,{attachMenu=false}){DropdownMenuItem(text={Text("Take Photo")},onClick={attachMenu=false;a.requestCamera(quick=false,maxPhotos=a.maxPhotosPerTurn()-images.size)});DropdownMenuItem(text={Text("Choose from Gallery")},onClick={attachMenu=false;a.launchGallery((a.maxPhotosPerTurn()-images.size).coerceAtLeast(0))});DropdownMenuItem(text={Text("Attach Text or Markdown")},onClick={attachMenu=false;a.textFile.launch(arrayOf("text/plain","text/markdown","text/x-markdown","application/octet-stream"))});DropdownMenuItem(text={Text(if(recordingAudio)"Stop Recording" else "Record Audio")},onClick={attachMenu=false;a.requestAudioRecording()})}};IconButton(onClick={a.requestCamera("Describe what is shown in this image clearly and concisely, including any visible text, labels, or important details.",true)},enabled=imageBatchCount==0,modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Describe photo"}){Icon(Icons.Default.CameraAlt,"Describe photo")};if(showOcr)IconButton(onClick={a.requestCamera("Read all visible text in this image verbatim, in logical reading order, without extra commentary.",true)},enabled=imageBatchCount==0,modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Read Text OCR: capture visible text"}){Icon(Icons.Default.TextFields,"Read Text")};BasicTextField(
- value=input,
- onValueChange={a.cancelHandsFreePending();if(speaking)a.stopSpeak();onInput(it)},
- modifier=Modifier.weight(1f).heightIn(min=48.dp).padding(8.dp).semantics{contentDescription="Message input"},
- keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(
-  imeAction=androidx.compose.ui.text.input.ImeAction.Send
- ),
- keyboardActions=androidx.compose.foundation.text.KeyboardActions(
-  onSend={submitComposer()}
- ),
- singleLine=false,
- decorationBox={inner->Box(contentAlignment=Alignment.CenterStart){if(input.isEmpty())Text("Message",modifier=Modifier.clearAndSetSemantics{});inner()}}
-);IconButton(onClick={if(voiceInputActive){a.stopVoiceInput()}else{a.cancelHandsFreePending();if(speaking)a.stopSpeak();a.requestVoice{heard->val updated=if(input.isBlank())heard else "$input $heard";onInput(updated);if(sendAfterVoiceStop){sendAfterVoiceStop=false;a.lifecycleScope.launch{delay(100);onSend()}}else if(quickChat){a.lifecycleScope.launch{delay(100);onSend()}}}}},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription=if(voiceInputActive)"Stop voice input and keep captured speech" else "Start voice input"}){Icon(if(voiceInputActive)Icons.Default.Stop else Icons.Default.Mic,if(voiceInputActive)"Stop voice input" else "Voice input")};IconButton(onClick={submitComposer()},modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription=when{voiceInputActive->"Stop voice input and send captured speech";busy->"Stop generation";recordingAudio->"Stop recording";imageBatchCount>0->"Preparing photos";else->"Send message"}}){Icon(if(busy||recordingAudio||voiceInputActive)Icons.Default.Stop else Icons.Default.Send,if(busy||recordingAudio||voiceInputActive)"Stop" else "Send")}};if(voiceInputActive)Text("Voice input is active. Pause whenever you need. Use Stop voice input to keep the captured words in the message, or Stop and send to submit them.",Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=4.dp).semantics{liveRegion=LiveRegionMode.Polite;contentDescription="Voice input active. You may pause. Stop voice input keeps the captured speech in the message. Stop voice input and send submits the captured speech."});}},content={contentPadding->LazyColumn(Modifier.fillMaxSize().padding(contentPadding).padding(horizontal=14.dp),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(vertical=14.dp)){if(turns.isEmpty())item{Text("Chat with a local model through Lantern.",Modifier.padding(16.dp))};if(busy)item{Column(Modifier.fillMaxWidth().padding(8.dp)){Text(status,Modifier.semantics{liveRegion=LiveRegionMode.Polite},style=MaterialTheme.typography.titleMedium);if(showSpeed&&liveSpeed.isNotBlank())Text(liveSpeed)}};if(error!=null)item{Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.errorContainer)){Text(error,Modifier.padding(16.dp).semantics{liveRegion=LiveRegionMode.Polite},color=MaterialTheme.colorScheme.onErrorContainer)}};itemsIndexed(turns){index,turn->Column(Modifier.fillMaxWidth()){Surface(color=MaterialTheme.colorScheme.secondaryContainer,shape=RoundedCornerShape(20.dp),modifier=Modifier.align(Alignment.End).widthIn(max=340.dp)){Column(Modifier.padding(14.dp)){
+ },bottomBar={Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal=10.dp,vertical=6.dp)){if(imageBatchCount>0)Text("Preparing $imageBatchCount photos…",Modifier.fillMaxWidth().semantics{contentDescription="Preparing $imageBatchCount photos";liveRegion=LiveRegionMode.Polite}.padding(8.dp));if(recordingAudio)Button(onClick={a.stopWavRecording()},colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.error),modifier=Modifier.fillMaxWidth().heightIn(min=52.dp).padding(bottom=6.dp).semantics{contentDescription="Stop audio recording"}){Text("Stop Recording")};if(attachedAudio!=null)Row(Modifier.fillMaxWidth().padding(bottom=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){Text("Audio clip (${attachedAudioSecs}s WAV)",Modifier.semantics{contentDescription="Audio clip attached, $attachedAudioSecs seconds"},style=MaterialTheme.typography.bodyMedium);TextButton(onClick=onRemoveAudio,modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Remove attached audio clip"}){Text("Remove audio")}};if(images.isNotEmpty())Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){Text("${images.size} attached",Modifier.semantics{contentDescription="${images.size} photos attached"});if(showImagePreviews)images.forEachIndexed{index,photo->InlineImagePreview(photo,"Attached photo ${index+1}",Modifier.size(64.dp).padding(4.dp).clip(RoundedCornerShape(8.dp)))};TextButton(onClick={onImages(emptyList());a.quickPrompt=null},modifier=Modifier.heightIn(min=48.dp).semantics{contentDescription="Remove all attached photos"}){Text("Remove all")}};ChatComposerControls(
+ input = input,
+ onInputChange = { a.cancelHandsFreePending(); if(speaking) a.stopSpeak(); onInput(it) },
+ voiceInputActive = voiceInputActive,
+ onVoiceButtonClick = { if(voiceInputActive){a.stopVoiceInput()}else{a.cancelHandsFreePending();if(speaking)a.stopSpeak();val originalDraft=input;a.requestVoice(onPartial={partial->onInput(VoiceTranscriptDraft.append(originalDraft,partial))}){heard->val updated=VoiceTranscriptDraft.append(originalDraft,heard);onInput(updated);if(sendAfterVoiceStop){sendAfterVoiceStop=false;a.lifecycleScope.launch{delay(100);onSend()}}else if(quickChat){a.lifecycleScope.launch{delay(100);onSend()}}}} },
+ onSubmitClick = { submitComposer() },
+ busy = busy,
+ recordingAudio = recordingAudio,
+ imageBatchCount = imageBatchCount,
+ leadingActions = {
+Box{IconButton(onClick={attachMenu=true},enabled=imageBatchCount==0,modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Add attachment"}){Icon(Icons.Default.Add,"Add attachment")};DropdownMenu(attachMenu,{attachMenu=false}){DropdownMenuItem(text={Text("Take Photo")},onClick={attachMenu=false;a.requestCamera(quick=false,maxPhotos=a.maxPhotosPerTurn()-images.size)});DropdownMenuItem(text={Text("Choose from Gallery")},onClick={attachMenu=false;a.launchGallery((a.maxPhotosPerTurn()-images.size).coerceAtLeast(0))});DropdownMenuItem(text={Text("Attach Text or Markdown")},onClick={attachMenu=false;a.textFile.launch(arrayOf("text/plain","text/markdown","text/x-markdown","application/octet-stream"))});DropdownMenuItem(text={Text(if(recordingAudio)"Stop Recording" else "Record Audio")},onClick={attachMenu=false;a.requestAudioRecording()})}};IconButton(onClick={a.requestCamera("Describe what is shown in this image clearly and concisely, including any visible text, labels, or important details.",true)},enabled=imageBatchCount==0,modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Describe photo"}){Icon(Icons.Default.CameraAlt,"Describe photo")};if(showOcr)IconButton(onClick={a.requestCamera("Read all visible text in this image verbatim, in logical reading order, without extra commentary.",true)},enabled=imageBatchCount==0,modifier=Modifier.sizeIn(minWidth=48.dp,minHeight=48.dp).semantics{contentDescription="Read Text OCR: capture visible text"}){Icon(Icons.Default.TextFields,"Read Text")}
+ }
+);}},content={contentPadding->LazyColumn(Modifier.fillMaxSize().padding(contentPadding).padding(horizontal=14.dp),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(vertical=14.dp)){if(turns.isEmpty())item{Text("Chat with a local model through Lantern.",Modifier.padding(16.dp))};if(busy)item{Column(Modifier.fillMaxWidth().padding(8.dp)){Text(status,Modifier.semantics{liveRegion=LiveRegionMode.Polite},style=MaterialTheme.typography.titleMedium);if(showSpeed&&liveSpeed.isNotBlank())Text(liveSpeed)}};if(error!=null)item{Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.errorContainer)){Text(error,Modifier.padding(16.dp).semantics{liveRegion=LiveRegionMode.Polite},color=MaterialTheme.colorScheme.onErrorContainer)}};itemsIndexed(turns){index,turn->Column(Modifier.fillMaxWidth()){Surface(color=MaterialTheme.colorScheme.secondaryContainer,shape=RoundedCornerShape(20.dp),modifier=Modifier.align(Alignment.End).widthIn(max=340.dp)){Column(Modifier.padding(14.dp)){
  Text("You said",style=MaterialTheme.typography.labelMedium,modifier=Modifier.semantics{heading()})
  if(showImagePreviews){turn.images.ifEmpty{turn.image?.let(::listOf).orEmpty()}.forEachIndexed{photoIndex,photo->InlineImagePreview(photo,"Attached photo ${photoIndex+1}",Modifier.sizeIn(maxWidth=220.dp,maxHeight=180.dp).clip(RoundedCornerShape(12.dp)))};turn.imageReferences.forEachIndexed{photoIndex,reference->StoredImagePreview(reference,turn.images.size+photoIndex+1,a,Modifier.sizeIn(maxWidth=220.dp,maxHeight=180.dp).clip(RoundedCornerShape(12.dp)))}}else if(turn.images.isNotEmpty()||turn.image!=null||turn.imageReferences.isNotEmpty()){Text("Photo attached")};Text(turn.user)}};Surface(color=MaterialTheme.colorScheme.surfaceVariant,shape=RoundedCornerShape(18.dp),modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp)){
  Text("Lantern response",style=MaterialTheme.typography.labelMedium,modifier=Modifier.semantics{heading()})

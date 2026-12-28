@@ -76,4 +76,161 @@ class MainActivityVoiceRecognitionLifecycleTest {
 
         assertEquals("Second request", transcript.value)
     }
+
+    @Test
+    fun partialPreviewIncludesCommittedSegmentsAndCanBeRevisedWithoutCommitting() {
+        val transcript = VoiceTranscriptAccumulator()
+        transcript.appendSegment("I checked the settings")
+
+        assertEquals(
+            "I checked the settings and the microphone is ready",
+            transcript.preview("and the microphone is ready")
+        )
+        assertEquals(
+            "I checked the settings and the microphone is working",
+            transcript.preview("and the microphone is working")
+        )
+        assertEquals(
+            "I checked the settings",
+            transcript.value
+        )
+    }
+
+    @Test
+    fun finalResultReplacesTheVisiblePartialHypothesisWithoutDuplicatingIt() {
+        val transcript = VoiceTranscriptAccumulator()
+        transcript.appendSegment("The first part")
+        assertEquals(
+            "The first part was nearly correct",
+            transcript.preview("was nearly correct")
+        )
+
+        transcript.appendFinal("The first part was corrected")
+        assertEquals("The first part was corrected", transcript.value)
+    }
+
+    @Test
+    fun liveTranscriptPreviewPreservesOriginalSharedDraftAndReplacesEarlierPreview() {
+        val originalDraft = "Text shared from Google Keep"
+
+        assertEquals(
+            "Text shared from Google Keep I am speaking now",
+            VoiceTranscriptDraft.append(originalDraft, "I am speaking now")
+        )
+        assertEquals(
+            "Text shared from Google Keep I am speaking clearly now",
+            VoiceTranscriptDraft.append(originalDraft, "I am speaking clearly now")
+        )
+    }
+
+    @Test
+    fun emptyLiveTranscriptLeavesOriginalDraftUntouched() {
+        assertEquals(
+            "Text shared from Google Keep",
+            VoiceTranscriptDraft.append("Text shared from Google Keep", "  ")
+        )
+    }
+
+    @Test
+    fun callbacksFromAnEarlierRequestAreRejectedAfterANewRequestStarts() {
+        val sessions = VoiceRecognitionSessionGuard()
+        val first = sessions.begin()
+        assertEquals(true, sessions.isCurrent(first))
+
+        val second = sessions.begin()
+
+        assertEquals(false, sessions.isCurrent(first))
+        assertEquals(true, sessions.isCurrent(second))
+    }
+
+    @Test
+    fun releasingAnOldRequestCannotInvalidateTheCurrentRequest() {
+        val sessions = VoiceRecognitionSessionGuard()
+        val first = sessions.begin()
+        val second = sessions.begin()
+
+        assertEquals(false, sessions.release(first))
+        assertEquals(true, sessions.isCurrent(second))
+        assertEquals(true, sessions.release(second))
+        assertEquals(false, sessions.isCurrent(second))
+    }
+
+    @Test
+    fun callbacksAfterStopOrFinishAreRejectedEvenBeforeAnotherRequestStarts() {
+        val sessions = VoiceRecognitionSessionGuard()
+        val request = sessions.begin()
+
+        assertEquals(true, sessions.release(request))
+        assertEquals(false, sessions.isCurrent(request))
+        assertEquals(false, sessions.release(request))
+    }
+
+    @Test
+    fun destroyingTheActivityInvalidatesAnyQueuedRecognitionCallback() {
+        val sessions = VoiceRecognitionSessionGuard()
+        val request = sessions.begin()
+
+        sessions.invalidate()
+
+        assertEquals(false, sessions.isCurrent(request))
+    }
+
+
+    @Test
+    fun permissionGrantAfterStopFinishesWithoutStartingRecognition() {
+        assertEquals(
+            VoicePermissionLaunchDecision.STOPPED,
+            VoicePermissionLaunchPolicy.decide(
+                sessionIsCurrent = true,
+                requestIsPending = true,
+                recognitionIsActive = true,
+                stopRequested = true
+            )
+        )
+    }
+
+    @Test
+    fun permissionGrantForActiveCurrentRequestMayStartRecognition() {
+        assertEquals(
+            VoicePermissionLaunchDecision.START,
+            VoicePermissionLaunchPolicy.decide(
+                sessionIsCurrent = true,
+                requestIsPending = true,
+                recognitionIsActive = true,
+                stopRequested = false
+            )
+        )
+    }
+
+    @Test
+    fun staleOrInactivePermissionRequestCannotStartRecognition() {
+        assertEquals(
+            VoicePermissionLaunchDecision.STALE,
+            VoicePermissionLaunchPolicy.decide(
+                sessionIsCurrent = false,
+                requestIsPending = true,
+                recognitionIsActive = true,
+                stopRequested = false
+            )
+        )
+        assertEquals(
+            VoicePermissionLaunchDecision.STALE,
+            VoicePermissionLaunchPolicy.decide(
+                sessionIsCurrent = true,
+                requestIsPending = false,
+                recognitionIsActive = true,
+                stopRequested = false
+            )
+        )
+        assertEquals(
+            VoicePermissionLaunchDecision.STALE,
+            VoicePermissionLaunchPolicy.decide(
+                sessionIsCurrent = true,
+                requestIsPending = true,
+                recognitionIsActive = false,
+                stopRequested = false
+            )
+        )
+    }
+
 }
