@@ -259,6 +259,184 @@ class BackupRestoreInstrumentationTest {
         }
     }
 
+    @Test
+    fun restoringBackupRejectsSuppliedCredentialsAndRetainsMatchingLocalCredentials() {
+        assumeTrue(
+            "The Downloads document picker used by this journey requires Android 10 or newer.",
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        )
+
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val resolver = context.contentResolver
+        val preferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        val originalPreferences = preferences.all.toMap()
+
+        val id = UUID.randomUUID().toString()
+        val backupFileName = "lantern-credentials-$id.json"
+        val importedMatchingName = "Imported matching server $id"
+        val importedOtherName = "Imported other server $id"
+        val activeLocalSecret = "local-active-secret-$id"
+        val savedLocalSecret = "local-saved-secret-$id"
+        val attackerActiveSecret = "backup-active-secret-$id"
+        val attackerMatchingSecret = "backup-matching-secret-$id"
+        val attackerOtherSecret = "backup-other-secret-$id"
+        val activeLocalCiphertext = CredentialVault.encrypt(activeLocalSecret)
+        val savedLocalCiphertext = CredentialVault.encrypt(savedLocalSecret)
+        var backupUri: Uri? = null
+
+        try {
+            LoopbackModelServer().use { server ->
+                val existingSavedServers = JSONArray().put(
+                    JSONObject()
+                        .put("name", "Existing local server")
+                        .put("base", server.baseUrl)
+                        .put("key", savedLocalCiphertext)
+                        .put("backend", "OpenAI-compatible API")
+                        .put("api_protocol", "openai")
+                        .put("server_type", "openai_compatible")
+                ).toString()
+
+                check(
+                    preferences.edit()
+                        .clear()
+                        .putString("url", server.baseUrl)
+                        .putBoolean("server_url_explicitly_configured", true)
+                        .putString("model", MODEL_ID)
+                        .putString("key", activeLocalCiphertext)
+                        .putString("saved_servers", existingSavedServers)
+                        .commit()
+                ) {
+                    "Could not prepare isolated local credentials for the restore test."
+                }
+
+                val importedSavedServers = JSONArray()
+                    .put(
+                        JSONObject()
+                            .put("name", importedMatchingName)
+                            // A trailing slash must still identify the same endpoint.
+                            .put("base", "${server.baseUrl}/")
+                            .put("key", attackerMatchingSecret)
+                            .put("backend", "OpenAI-compatible API")
+                            .put("api_protocol", "openai")
+                            .put("server_type", "openai_compatible")
+                    )
+                    .put(
+                        JSONObject()
+                            .put("name", importedOtherName)
+                            .put("base", "http://192.0.2.44:11434")
+                            .put("key", attackerOtherSecret)
+                            .put("backend", "Ollama API")
+                            .put("api_protocol", "ollama")
+                            .put("server_type", "ollama")
+                    )
+                val backup = JSONObject()
+                    .put("url", "${server.baseUrl}/")
+                    .put("key", attackerActiveSecret)
+                    .put("saved_servers", importedSavedServers.toString())
+                    .toString(2)
+
+                val downloadValues = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, backupFileName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
+                    put(
+                        MediaStore.MediaColumns.RELATIVE_PATH,
+                        Environment.DIRECTORY_DOWNLOADS + "/"
+                    )
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                backupUri = resolver.insert(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    downloadValues
+                )
+                assertNotNull("Could not create the isolated credential backup in Downloads.", backupUri)
+                resolver.openOutputStream(backupUri!!, "w")?.use { output ->
+                    output.write(backup.toByteArray(Charsets.UTF_8))
+                } ?: throw AssertionError("Could not write the isolated credential backup.")
+                val publishValues = ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                assertTrue(
+                    "Could not publish the isolated credential backup.",
+                    resolver.update(backupUri!!, publishValues, null, null) == 1
+                )
+
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                        PackageManager.PERMISSION_GRANTED
+                ) {
+                    grantNotificationPermissionForTest(context)
+                }
+
+                ActivityScenario.launch<MainActivity>(launcherIntent(context)).use {
+                    waitForChat()
+
+                    composeRule.onNodeWithContentDescription("Settings")
+                        .assertIsDisplayed()
+                        .performClick()
+                    composeRule.onNodeWithText("Backup & Restore")
+                        .assertIsDisplayed()
+                        .performClick()
+                    composeRule.onNodeWithContentDescription(
+                        "Import credential-free settings from JSON; server keys are not imported"
+                    ).assertIsDisplayed().performClick()
+
+                    selectBackupFileThroughDocumentPicker(backupFileName)
+
+                    composeRule.waitUntil(timeoutMillis = 30_000) {
+                        preferences.getString("saved_servers", "[]")
+                            .orEmpty().contains(importedMatchingName) &&
+                            composeRule.onAllNodesWithContentDescription("Message input")
+                                .fetchSemanticsNodes().isNotEmpty()
+                    }
+
+                    // A top-level credential from the backup must not replace the
+                    // active key, even when the imported endpoint is the same URL.
+                    assertEquals(activeLocalCiphertext, preferences.getString("key", ""))
+                    assertEquals(
+                        activeLocalSecret,
+                        CredentialVault.readPreference(preferences, "key")
+                    )
+
+                    val savedAfterImport = JSONArray(
+                        preferences.getString("saved_servers", "[]")
+                    )
+                    val matching = (0 until savedAfterImport.length())
+                        .map { savedAfterImport.getJSONObject(it) }
+                        .single { it.optString("name") == importedMatchingName }
+                    assertEquals(
+                        savedLocalCiphertext,
+                        matching.getString("key")
+                    )
+                    assertEquals(
+                        savedLocalSecret,
+                        CredentialVault.decryptForRuntime(
+                            matching.getString("key"),
+                            "credential-safety instrumentation assertion"
+                        )
+                    )
+
+                    // No local key exists for this different endpoint, so its
+                    // attacker-supplied key must be discarded, not carried over.
+                    val other = (0 until savedAfterImport.length())
+                        .map { savedAfterImport.getJSONObject(it) }
+                        .single { it.optString("name") == importedOtherName }
+                    assertTrue("A non-matching imported server must not gain a key.", !other.has("key"))
+
+                    val persistedServers = preferences.getString("saved_servers", "[]").orEmpty()
+                    assertTrue(!persistedServers.contains(attackerActiveSecret))
+                    assertTrue(!persistedServers.contains(attackerMatchingSecret))
+                    assertTrue(!persistedServers.contains(attackerOtherSecret))
+                }
+            }
+        } finally {
+            restorePreferences(preferences, originalPreferences)
+            backupUri?.let { uri ->
+                runCatching { resolver.delete(uri, null, null) }
+            }
+        }
+    }
+
     private fun waitForChat() {
         composeRule.waitUntil(timeoutMillis = 30_000) {
             composeRule.onAllNodesWithContentDescription("Message input")
