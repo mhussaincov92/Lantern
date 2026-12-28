@@ -441,7 +441,13 @@ class BackupRestoreInstrumentationTest {
                         "The imported non-matching server endpoint was not retained. " +
                             "Saved endpoints: ${savedServerRecords.map { it.optString("base") }}"
                     )
-                    assertTrue("A non-matching imported server must not gain a key.", !other.has("key"))
+                    // Lantern's serializer deliberately writes an empty key field for
+                    // every saved-server record. Security means the imported value is
+                    // blank, not that the JSON property is absent.
+                    assertTrue(
+                        "A non-matching imported server must not gain a credential.",
+                        other.optString("key").isBlank()
+                    )
 
                     val persistedServers = preferences.getString("saved_servers", "[]").orEmpty()
                     assertTrue(!persistedServers.contains(attackerActiveSecret))
