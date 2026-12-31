@@ -85,16 +85,39 @@ Keep those safeguards. In particular, never send a Bearer key to a different hos
 
 ## 5. Follow-up work to plan after the preview
 
-### A. Make LAN use a first-class, understandable setup path
+### A. First-run One-Time Setup (OTS) and understandable LAN use
 
-**Priority: High — functional acceptance**
+**Priority: High — core plug-and-play experience**
 
-- Document two distinct modes in LanternKB: same-device/loopback use and trusted-LAN use.
-- Make it explicit that loopback is not remotely discoverable from the phone.
-- Provide a safe, clear way to configure the LAN bind address without suggesting that `0.0.0.0` is the client URL.
-- Explain how to find the Acer's LAN address and how to set a private-network-only Windows Firewall rule.
+The first launch of a fresh installation should present an accessible **One-Time Setup (OTS)** experience. It should explain the choices in plain language and work with keyboard navigation and screen readers. This must not be a command-line exercise that expects users to edit JSON, generate API keys, copy secrets, or create firewall rules manually.
+
+The initial choices should be:
+
+1. **Use this PC only (recommended):** keep the listener on `127.0.0.1`. Do not open the firewall or expose the service to the LAN.
+2. **Pair a phone or another trusted device:** start a guided, user-approved pairing flow. Explain the network and transport implications before enabling access.
+3. **Set this up later:** retain the safe loopback-only defaults and let the user reopen OTS from Settings.
+
+OTS requirements:
+
+- Show OTS on the first launch of a fresh installation, then remember that setup has been completed. Do not repeatedly interrupt normal launches.
+- Make OTS accessible: meaningful control labels, logical focus order, announced errors/status, keyboard-only operation and screen-reader-compatible instructions.
+- Use a safe local-only default. No network listener or firewall change may be enabled without explicit user choice and clear confirmation.
+- Do not ask the user to generate, view, copy, paste or manually store a reusable API key. Generate credentials internally.
+- For pairing, use a short-lived, single-use approval process and create a unique revocable credential for each paired device. The design must authenticate the server and protect credential exchange in transit; do not transmit a reusable Bearer token over ordinary unencrypted HTTP.
+- Offer an accessible numeric-code/manual confirmation path as well as any visual QR option. A QR code must not be the only way to pair.
+- Show the device being paired and require approval on the host. Expire pairing requests quickly, limit guesses, and never publish secrets in mDNS/DNS-SD advertisements or subnet probes.
+- Configure the narrowest practical Windows Firewall rule for the selected Private network and selected service. Explain exactly what will change and provide a way to remove the rule.
+- After setup, show connection status and paired devices. Provide accessible actions to revoke a device, rotate its credential, disable LAN access and return to local-only mode.
+- Let the user reopen the setup and network/device controls from Settings after first boot. “One-time” means the initial guided experience is not repeated automatically, not that recovery or later changes are impossible.
+
+The current 2.0.5 console preview does not implement this OTS experience. These are product requirements for a later change; do not imply that the existing preview already offers them.
+
+Supporting LAN requirements:
+
+- Keep same-device/loopback use and trusted-LAN use as distinct, clearly explained modes.
+- Make it explicit that loopback is not remotely discoverable from a phone.
+- Never present `0.0.0.0` as the phone's destination URL.
 - Keep the default installation loopback-only; do not silently expose a fresh install to the network.
-- Consider a first-run LAN setup guide or a small configuration helper, with an explicit warning and confirmation before network exposure.
 
 ### B. Let authenticated LanternKB be discovered without leaking credentials
 
@@ -158,12 +181,12 @@ Use disposable test documents/databases. Do not point integration tests at the u
 
 ## 7. Suggested implementation order
 
-1. Reproduce and document the Acer-to-Moto LAN path with a disposable LanternKB configuration.
-2. Agree the security policy for non-loopback listeners before making discovery more automatic.
-3. Implement and test the server-side fail-closed/authentication policy in the LanternKB repository.
-4. Implement user-assisted authenticated discovery and its accessibility coverage in Lantern Android.
-5. Add deterministic discovery/optional mDNS if it materially improves reliability.
-6. Complete real-device LAN, credential-isolation and security acceptance before advertising the integration as fully verified.
+1. Design and review the accessible first-run OTS, including local-only default, pairing approval, device revocation and recovery.
+2. Agree the transport/security protocol for pairing before implementing any credential exchange; never send reusable credentials over plain HTTP.
+3. Implement the server-side OTS, per-device credentials, fail-closed non-loopback policy and narrow firewall integration in the LanternKB repository.
+4. Implement matching authenticated discovery/pairing and its accessibility coverage in Lantern Android.
+5. Add deterministic discovery/optional mDNS only where it improves the approved pairing flow without publishing secrets.
+6. Complete real Acer/Moto LAN, credential-isolation, revocation, recovery and security acceptance before advertising plug-and-play integration as fully verified.
 
 ## 8. Boundaries
 
